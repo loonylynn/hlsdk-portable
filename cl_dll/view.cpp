@@ -110,6 +110,11 @@ cvar_t	*cl_chasedist;
 static cvar_t *cl_hl2_viewmodel_bob;
 static cvar_t *cl_hl2_viewmodel_lag;
 
+// First-person camera movement controls.
+static cvar_t *cl_camera_bob;
+static cvar_t *cl_camera_bob_scale;
+static cvar_t *cl_camera_bob_roll;
+
 // These cvars are not registered (so users can't cheat), so set the ->value field directly
 // Register these cvars in V_Init() if needed for easy tweaking
 cvar_t	v_iyaw_cycle		= {"v_iyaw_cycle", "2", 0, 2};
@@ -414,6 +419,175 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		VectorMA( view->origin, 5.0f * lagScale, negativeDifference, view->origin );
 		lastViewTime = pparams->time;
 	}
+}
+
+
+// Apply a small first-person gait offset to the rendered camera and weapon.
+// This runs after GoldSrc's stair/train smoothing so it cannot be folded into
+// the predicted player origin or affect movement prediction.
+static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
+{
+	static float phase = 0.0f;
+	static float intensity = 0.0f;
+	static float lastTime = -1.0f;
+	static float airTime = 0.0f;
+	static float lastVerticalSpeed = 0.0f;
+	static float landingTime = 1.0f;
+	static float landingStrength = 0.0f;
+	static qboolean wasOnGround = false;
+
+	float frametime;
+	float speed;
+	float maxSpeed;
+	float speedFraction;
+	float targetIntensity;
+	float crouchScale;
+	float bobScale;
+	float rollScale;
+	float cycleRate;
+	float amplitude;
+	float verticalBob;
+	float lateralBob;
+	float landingBob;
+	float sideSpeed;
+	float sideFraction;
+	float rollOffset;
+	float approach;
+	vec3_t forward, right, up;
+	vec3_t bobOffset;
+
+	if( !pparams )
+		return;
+
+	// These views are not the local first-person player camera.
+	if( !cl_camera_bob || cl_camera_bob->value <= 0.0f ||
+		pparams->health <= 0 || pparams->spectator || pparams->intermission ||
+		CL_IsThirdPerson() || pparams->viewentity > pparams->maxclients )
+	{
+		intensity = 0.0f;
+		airTime = 0.0f;
+		landingTime = 1.0f;
+		landingStrength = 0.0f;
+		wasOnGround = ( pparams->onground != 0 );
+		lastVerticalSpeed = 0.0f;
+		lastTime = pparams->time;
+		return;
+	}
+
+	if( pparams->frametime <= 0.0f )
+		return;
+
+	// Reset the gait after a map/time reset or a long pause in view updates.
+	if( lastTime < 0.0f || pparams->time < lastTime ||
+		( pparams->time - lastTime ) > 1.0f )
+	{
+		phase = 0.0f;
+		intensity = 0.0f;
+		airTime = 0.0f;
+		landingTime = 1.0f;
+		landingStrength = 0.0f;
+		wasOnGround = ( pparams->onground != 0 );
+		lastVerticalSpeed = 0.0f;
+	}
+
+	lastTime = pparams->time;
+	frametime = Q_min( pparams->frametime, 0.05f );
+
+	maxSpeed = ( pparams->movevars && pparams->movevars->maxspeed > 0.0f ) ?
+		pparams->movevars->maxspeed : 320.0f;
+
+	// Horizontal speed drives the gait; vertical jump/fall velocity does not.
+	speed = sqrt( pparams->simvel[0] * pparams->simvel[0] +
+		pparams->simvel[1] * pparams->simvel[1] );
+	speedFraction = Q_min( 1.0f, Q_max( 0.0f, speed / maxSpeed ));
+
+	targetIntensity = 0.0f;
+	if( pparams->onground && speed > 8.0f )
+		targetIntensity = Q_min( 1.0f, speed / ( maxSpeed * 0.22f ));
+
+	// Reduce the gait smoothly with the actual eye-height transition.
+	crouchScale = Q_min( 1.0f, Q_max( 0.35f,
+		( pparams->viewheight[2] - 12.0f ) / 16.0f ));
+
+	// Swimming should not retain a dry-land walking rhythm.
+	if( pparams->waterlevel == 2 )
+		targetIntensity *= 0.35f;
+	else if( pparams->waterlevel >= 3 )
+		targetIntensity *= 0.15f;
+
+	approach = Q_min( 1.0f, frametime * ( targetIntensity > intensity ? 9.0f : 7.0f ));
+	intensity += ( targetIntensity - intensity ) * approach;
+
+	// Advance gait in cycles per second. Higher actual movement speed
+	// increases cadence without depending on which movement key was pressed.
+	if( targetIntensity > 0.0f )
+	{
+		cycleRate = 1.25f + speedFraction * 0.80f;
+		phase += frametime * cycleRate * ( 2.0f * M_PI_F );
+		if( phase >= ( 2.0f * M_PI_F ))
+			phase -= ( (int)( phase / ( 2.0f * M_PI_F ))) * ( 2.0f * M_PI_F );
+	}
+
+	// Detect a real airborne-to-ground transition for a restrained landing response.
+	if( pparams->onground )
+	{
+		if( !wasOnGround && airTime > 0.06f )
+		{
+			float fallSpeed = Q_max( 0.0f, -lastVerticalSpeed );
+			landingStrength = Q_min( 1.0f, Q_max( 0.0f, ( fallSpeed - 110.0f ) / 520.0f ));
+			landingTime = 0.0f;
+		}
+		airTime = 0.0f;
+	}
+	else
+	{
+		airTime += frametime;
+	}
+	wasOnGround = ( pparams->onground != 0 );
+	lastVerticalSpeed = pparams->simvel[2];
+
+	if( landingTime < 1.0f )
+		landingTime += frametime;
+
+	bobScale = cl_camera_bob_scale ?
+		Q_min( 2.0f, Q_max( 0.0f, cl_camera_bob_scale->value )) : 1.0f;
+	rollScale = cl_camera_bob_roll ?
+		Q_min( 2.0f, Q_max( 0.0f, cl_camera_bob_roll->value )) : 1.0f;
+
+	amplitude = 0.48f * speedFraction * intensity * crouchScale * bobScale;
+	verticalBob = ( sin( phase ) * 0.82f + sin( phase * 2.0f ) * 0.18f ) * amplitude;
+	lateralBob = sin( phase + ( M_PI_F * 0.5f )) * amplitude * 0.22f;
+
+	// A short, damped dip after a meaningful landing; small drops do not trigger it.
+	landingBob = 0.0f;
+	if( landingTime < 1.0f && landingStrength > 0.0f )
+	{
+		landingBob = -sin( landingTime * 17.0f ) * 0.22f * landingStrength /
+			( 1.0f + landingTime * 8.0f );
+	}
+	verticalBob += landingBob * crouchScale * bobScale;
+
+	AngleVectors( pparams->viewangles, forward, right, up );
+
+	// A little counter-lean responds to real sideways movement as well as gait.
+	sideSpeed = pparams->simvel[0] * right[0] + pparams->simvel[1] * right[1];
+	sideFraction = Q_min( 1.0f, Q_max( -1.0f, sideSpeed / maxSpeed ));
+	rollOffset = ( sin( phase + 0.35f ) * 0.28f * speedFraction +
+		sideFraction * 0.40f ) * intensity * crouchScale * rollScale;
+
+	bobOffset[0] = right[0] * lateralBob + up[0] * verticalBob;
+	bobOffset[1] = right[1] * lateralBob + up[1] * verticalBob;
+	bobOffset[2] = right[2] * lateralBob + up[2] * verticalBob;
+
+	// Keep the weapon attached to the moving camera; its own bob and lag are
+	// applied separately immediately after this function.
+	VectorAdd( pparams->vieworg, bobOffset, pparams->vieworg );
+	if( view )
+		VectorAdd( view->origin, bobOffset, view->origin );
+
+	pparams->viewangles[ROLL] += rollOffset;
+	if( view )
+		view->angles[ROLL] += rollOffset;
 }
 
 
@@ -906,6 +1080,10 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 			}
 		}
 	}
+
+	// Apply camera movement after GoldSrc stair/train smoothing but before
+	// the independent weapon bob/lag pass.
+	V_ApplyCameraBob( pparams, view );
 
 	// Portal 2 applies weapon bob first, then directional BaseViewModel lag,
 	// after the player view and GoldSrc stair/train smoothing are finalized.
@@ -1815,6 +1993,12 @@ void V_Init( void )
 	// 1.0 = Portal 2 defaults; 0.0 = disabled.
 	cl_hl2_viewmodel_bob = gEngfuncs.pfnRegisterVariable( "cl_hl2_viewmodel_bob", "1.0", FCVAR_ARCHIVE );
 	cl_hl2_viewmodel_lag = gEngfuncs.pfnRegisterVariable( "cl_hl2_viewmodel_lag", "1.0", FCVAR_ARCHIVE );
+
+	// First-person camera gait controls. Scale and roll default to natural,
+	// restrained values and can be disabled independently.
+	cl_camera_bob = gEngfuncs.pfnRegisterVariable( "cl_camera_bob", "1", FCVAR_ARCHIVE );
+	cl_camera_bob_scale = gEngfuncs.pfnRegisterVariable( "cl_camera_bob_scale", "1.0", FCVAR_ARCHIVE );
+	cl_camera_bob_roll = gEngfuncs.pfnRegisterVariable( "cl_camera_bob_roll", "1.0", FCVAR_ARCHIVE );
 }
 
 //#define TRACE_TEST	1
