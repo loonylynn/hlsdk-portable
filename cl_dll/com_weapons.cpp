@@ -23,6 +23,7 @@
 #include "const.h"
 #include "entity_state.h"
 #include "r_efx.h"
+#include "../common/event_args.h"
 
 // g_runfuncs is true if this is the first time we've "predicated" a particular movement/firing
 //  command.  If it is 1, then we should play events/sounds etc., otherwise, we just will be
@@ -137,7 +138,16 @@ void HUD_PlaybackEvent( int flags, const edict_t *pInvoker, unsigned short event
 
 	// Weapon prediction events are assumed to occur at the player's origin
 	org			= g_finalstate->playerstate.origin;
-	ang			= v_client_aimangles;
+	// Free-aim events provide their own firing angles.
+	// Preserve the legacy client view angles for other weapons.
+	if( iparam2 == EVENT_IPARAM2_EXPLICIT_ANGLES && angles )
+	{
+	    ang[0] = angles[0];
+	    ang[1] = angles[1];
+	    ang[2] = angles[2];
+	}
+	else
+	    ang = v_client_aimangles;
 	gEngfuncs.pfnPlaybackEvent( flags, pInvoker, eventindex, delay, org, ang, fparam1, fparam2, iparam1, iparam2, bparam1, bparam2 );
 }
 

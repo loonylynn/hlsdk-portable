@@ -22,6 +22,10 @@
 // Event was invoked with stated angles
 #define FEVENT_ANGLES	( 1<<1 )
 
+// Reserved user-event marker: iparam2 requests explicit playback angles.
+// Keep within a positive signed 16-bit value for event compatibility.
+#define EVENT_IPARAM2_EXPLICIT_ANGLES	0x4A31
+
 typedef struct event_args_s
 {
 	int		flags;

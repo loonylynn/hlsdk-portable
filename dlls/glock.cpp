@@ -20,6 +20,7 @@
 #include "weapons.h"
 #include "nodes.h"
 #include "player.h"
+#include "../common/event_args.h"
 
 #define PISTOL_FASTEST_REFIRE_TIME		0.1f
 #define PISTOL_FASTEST_DRY_REFIRE_TIME	0.2f
@@ -229,7 +230,7 @@ void CGlock::GlockFire( BOOL fUseAutoAim )
 
 	// The event handler traces its visual bullet using args->angles.
 	// Supply the independent aim angles instead of the camera's center.
-	PLAYBACK_EVENT_FULL( flags, m_pPlayer->edict(), fUseAutoAim ? m_usFireGlock1 : m_usFireGlock2, 0.0, g_vecZero, bUseFreeAim ? vecPlaybackEventAngles : g_vecZero, vecDir.x, vecDir.y, 0, 0, ( m_iClip == 0 ) ? 1 : 0, 0 );
+	PLAYBACK_EVENT_FULL( flags, m_pPlayer->edict(), fUseAutoAim ? m_usFireGlock1 : m_usFireGlock2, 0.0, g_vecZero, bUseFreeAim ? vecPlaybackEventAngles : g_vecZero, vecDir.x, vecDir.y, 0, bUseFreeAim ? EVENT_IPARAM2_EXPLICIT_ANGLES : 0, ( m_iClip == 0 ) ? 1 : 0, 0 );
 
 	// HL2's pistol uses a 0.5-second held-fire rate. Releasing the trigger
 	// after the 0.1-second minimum lockout enables immediate click-to-fire.
