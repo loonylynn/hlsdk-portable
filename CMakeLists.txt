@@ -143,6 +143,38 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT 64BIT)
 	set(CMAKE_SIZEOF_VOID_P 4)
 endif()
 
+# Debian/Ubuntu multiarch: the SDK may be compiled with -m32 on an x86_64
+# host, while CMake still searches the host's x86_64 library directory.
+# Pin FreeType to the i386 library for this 32-bit Linux build.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT 64BIT
+	AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+	unset(HLSDK_FORCE_I386_FREETYPE CACHE)
+	find_library(HLSDK_FORCE_I386_FREETYPE
+		NAMES freetype
+		PATHS /usr/lib/i386-linux-gnu /lib/i386-linux-gnu
+		NO_DEFAULT_PATH)
+
+	if(NOT HLSDK_FORCE_I386_FREETYPE)
+		message(FATAL_ERROR
+			"32-bit FreeType was not found in /usr/lib/i386-linux-gnu or /lib/i386-linux-gnu")
+	endif()
+
+	# Cover both the legacy FindFreetype variables and its configuration-specific
+	# release/debug variables, including values left in an existing CMake cache.
+	set(FREETYPE_LIBRARY "${HLSDK_FORCE_I386_FREETYPE}" CACHE FILEPATH
+		"32-bit FreeType library" FORCE)
+	set(FREETYPE_LIBRARY_RELEASE "${HLSDK_FORCE_I386_FREETYPE}" CACHE FILEPATH
+		"32-bit FreeType release library" FORCE)
+	set(FREETYPE_LIBRARY_DEBUG "${HLSDK_FORCE_I386_FREETYPE}" CACHE FILEPATH
+		"32-bit FreeType debug library" FORCE)
+	set(FREETYPE_LIBRARIES "${HLSDK_FORCE_I386_FREETYPE}")
+
+	# Also prefer the i386 multiarch directory for targets linking with -lfreetype.
+	link_directories(BEFORE /usr/lib/i386-linux-gnu /lib/i386-linux-gnu)
+
+	message(STATUS "Using 32-bit FreeType: ${HLSDK_FORCE_I386_FREETYPE}")
+endif()
+
 if(64BIT AND CMAKE_SIZEOF_VOID_P EQUAL 4)
 	message(FATAL_ERROR "You enabled XASH_64BIT, but compiler can't create 64 bit code!")
 endif()
