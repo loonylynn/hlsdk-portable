@@ -453,7 +453,7 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 	float sideFraction;
 	float rollOffset;
 	float approach;
-	vec3_t forward, right, up;
+	vec3_t right, up;
 	vec3_t bobOffset;
 
 	if( !pparams )
@@ -567,13 +567,13 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 	}
 	verticalBob += landingBob * crouchScale * bobScale;
 
-	AngleVectors( pparams->viewangles, forward, right, up );
+	AngleVectors( pparams->viewangles, NULL, right, up );
 
 	// A little counter-lean responds to real sideways movement as well as gait.
 	sideSpeed = pparams->simvel[0] * right[0] + pparams->simvel[1] * right[1];
 	sideFraction = Q_min( 1.0f, Q_max( -1.0f, sideSpeed / maxSpeed ));
 	rollOffset = ( sin( phase + 0.35f ) * 0.28f * speedFraction +
-		sideFraction * 0.40f ) * intensity * crouchScale * rollScale;
+		sideFraction * 0.40f ) * intensity * crouchScale * bobScale * rollScale;
 
 	bobOffset[0] = right[0] * lateralBob + up[0] * verticalBob;
 	bobOffset[1] = right[1] * lateralBob + up[1] * verticalBob;
