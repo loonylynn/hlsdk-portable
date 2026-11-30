@@ -169,10 +169,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT 64BIT
 		"32-bit FreeType debug library" FORCE)
 	set(FREETYPE_LIBRARIES "${HLSDK_FORCE_I386_FREETYPE}")
 
-	# Also prefer the i386 multiarch directory for targets linking with -lfreetype.
-	link_directories(BEFORE /usr/lib/i386-linux-gnu /lib/i386-linux-gnu)
+	# FreeVGUI locates FreeType through pkg-config. On a 64-bit host,
+	# pkg-config otherwise selects the host's x86_64 freetype2.pc file even
+	# when the compiler is using -m32. Restrict its metadata search to the
+	# i386 multiarch directory for the remainder of this 32-bit configure.
+	set(ENV{PKG_CONFIG_LIBDIR}
+		"/usr/lib/i386-linux-gnu/pkgconfig:/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig")
+	set(ENV{PKG_CONFIG_PATH} "")
 
 	message(STATUS "Using 32-bit FreeType: ${HLSDK_FORCE_I386_FREETYPE}")
+	message(STATUS "Using 32-bit pkg-config metadata: $ENV{PKG_CONFIG_LIBDIR}")
 endif()
 
 if(64BIT AND CMAKE_SIZEOF_VOID_P EQUAL 4)
