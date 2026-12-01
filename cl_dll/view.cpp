@@ -106,7 +106,8 @@ cvar_t	*v_centerspeed;
 cvar_t	*cl_waterdist;
 cvar_t	*cl_chasedist;
 
-// Portal 2 viewmodel effect multipliers. Keep the cl_hl2 names for cfg compatibility.
+// Independent player-camera stride bob and Portal 2 viewmodel effect controls.
+static cvar_t *cl_player_view_bob;
 static cvar_t *cl_hl2_viewmodel_bob;
 static cvar_t *cl_hl2_viewmodel_lag;
 
@@ -274,10 +275,11 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 	static float lastViewTime = -1.0f;
 	static int haveLastFacing = 0;
 
-	float speed;
+	float speed = 0.0f;
 	float maxSpeed;
 	float bobOffset;
 	float bobScale;
+	float playerViewBobScale;
 	float lagScale;
 	float viewVerticalBob;
 	float viewLateralBob;
@@ -292,12 +294,20 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 	vec3_t rotated;
 	vec3_t difference, negativeDifference;
 
-	if( !pparams || !view || !view->model )
+	if( !pparams )
 	{
 		haveLastFacing = 0;
 		lastModelIndex = -1;
 		lastViewModel = NULL;
 		return;
+	}
+
+	// Player camera bob must not depend on whether a weapon model is present.
+	if( !view || !view->model )
+	{
+		haveLastFacing = 0;
+		lastModelIndex = -1;
+		lastViewModel = NULL;
 	}
 
 	// Portal 2 uses the full 3D player velocity and normalizes bob phase against
@@ -346,6 +356,22 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		lateralBob = Q_min( lateralBob, 4.0f );
 		lateralBob = Q_max( lateralBob, -7.0f );
 	}
+
+	// Reuse the weapon's stride phase for a subtle, centered vertical player-POV
+	// movement. It is grounded-only and applied after stair/train smoothing.
+	// The baseline is removed so the camera oscillates around its normal height.
+	playerViewBobScale = cl_player_view_bob ?
+		Q_max( 0.0f, cl_player_view_bob->value ) : 1.0f;
+	if( pparams->onground && speed > 1.0f && playerViewBobScale > 0.0f )
+	{
+		float centeredBob = verticalBob - speed * 0.0015f;
+		pparams->vieworg[2] += centeredBob * 0.45f * playerViewBobScale;
+	}
+
+	// Continue with the existing Portal 2 viewmodel bob and lag when a weapon
+	// model is available. Camera stride bob above remains independent.
+	if( !view || !view->model )
+		return;
 
 	// Keep the existing tuning cvars for user-config compatibility. 1.0 is
 	// the unscaled Portal 2 bob and lag behavior.
@@ -636,8 +662,8 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 	// view is the weapon model (only visible from inside body)
 	view = gEngfuncs.GetViewModel();
 
-	// Source HL2 does not add a separate walking-bob offset to the player camera.
-	// Weapon bob and lag are applied independently to the viewmodel below.
+	// Start from the unbobbed player view. The subtle walking offset is added
+	// after stair/train smoothing so it does not interfere with interpolation.
 	VectorCopy( pparams->simorg, pparams->vieworg );
 	VectorAdd( pparams->vieworg, pparams->viewheight, pparams->vieworg );
 
@@ -907,7 +933,7 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 		}
 	}
 
-	// Portal 2 applies weapon bob first, then directional BaseViewModel lag,
+	// Apply synchronized player POV stride bob and Portal 2 weapon bob/lag
 	// after the player view and GoldSrc stair/train smoothing are finalized.
 	V_ApplyPortal2ViewModelBobAndLag( pparams, view );
 
@@ -1810,6 +1836,10 @@ void V_Init( void )
 
 	cl_waterdist = gEngfuncs.pfnRegisterVariable( "cl_waterdist","4", 0 );
 	cl_chasedist = gEngfuncs.pfnRegisterVariable( "cl_chasedist","112", 0 );
+
+	// Player camera stride bob is independent of the viewmodel bob.
+	// 1.0 = normal strength; 0.0 = disabled.
+	cl_player_view_bob = gEngfuncs.pfnRegisterVariable( "cl_player_view_bob", "1.0", FCVAR_ARCHIVE );
 
 	// Portal 2 viewmodel effect controls (legacy cvar names retained).
 	// 1.0 = Portal 2 defaults; 0.0 = disabled.
