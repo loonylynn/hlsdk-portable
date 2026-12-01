@@ -26,6 +26,7 @@
 #include "shake.h"
 #include "hltv.h"
 #include "view.h"
+#include "parsemsg.h"
 
 // Spectator Mode
 extern "C" 
@@ -114,6 +115,13 @@ static cvar_t *cl_hl2_viewmodel_lag;
 static cvar_t *cl_camera_bob;
 static cvar_t *cl_camera_bob_scale;
 static cvar_t *cl_camera_bob_roll;
+static float g_flCameraInjurySeverity = 0.0f;
+static float g_flCameraInjurySeveritySmoothed = 0.0f;
+static float g_flCameraBloodLoss = 0.0f;
+static float g_flCameraBloodLossSmoothed = 0.0f;
+static float g_flTemporalFeedbackTimer = 0.0f;
+static float g_flTemporalFeedbackStrength = 0.0f;
+static float g_flTemporalFeedbackCrouchState = 0.0f;
 
 // These cvars are not registered (so users can't cheat), so set the ->value field directly
 // Register these cvars in V_Init() if needed for easy tweaking
@@ -422,6 +430,25 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 }
 
 
+// Receive the server-authoritative physical injury severity.
+static int V_MsgFunc_InjuryState( const char *pszName, int iSize, void *pbuf )
+{
+	BEGIN_READ( pbuf, iSize );
+	g_flCameraInjurySeverity = (float)(unsigned char)READ_BYTE() *
+		( 3.0f / 255.0f );
+	return 1;
+}
+
+// Receive server-authoritative blood loss (0-100 encoded as one byte).
+static int V_MsgFunc_BloodLossState( const char *pszName, int iSize, void *pbuf )
+{
+	BEGIN_READ( pbuf, iSize );
+	g_flCameraBloodLoss = (float)(unsigned char)READ_BYTE() *
+		( 100.0f / 255.0f );
+	return 1;
+}
+
+
 // Apply a small first-person gait offset to the rendered camera and weapon.
 // This runs after GoldSrc's stair/train smoothing so it cannot be folded into
 // the predicted player origin or affect movement prediction.
@@ -444,6 +471,7 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 	float crouchScale;
 	float bobScale;
 	float rollScale;
+	float injurySeverity;
 	float cycleRate;
 	float amplitude;
 	float verticalBob;
@@ -492,6 +520,9 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 
 	lastTime = pparams->time;
 	frametime = Q_min( pparams->frametime, 0.05f );
+	g_flCameraInjurySeveritySmoothed +=
+		( Q_min( 3.0f, Q_max( 0.0f, g_flCameraInjurySeverity )) -
+		g_flCameraInjurySeveritySmoothed ) * Q_min( 1.0f, frametime * 2.5f );
 
 	maxSpeed = ( pparams->movevars && pparams->movevars->maxspeed > 0.0f ) ?
 		pparams->movevars->maxspeed : 320.0f;
@@ -522,10 +553,10 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 	// increases cadence without depending on which movement key was pressed.
 	if( targetIntensity > 0.0f )
 	{
-		cycleRate = 1.25f + speedFraction * 0.80f;
+		cycleRate = 0.95f + speedFraction * 0.45f;
 		phase += frametime * cycleRate * ( 2.0f * M_PI_F );
-		if( phase >= ( 2.0f * M_PI_F ))
-			phase -= ( (int)( phase / ( 2.0f * M_PI_F ))) * ( 2.0f * M_PI_F );
+		if( phase >= ( 4.0f * M_PI_F ))
+			phase -= ( (int)( phase / ( 4.0f * M_PI_F ))) * ( 4.0f * M_PI_F );
 	}
 
 	// Detect a real airborne-to-ground transition for a restrained landing response.
@@ -553,8 +584,11 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 		Q_min( 2.0f, Q_max( 0.0f, cl_camera_bob_scale->value )) : 1.0f;
 	rollScale = cl_camera_bob_roll ?
 		Q_min( 2.0f, Q_max( 0.0f, cl_camera_bob_roll->value )) : 1.0f;
+	injurySeverity = Q_min( 3.0f, Q_max( 0.0f, g_flCameraInjurySeverity ) );
 
-	amplitude = 0.48f * speedFraction * intensity * crouchScale * bobScale;
+	// Injury modestly amplifies the existing gait bob.
+	amplitude = 0.48f * speedFraction * intensity * crouchScale * bobScale *
+		0.80f * ( 1.0f + injurySeverity * 0.12f );
 	verticalBob = ( sin( phase ) * 0.82f + sin( phase * 2.0f ) * 0.18f ) * amplitude;
 	lateralBob = sin( phase + ( M_PI_F * 0.5f )) * amplitude * 0.22f;
 
@@ -574,6 +608,10 @@ static void V_ApplyCameraBob( struct ref_params_s *pparams, cl_entity_t *view )
 	sideFraction = Q_min( 1.0f, Q_max( -1.0f, sideSpeed / maxSpeed ));
 	rollOffset = ( sin( phase + 0.35f ) * 0.28f * speedFraction +
 		sideFraction * 0.40f ) * intensity * crouchScale * bobScale * rollScale;
+
+	// A slower, alternating gait lean gives severe injuries a restrained limp.
+	rollOffset += sin( phase * 0.5f ) * 2.0f * g_flCameraInjurySeveritySmoothed * rollScale;
+	rollOffset = Q_min( 8.0f, Q_max( -8.0f, rollOffset ) );
 
 	bobOffset[0] = right[0] * lateralBob + up[0] * verticalBob;
 	bobOffset[1] = right[1] * lateralBob + up[1] * verticalBob;
@@ -597,6 +635,154 @@ V_CalcRoll
 Used by view and sv_user
 ===============
 */
+
+// Apply faintness effects separately from camera bob so they remain active
+// even when cl_camera_bob is disabled. This lowers the rendered POV without
+// changing the player's collision hull or forced-crouch movement state.
+static void V_ApplyBloodLossEffects( struct ref_params_s *pparams, cl_entity_t *view )
+{
+	static float lastTime = -1.0f;
+	float frametime;
+	float bloodLoss;
+	float cameraDrop;
+
+	if( !pparams )
+		return;
+
+	if( pparams->health <= 0 || pparams->spectator ||
+		pparams->intermission || CL_IsThirdPerson() ||
+		pparams->viewentity > pparams->maxclients )
+	{
+		g_flCameraBloodLossSmoothed = 0.0f;
+		lastTime = pparams->time;
+		return;
+	}
+
+	if( pparams->frametime <= 0.0f )
+		return;
+
+	frametime = Q_min( pparams->frametime, 0.05f );
+
+	if( lastTime < 0.0f || pparams->time < lastTime ||
+		( pparams->time - lastTime ) > 1.0f )
+	{
+		g_flCameraBloodLossSmoothed =
+			Q_min( 100.0f, Q_max( 0.0f, g_flCameraBloodLoss ) );
+	}
+	else
+	{
+		g_flCameraBloodLossSmoothed +=
+			( Q_min( 100.0f, Q_max( 0.0f, g_flCameraBloodLoss ) ) -
+				g_flCameraBloodLossSmoothed ) *
+			Q_min( 1.0f, frametime * 1.8f );
+	}
+
+	lastTime = pparams->time;
+	bloodLoss = Q_min( 100.0f,
+		Q_max( 0.0f, g_flCameraBloodLossSmoothed ) );
+
+	// Lower the viewpoint at substantial blood loss.
+	cameraDrop = Q_min( 1.0f, Q_max( 0.0f,
+		( bloodLoss - 60.0f ) / 40.0f )) * 8.0f;
+
+	pparams->vieworg[2] -= cameraDrop;
+
+	if( view )
+		view->origin[2] -= cameraDrop;
+
+}
+
+
+// Update temporal feedback strength from injury and blood loss.
+// The renderer handles the actual previous-frame alpha composite.
+static void V_UpdateTemporalFeedback( struct ref_params_s *pparams )
+{
+        static float lastTime = -1.0f;
+        float frameScale;
+        float bloodLoss;
+        float targetCrouch;
+        float pulse;
+        float sustainedBlur;
+
+        if( !pparams )
+                return;
+
+        if( pparams->health <= 0 || pparams->spectator ||
+                pparams->intermission || CL_IsThirdPerson() ||
+                pparams->viewentity > pparams->maxclients )
+        {
+                g_flTemporalFeedbackTimer = 0.0f;
+                g_flTemporalFeedbackStrength = 0.0f;
+                g_flTemporalFeedbackCrouchState = 0.0f;
+                lastTime = pparams->time;
+
+                if( gEngfuncs.Cvar_SetValue )
+                        gEngfuncs.Cvar_SetValue( "r_temporal_feedback", 0.0f );
+                return;
+        }
+
+        if( pparams->frametime <= 0.0f )
+                return;
+
+        frameScale = pparams->frametime * 70.0f;
+        bloodLoss = Q_min( 100.0f,
+                Q_max( 0.0f, g_flCameraBloodLoss ) );
+
+        if( lastTime < 0.0f || pparams->time < lastTime ||
+                ( pparams->time - lastTime ) > 1.0f )
+        {
+                g_flTemporalFeedbackTimer = 0.0f;
+                g_flTemporalFeedbackStrength = 0.0f;
+                g_flTemporalFeedbackCrouchState = 0.0f;
+        }
+
+        lastTime = pparams->time;
+
+        // Substantial blood loss forces a lowered stance. Otherwise,
+        // use the actual eye height to approximate the player's crouch state.
+        targetCrouch = ( bloodLoss > 60.0f ||
+                pparams->viewheight[2] < 20.0f ) ? 1.0f : 0.0f;
+
+        g_flTemporalFeedbackCrouchState +=
+                ( targetCrouch - g_flTemporalFeedbackCrouchState ) *
+                Q_min( 1.0f, frameScale / 10.0f );
+
+        // Original MovePlayer() only raises BlurTimer while Injuries > 1.
+        if( g_flCameraInjurySeverity > 1.0f )
+        {
+                pulse = sin( pparams->time * 10.0f ) *
+                        bloodLoss * 30.0f;
+                sustainedBlur = bloodLoss * 2.0f *
+                        ( 2.0f - g_flTemporalFeedbackCrouchState );
+
+                // Bound the persistence timer to prevent excessive motion trails.
+                g_flTemporalFeedbackTimer = Q_min( 800.0f,
+                		Q_max( g_flTemporalFeedbackTimer,
+                				Q_max( pulse, sustainedBlur ) ) );
+        }
+
+        // CurveValue(0, BlurVolume, 20), followed by the timer contribution.
+        g_flTemporalFeedbackStrength +=
+                -g_flTemporalFeedbackStrength * Q_min( 1.0f, frameScale / 20.0f );
+
+        g_flTemporalFeedbackStrength = Q_min( 0.80f,
+                Q_max( 0.0f, g_flTemporalFeedbackStrength ) );
+
+        if( g_flTemporalFeedbackTimer > 0.0f )
+        {
+                g_flTemporalFeedbackStrength = Q_max( g_flTemporalFeedbackStrength,
+                        Q_min( 0.80f, g_flTemporalFeedbackTimer / 1000.0f ) );
+
+                g_flTemporalFeedbackTimer = Q_max( 0.0f,
+                        g_flTemporalFeedbackTimer - frameScale );
+        }
+
+        if( gEngfuncs.Cvar_SetValue )
+                gEngfuncs.Cvar_SetValue(
+                        "r_temporal_feedback", g_flTemporalFeedbackStrength );
+}
+
+
 float V_CalcRoll( vec3_t angles, vec3_t velocity, float rollangle, float rollspeed )
 {
 	float sign;
@@ -1084,6 +1270,8 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 	// Apply camera movement after GoldSrc stair/train smoothing but before
 	// the independent weapon bob/lag pass.
 	V_ApplyCameraBob( pparams, view );
+	V_ApplyBloodLossEffects( pparams, view );
+        V_UpdateTemporalFeedback( pparams );
 
 	// Portal 2 applies weapon bob first, then directional BaseViewModel lag,
 	// after the player view and GoldSrc stair/train smoothing are finalized.
@@ -1999,6 +2187,8 @@ void V_Init( void )
 	cl_camera_bob = gEngfuncs.pfnRegisterVariable( "cl_camera_bob", "1", FCVAR_ARCHIVE );
 	cl_camera_bob_scale = gEngfuncs.pfnRegisterVariable( "cl_camera_bob_scale", "1.0", FCVAR_ARCHIVE );
 	cl_camera_bob_roll = gEngfuncs.pfnRegisterVariable( "cl_camera_bob_roll", "1.0", FCVAR_ARCHIVE );
+	gEngfuncs.pfnHookUserMsg( "BloodLossState", V_MsgFunc_BloodLossState );
+	gEngfuncs.pfnHookUserMsg( "InjuryState", V_MsgFunc_InjuryState );
 }
 
 //#define TRACE_TEST	1
