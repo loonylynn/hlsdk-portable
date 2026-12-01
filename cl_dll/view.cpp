@@ -362,7 +362,7 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 	// The baseline is removed so the camera oscillates around its normal height.
 	playerViewBobScale = cl_player_view_bob ?
 		Q_max( 0.0f, cl_player_view_bob->value ) : 1.0f;
-	if( pparams->onground && speed > 1.0f && playerViewBobScale > 0.0f )
+	if( !CL_IsThirdPerson() && pparams->onground && speed > 1.0f && playerViewBobScale > 0.0f )
 	{
 		float centeredBob = verticalBob - speed * 0.0015f;
 		pparams->vieworg[2] += centeredBob * 0.45f * playerViewBobScale;
