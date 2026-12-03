@@ -169,3 +169,13 @@ destructor is valid, and all subobjects are destroyed by its root destructor. A 
 entrypoint must own the registry for the entire interval in which the engine
 can invoke callbacks and must route its actual `OnFreeEntPrivateData`
 function through that registry.
+
+
+## Module callback integration boundary
+
+The ABI fixture now owns a long-lived fixed-capacity private-object registry.
+Its `GetNewDLLFunctions` slot-0 callback routes directly to
+`on_free_ent_private_data`. A test-only exported registration seam allows the
+host smoke test to register a synthetic object, invoke the callback through
+the negotiated table, and verify exactly-once destruction across the
+`dlopen` module boundary. The seam is not a production gameplay API.
