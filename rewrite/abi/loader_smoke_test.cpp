@@ -1,4 +1,6 @@
 #include "abi/private_object_registry.hpp"
+#include "abi/entity_class_registry.hpp"
+#include "abi/server_api.hpp"
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
 #include "abi/new_dll_api.hpp"
@@ -23,7 +25,10 @@ using GetNewDLLFunctionsFn = abi::GetNewDLLFunctionsFunction;
 using PrivateObjectDestructor = abi::PrivateObjectRegistryE4C85F3<4096>::Destructor;
 using RegisterPrivateObjectForTestFn = int (*)(
     abi::EdictE4C85F3*, void*, PrivateObjectDestructor);
-using GameInitFunction = void (*)();
+using GameInitFunction = abi::GameInitCallbackV140;
+using DispatchSpawnFunction = abi::DispatchSpawnCallbackV140;
+using EntityClassCallback = abi::EntityClassRegistryE4C85F3<64>::Callback;
+using RegisterEntityClassForTestFn = int (*)(const char*, EntityClassCallback, EntityClassCallback, void*);
 
 struct ServerCallbackTableV140 {
     abi::GenericFunction slots[abi::kGoldSrcServerCallbackCount];
@@ -35,6 +40,12 @@ int g_time_calls = 0;
 int g_precache_calls = 0;
 int g_private_object_destructor_calls = 0;
 int g_private_object_destroyed_value = 0;
+const char* g_spawn_classname = "test_spawn_entity";
+int g_spawn_construct_calls = 0;
+int g_spawn_calls = 0;
+int g_spawn_context_seen = 0;
+bool g_spawn_construct_ok = true;
+bool g_spawn_ok = true;
 
 struct SyntheticPrivateObject {
     int value;
@@ -44,6 +55,24 @@ void destroy_synthetic_private_object(void* object) noexcept {
     ++g_private_object_destructor_calls;
     g_private_object_destroyed_value =
         static_cast<SyntheticPrivateObject*>(object)->value;
+}
+
+const char* fake_string_from_index(abi::EngineStringHandle handle) {
+    return handle == 42 ? g_spawn_classname : nullptr;
+}
+
+bool fake_entity_construct(abi::EntityHandleE4C85F3 handle, void* context) noexcept {
+    if (!handle.edict || !context) return false;
+    ++g_spawn_construct_calls;
+    g_spawn_context_seen = *static_cast<int*>(context);
+    return g_spawn_construct_ok;
+}
+
+bool fake_entity_spawn(abi::EntityHandleE4C85F3 handle, void* context) noexcept {
+    if (!handle.edict || !context || *static_cast<int*>(context) != g_spawn_context_seen)
+        return false;
+    ++g_spawn_calls;
+    return g_spawn_ok;
 }
 
 void fake_server_print(const char* message) {
@@ -93,7 +122,7 @@ bool check_symbol(void* handle, const char* name, void** output) {
 
 bool all_callback_slots_after_game_init_are_null(
     const ServerCallbackTableV140& table) {
-    for (std::size_t i = 1; i < abi::kGoldSrcServerCallbackCount; ++i) {
+    for (std::size_t i = 2; i < abi::kGoldSrcServerCallbackCount; ++i) {
         if (table.slots[i] != nullptr) {
             std::cerr << "Unexpected non-null callback slot " << i << '\n';
             return false;
@@ -154,6 +183,7 @@ int main(int argc, char** argv) {
     void* api2_symbol = nullptr;
     void* new_api_symbol = nullptr;
     void* register_private_object_symbol = nullptr;
+    void* register_entity_class_symbol = nullptr;
 
     bool ok = true;
     ok = check_symbol(module, "GiveFnptrsToDll", &give_symbol) && ok;
@@ -162,6 +192,8 @@ int main(int argc, char** argv) {
     ok = check_symbol(module, "GetNewDLLFunctions", &new_api_symbol) && ok;
     ok = check_symbol(module, "HLSDK_ABI_RegisterPrivateObjectForTest",
                       &register_private_object_symbol) && ok;
+    ok = check_symbol(module, "HLSDK_ABI_RegisterEntityClassForTest",
+                      &register_entity_class_symbol) && ok;
 
     if (!ok) {
         dlclose(module);
@@ -174,6 +206,8 @@ int main(int argc, char** argv) {
     const auto get_new_api = reinterpret_cast<GetNewDLLFunctionsFn>(new_api_symbol);
     const auto register_private_object =
         reinterpret_cast<RegisterPrivateObjectForTestFn>(register_private_object_symbol);
+    const auto register_entity_class =
+        reinterpret_cast<RegisterEntityClassForTestFn>(register_entity_class_symbol);
 
     abi::XashEngineFunctionsE4C85F3 engine_functions{};
     engine_functions.slots[static_cast<std::size_t>(
@@ -185,6 +219,9 @@ int main(int argc, char** argv) {
     engine_functions.slots[static_cast<std::size_t>(
         abi::XashEngineSlotE4C85F3::PrecacheModel)] =
         as_generic(&fake_precache_model);
+    engine_functions.slots[static_cast<std::size_t>(
+        abi::XashEngineSlotE4C85F3::SzFromIndex)] =
+        reinterpret_cast<abi::GenericFunction>(&fake_string_from_index);
 
     int dummy_global_variables = 0;
     give(&engine_functions, &dummy_global_variables);
@@ -200,15 +237,16 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (!callbacks.slots[0] ||
+    if (!callbacks.slots[abi::kGameInitCallbackSlotV140] ||
+        !callbacks.slots[abi::kDispatchSpawnCallbackSlotV140] ||
         !all_callback_slots_after_game_init_are_null(callbacks)) {
-        std::cerr << "GetEntityAPI2 did not return only the GameInit probe callback\n";
+        std::cerr << "GetEntityAPI2 did not return GameInit and DispatchSpawn callbacks\n";
         dlclose(module);
         return 1;
     }
 
     const auto game_init =
-        reinterpret_cast<GameInitFunction>(callbacks.slots[0]);
+        reinterpret_cast<GameInitFunction>(callbacks.slots[abi::kGameInitCallbackSlotV140]);
     game_init();
 
     if (g_print_calls != 2 ||
@@ -221,15 +259,60 @@ int main(int argc, char** argv) {
     }
     std::cout << "OK GameInit invoked ServerPrint, Time and PrecacheModel through the typed adapter\n";
 
+    // Exercise the actual DLL_FUNCTIONS Spawn slot through the loaded module.
+    int entity_context = 2468;
+    if (register_entity_class("test_spawn_entity", &fake_entity_construct,
+                              &fake_entity_spawn, &entity_context) != 1) {
+        std::cerr << "Test fixture could not register a classname callback pair\\n";
+        dlclose(module);
+        return 1;
+    }
+    abi::EdictE4C85F3 spawn_edict{};
+    spawn_edict.free = 0;
+    spawn_edict.serialnumber = 91;
+    spawn_edict.v.classname = 42;
+    const auto dispatch_spawn = reinterpret_cast<DispatchSpawnFunction>(
+        callbacks.slots[abi::kDispatchSpawnCallbackSlotV140]);
+    if (dispatch_spawn(&spawn_edict) != 1 ||
+        g_spawn_construct_calls != 1 || g_spawn_calls != 1 ||
+        g_spawn_context_seen != 2468) {
+        std::cerr << "DispatchSpawn did not route classname -> construct -> spawn\\n";
+        dlclose(module);
+        return 1;
+    }
+    g_spawn_classname = "unregistered_class";
+    if (dispatch_spawn(&spawn_edict) != 0 ||
+        g_spawn_construct_calls != 1 || g_spawn_calls != 1) {
+        std::cerr << "DispatchSpawn did not safely reject an unknown classname\\n";
+        dlclose(module);
+        return 1;
+    }
+    g_spawn_classname = "test_spawn_entity";
+    g_spawn_construct_ok = false;
+    if (dispatch_spawn(&spawn_edict) != 0 || g_spawn_calls != 1) {
+        std::cerr << "DispatchSpawn invoked Spawn after construction failure\\n";
+        dlclose(module);
+        return 1;
+    }
+    g_spawn_construct_ok = true;
+    spawn_edict.free = 1;
+    if (dispatch_spawn(&spawn_edict) != 0 || g_spawn_construct_calls != 2) {
+        std::cerr << "DispatchSpawn allowed a freed edict to reach class callbacks\\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK DLL_FUNCTIONS DispatchSpawn resolves classname and dispatches construct then spawn; unknown/freed entities fail closed\\n";
+
     std::memset(&callbacks, 0xA5, sizeof(callbacks));
     if (get_legacy(&callbacks, 140) != 1 ||
-        callbacks.slots[0] == nullptr ||
+        callbacks.slots[abi::kGameInitCallbackSlotV140] == nullptr ||
+        callbacks.slots[abi::kDispatchSpawnCallbackSlotV140] == nullptr ||
         !all_callback_slots_after_game_init_are_null(callbacks)) {
         std::cerr << "GetEntityAPI failed its version-140 callback-table smoke test\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK GetEntityAPI accepted version 140 and returned the GameInit probe callback\n";
+    std::cout << "OK GetEntityAPI accepted version 140 and returned GameInit plus DispatchSpawn\n";
 
     version = 999;
     if (get_api2(&callbacks, &version) != 0 || version != 140) {
