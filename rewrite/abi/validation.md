@@ -80,8 +80,8 @@ readelf -h \
 The rewrite tree contains an ABI-only shared module and a small dynamic-loader host:
 
 - `abi/server_entrypoints.cpp` exports `GiveFnptrsToDll`, `GetEntityAPI`, and `GetEntityAPI2`.
-- `abi/loader_smoke_test.cpp` opens that test module with `dlopen`, resolves the three names, tests version-140 negotiation, and checks that all 50 callback slots are initialized.
-- The module deliberately returns an all-null callback table. It contains no gameplay and is **not a functioning game DLL**.
+- `abi/loader_smoke_test.cpp` opens that test module with `dlopen`, resolves the three names, negotiates version 140, and invokes one synthetic `GameInit` callback.
+- That test callback calls only the typed `ServerPrint`, `Time`, and `PrecacheModel` wrappers against a fake engine table. The other 49 server callback slots remain null. It contains no gameplay and is **not a functioning game DLL**.
 
 Build and run it in the isolated build directory:
 
@@ -99,7 +99,7 @@ Expected test name: `hlsdk_rewrite_server_module_entrypoints`.
 
 Do not copy `hlsdk_server_abi_probe.so` into the active game directory or rename it to `hl.so`. Its only purpose is to exercise the exported entry points and version negotiation in a local test process.
 
-A passing test still does not prove the engine callback function signatures, the 159 individual engine-function types, or in-engine entity lifecycle behaviour. Those are later validation phases.
+A passing test still does not prove the complete engine callback function signatures, the 159 individual engine-function types, or live in-engine entity lifecycle behaviour. Those are later validation phases.
 
 ## Pass B.1 — pinned engine callback slot-name inventory
 
@@ -140,9 +140,11 @@ slot, and null string argument before dispatch. Its function-pointer casts are
 deliberately limited to these individually reviewed signatures.
 
 A fake-engine test populates only those three table positions and verifies
-dispatch, argument/result handling, and null handling. It does not invoke a
-live Xash3D engine and does not validate entity, movement, save/restore, or
-client interfaces.
+dispatch, argument/result handling, and null handling. The dynamic-loader test
+also passes the fake table through `GiveFnptrsToDll` and invokes the synthetic
+`GameInit` callback, proving this narrow path end to end inside the test process.
+It does not invoke a live Xash3D engine and does not validate entity, movement,
+save/restore, or client interfaces.
 
 Build and run:
 
