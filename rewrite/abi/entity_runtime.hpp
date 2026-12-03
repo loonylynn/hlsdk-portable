@@ -4,6 +4,7 @@
 #include "abi/entity_object_factory.hpp"
 #include "abi/entity_keyvalue_store.hpp"
 #include "abi/entity_properties.hpp"
+#include "abi/entity_targets.hpp"
 
 #include <cstddef>
 
@@ -27,7 +28,9 @@ template <std::size_t PrivateCapacity, std::size_t ClassCapacity,
           std::size_t KeyValuesPerEntity = 32,
           std::size_t KeyValueMaxClassnameLength = 64,
           std::size_t KeyValueMaxKeyLength = 64,
-          std::size_t KeyValueMaxValueLength = 256>
+          std::size_t KeyValueMaxValueLength = 256,
+          std::size_t TargetRelationshipCapacity = KeyValueEntityCapacity,
+          std::size_t MaxTargetMatches = 128>
 class EntityRuntimeE4C85F3 final {
 public:
     using PrivateRegistry = PrivateObjectRegistryE4C85F3<PrivateCapacity>;
@@ -40,6 +43,9 @@ public:
         KeyValueMaxValueLength>;
     using KeyValueCaptureResult = EntityKeyValueCaptureResultE4C85F3;
     using PropertyReader = EntityPropertyReaderE4C85F3<KeyValueStore>;
+    using KillTargetRegistry = EntityKillTargetRegistryE4C85F3<TargetRelationshipCapacity>;
+    using TargetFireReport = EntityTargetFireReportE4C85F3;
+    using TargetFireStatus = EntityTargetFireStatusE4C85F3;
 
     EntityRuntimeE4C85F3() noexcept : lifecycle_(nullptr) {}
 
@@ -130,11 +136,31 @@ public:
             return EntityDispatchResultE4C85F3::ClassesNotInitialized;
         const EntityHandleE4C85F3 handle = lifecycle_.capture(edict);
         if (!handle) return EntityDispatchResultE4C85F3::InvalidEntity;
+        // killtarget is not an entvars field. Convert its temporary map text
+        // to an engine string handle before the KeyValue record is cleared.
+        const char* killtarget_text = nullptr;
+        EngineStringHandle killtarget_handle = 0;
+        if (key_values_.get(handle, "killtarget", killtarget_text) &&
+            killtarget_text && killtarget_text[0] != '\0') {
+            if (!lifecycle_.allocate_string(killtarget_text, killtarget_handle)) {
+                key_values_.clear(handle);
+                return EntityDispatchResultE4C85F3::MissingStringService;
+            }
+            if (!kill_targets_.set(handle, killtarget_handle)) {
+                key_values_.clear(handle);
+                return EntityDispatchResultE4C85F3::TargetRelationshipCapacityExceeded;
+            }
+        } else {
+            kill_targets_.clear(handle);
+        }
+
         const EntityDispatchResultE4C85F3 result =
             classes_.dispatch_spawn(handle, lifecycle_);
         // The class construct/Spawn callbacks have now had their only
         // synchronous opportunity to inspect map properties.
         key_values_.clear(handle);
+        if (result != EntityDispatchResultE4C85F3::Dispatched)
+            kill_targets_.clear(handle);
         return result;
     }
 
@@ -166,6 +192,7 @@ public:
 
     bool on_free_private_data(EdictE4C85F3* edict) noexcept {
         key_values_.clear_edict(edict);
+        kill_targets_.clear_edict(edict);
         return private_objects_.on_free_ent_private_data(edict);
     }
 
@@ -175,9 +202,94 @@ public:
         if (private_objects_.active_count() != 0) return false;
         classes_.clear();
         key_values_.clear_all();
+        kill_targets_.clear_all();
         classes_initialized_ = false;
         lifecycle_.bind(nullptr);
         return true;
+    }
+
+    TargetFireReport fire_targets(
+        EntityHandleE4C85F3 source, EntityHandleE4C85F3 activator,
+        EntityUseTypeE4C85F3 use_type, float value) noexcept {
+        TargetFireReport report{};
+        if (!lifecycle_.valid()) {
+            report.status = TargetFireStatus::MissingEngineServices;
+            return report;
+        }
+        if (!classes_initialized_) {
+            report.status = TargetFireStatus::ClassesNotInitialized;
+            return report;
+        }
+        if (!lifecycle_.resolve(source)) {
+            report.status = TargetFireStatus::InvalidSource;
+            return report;
+        }
+        if (activator.edict && !lifecycle_.resolve(activator)) {
+            report.status = TargetFireStatus::InvalidActivator;
+            return report;
+        }
+
+        const char* target_name = nullptr;
+        if (source.edict->v.target != 0 &&
+            !lifecycle_.string_from_handle(source.edict->v.target, target_name)) {
+            report.status = TargetFireStatus::MissingEngineServices;
+            return report;
+        }
+
+        EngineStringHandle killtarget_handle = 0;
+        const char* killtarget_name = nullptr;
+        if (kill_targets_.get(source, killtarget_handle) &&
+            !lifecycle_.string_from_handle(killtarget_handle, killtarget_name)) {
+            report.status = TargetFireStatus::MissingEngineServices;
+            return report;
+        }
+
+        if ((target_name && target_name[0] != '\0') ||
+            (killtarget_name && killtarget_name[0] != '\0')) {
+            if (!lifecycle_.can_find_entity_by_string()) {
+                report.status = TargetFireStatus::MissingFindService;
+                return report;
+            }
+        }
+
+        EntityHandleE4C85F3 kill_matches[MaxTargetMatches]{};
+        EntityHandleE4C85F3 target_matches[MaxTargetMatches]{};
+        std::size_t kill_count = 0;
+        std::size_t target_count = 0;
+        if (killtarget_name && killtarget_name[0] != '\0' &&
+            !collect_targetname_matches(killtarget_name, kill_matches, kill_count)) {
+            report.status = TargetFireStatus::TargetMatchCapacityExceeded;
+            return report;
+        }
+        if (target_name && target_name[0] != '\0' &&
+            !collect_targetname_matches(target_name, target_matches, target_count)) {
+            report.status = TargetFireStatus::TargetMatchCapacityExceeded;
+            return report;
+        }
+
+        // Snapshot both sets before mutating the world. killtarget is applied
+        // first; any overlapping target handles are stale by the time the
+        // target callbacks run and are safely skipped.
+        for (std::size_t i = 0; i < kill_count; ++i) {
+            if (lifecycle_.remove_entity(kill_matches[i]))
+                ++report.kill_targets_removed;
+            else
+                ++report.kill_target_remove_failures;
+        }
+
+        report.target_matches = target_count;
+        for (std::size_t i = 0; i < target_count; ++i) {
+            const EntityEventDispatchResultE4C85F3 dispatched =
+                classes_.dispatch_target_use(
+                    target_matches[i], activator, source, use_type, value,
+                    lifecycle_);
+            if (dispatched == EntityEventDispatchResultE4C85F3::Dispatched)
+                ++report.target_callbacks_dispatched;
+            else
+                ++report.target_callbacks_skipped;
+        }
+        report.status = TargetFireStatus::Completed;
+        return report;
     }
 
     std::size_t live_object_count() const noexcept {
@@ -185,6 +297,26 @@ public:
     }
 
 private:
+    bool collect_targetname_matches(
+        const char* targetname,
+        EntityHandleE4C85F3 (&output)[MaxTargetMatches],
+        std::size_t& count) const noexcept {
+        count = 0;
+        EntityHandleE4C85F3 cursor{};
+        for (;;) {
+            EntityHandleE4C85F3 found{};
+            bool has_match = false;
+            if (!lifecycle_.find_entity_by_string(
+                    cursor, "targetname", targetname, found, has_match))
+                return false;
+            if (!has_match) return true;
+            if (cursor.edict == found.edict || count >= MaxTargetMatches)
+                return false;
+            output[count++] = found;
+            cursor = found;
+        }
+    }
+
     using PairDispatchMethod = EntityEventDispatchResultE4C85F3
         (ClassRegistry::*)(EntityHandleE4C85F3, EntityHandleE4C85F3,
                            const EntityLifecycleE4C85F3&) const noexcept;
@@ -214,6 +346,7 @@ private:
     PrivateRegistry private_objects_{};
     ClassRegistry classes_{};
     KeyValueStore key_values_{};
+    KillTargetRegistry kill_targets_{};
     bool classes_initialized_ = false;
 };
 
