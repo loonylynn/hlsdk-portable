@@ -8,7 +8,7 @@ The current project exposes these server-side entry points:
 
 - `GiveFnptrsToDll`: receives the engine function table and global-variable block during module initialization.
 - `GetEntityAPI` and `GetEntityAPI2`: provide the versioned game-DLL callback table. The current project requests interface version 140.
-- `Server_GetPhysicsInterface`: Xash3D-specific physics extension used by the existing ragdoll/physics integration.
+- `Server_GetPhysicsInterface`: a Xash3D-specific physics extension implemented in the current server source for the ragdoll/physics integration. Its presence in the built module's dynamic symbol table must be verified; a source definition alone does not prove that the loader can resolve it.
 
 The callback table is positional ABI. Its field order, field types, calling convention, and pointer width are part of the contract. A replacement must not reorder, omit, or silently change callbacks.
 
