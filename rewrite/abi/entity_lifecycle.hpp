@@ -60,6 +60,9 @@ public:
         const auto fn = get<RemoveEntityFunction>(XashEngineSlotE4C85F3::RemoveEntity);
         if (!fn) return false;
         fn(handle.edict);
+        // Pinned Xash rejects removal of world/client edicts. Preserve the
+        // caller's handle unless the engine actually invalidated the slot.
+        if (resolve(handle)) return false;
         handle = {};
         return true;
     }
