@@ -142,6 +142,17 @@ int main() {
             abi::EntityDispatchResultE4C85F3::ClassesNotInitialized)
         return fail("runtime dispatched entities before class initialization") ? 0 : 1;
 
+    abi::KeyValueDataE4C85F3 pre_init_property{
+        const_cast<char*>("runtime_test_entity"),
+        const_cast<char*>("targetname"),
+        const_cast<char*>("too_early"),
+        77
+    };
+    if (runtime.capture_key_value(&g_edict, &pre_init_property) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::ClassesNotInitialized ||
+        pre_init_property.fHandled != 0)
+        return fail("runtime accepted KeyValue data before GameInit class setup") ? 0 : 1;
+
     if (runtime.initialize_classes(duplicate_definitions, 2) !=
             abi::EntityRuntimeClassInitResultE4C85F3::DuplicateClassname ||
         runtime.classes().size() != 0 || runtime.classes().is_sealed())
