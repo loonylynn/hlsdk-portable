@@ -238,6 +238,7 @@ int main() {
 
     // A callback may also remove the entity whose callback is executing.
     // The dispatch layer must return without inspecting that invalidated edict.
+    context.expected_other = &self;
     context.remove_self = true;
     if (runtime.dispatch_touch(&self, &self) !=
             abi::EntityEventDispatchResultE4C85F3::Dispatched ||
