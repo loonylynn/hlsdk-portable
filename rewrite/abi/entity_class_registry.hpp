@@ -31,7 +31,6 @@ enum class EntityDispatchResultE4C85F3 {
     RegistryFull
 };
 
-template <std::size_t MaxClassnameLength = 64>
 struct EntityClassDefinitionE4C85F3 {
     const char* classname = nullptr;
     bool (*construct)(EntityHandleE4C85F3, void*) noexcept = nullptr;
@@ -51,7 +50,7 @@ class EntityClassRegistryE4C85F3 final {
 
 public:
     using Callback = bool (*)(EntityHandleE4C85F3, void*) noexcept;
-    using Definition = EntityClassDefinitionE4C85F3<MaxClassnameLength>;
+    using Definition = EntityClassDefinitionE4C85F3;
     using RegistrationResult = EntityClassRegistrationResultE4C85F3;
 
     // Legacy one-at-a-time registration remains useful for isolated primitive
