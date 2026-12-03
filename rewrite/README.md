@@ -31,4 +31,5 @@ The initial supported validation target is the project's current Linux i386 Xash
 - No weapon, NPC, HUD, Game Instructor, water, renderer, or engine changes.
 - No replacement of the current `server` or `client` build targets yet.
 
-See [ABI contract](abi/contract.md) and [validation plan](abi/validation.md).
+See [ABI contract](abi/contract.md), [validation plan](abi/validation.md),
+and the [entity lifecycle bridge contract](abi/entity_lifecycle_contract.md).
