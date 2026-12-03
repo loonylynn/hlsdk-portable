@@ -94,6 +94,11 @@ leaf storage, and the private-data allocation. Game code must not allocate or
 free those objects directly. The C++ runtime's entity objects will remain
 separate and refer to engine records through validated handles.
 
-The i386 assertions are not yet a live-engine conformance proof. A separate
-compiler-generated comparison against the exact pinned Xash3D checkout is a
-required gate before any real entity pointer or shared-state block is accessed.
+The independently authored shared-data records have now passed a
+compiler-generated comparison against the local Xash3D checkout at
+`7fdbf25a2dcc2ab31b2530347a907976912f803c` for Linux i386. The audit
+compared record sizes, alignments, and the declared field offsets against the
+actual engine headers. This closes the shared-data layout gate for the
+specific audited records; it does not validate runtime entity lifecycle,
+callable signatures beyond previously tested wrappers, or the complete
+engine ABI.
