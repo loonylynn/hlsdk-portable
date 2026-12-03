@@ -265,8 +265,10 @@ int main(int argc, char** argv) {
     }
     const int print_calls_before_null = g_print_calls;
     on_free(nullptr);
+    abi::EdictE4C85F3 empty_private_data_edict{};
+    on_free(&empty_private_data_edict);
     if (g_print_calls != print_calls_before_null) {
-        std::cerr << "OnFreeEntPrivateData did not reject a null entity pointer\n";
+        std::cerr << "OnFreeEntPrivateData did not ignore null entity/private-data inputs\n";
         dlclose(module);
         return 1;
     }
