@@ -204,6 +204,10 @@ int main() {
     if (runtime.dispatch_think(&no_event) !=
             abi::EntityEventDispatchResultE4C85F3::CallbackNotRegistered ||
         runtime.dispatch_use(&no_event, &self) !=
+            abi::EntityEventDispatchResultE4C85F3::CallbackNotRegistered ||
+        runtime.dispatch_touch(&no_event, &self) !=
+            abi::EntityEventDispatchResultE4C85F3::CallbackNotRegistered ||
+        runtime.dispatch_blocked(&no_event, &self) !=
             abi::EntityEventDispatchResultE4C85F3::CallbackNotRegistered)
         return fail("absent optional event callbacks were not rejected explicitly") ? 0 : 1;
 
