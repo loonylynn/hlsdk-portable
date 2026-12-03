@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
     targetname_data.szValue = targetname_final;
     key_value(&spawn_edict, &targetname_data);
     if (targetname_data.fHandled != 1) {
-        std::cerr << "KeyValue did not accept a duplicate property update\\n";
+        std::cerr << "KeyValue did not preserve a duplicate property occurrence\\n";
         dlclose(module);
         return 1;
     }
@@ -283,7 +283,7 @@ int main(int argc, char** argv) {
         dlclose(module);
         return 1;
     }
-    std::cout << "OK KeyValue copied map properties, applied last-value-wins duplicates and rejected malformed input\\n";
+    std::cout << "OK KeyValue copied map properties, preserved duplicate occurrences and rejected malformed input\\n";
 
     if (dispatch_spawn(&spawn_edict) != 1) {
         std::cerr << "DispatchSpawn did not use the internally registered class definition\n";
