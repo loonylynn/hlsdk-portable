@@ -383,3 +383,40 @@ the audited unload sequence is `SV_UnloadProgs` -> `SV_DeactivateServer` ->
 `OnFreeEntPrivateData` -> `GameShutdown`. This is why the runtime can require
 zero live object registrations at GameShutdown. Re-audit this ordering before
 changing the pinned engine revision.
+
+## Pass B.12 — one-shot module-owned entity class registration
+
+The class registry now accepts a complete array of entity definitions in one
+atomic operation. It validates all classnames, callbacks, duplicates and
+capacity before changing any entry. On success it seals the registry; late
+single or batch registrations are rejected until a safe runtime shutdown
+clears it.
+
+The module runtime exposes an explicit GameInit-time initialization path.
+Class initialization before engine binding and repeated initialization are
+rejected. Spawn dispatch also fails closed before the class table is ready.
+The engine-facing probe module owns its synthetic class table and submits it
+during GameInit; the previous exported classname-registration test seam has
+been removed.
+
+The class-definition array is read synchronously and its classname strings
+are copied into fixed-capacity storage. Callback contexts remain non-owning:
+the production rule is static-duration context storage that remains valid
+until every entity using that class has been released and GameShutdown has
+completed. No heap allocation or engine-owned entity/private-data ownership
+was introduced.
+
+The existing tests now additionally cover:
+- Duplicate names within a batch, invalid/null definitions, and capacity
+  overflow without partial registration.
+- Successful sealing, rejection of later registration, and clear/reset.
+- Class initialization before engine binding, dispatch before initialization,
+  repeated initialization, and failure atomicity.
+- Module-owned class definitions installed from GameInit in the dlopen probe.
+
+See [entity class registration contract](entity_class_registration_contract.md)
+for the initialization and callback-context lifetime rules.
+
+Re-run the full i386 CMake build and CTest suite. This remains an isolated
+synthetic ABI probe; it does not validate production entity capacities, live
+Xash map loading, map key/value parsing, save/restore, or migrated gameplay.
