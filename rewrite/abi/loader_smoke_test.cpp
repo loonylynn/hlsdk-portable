@@ -18,7 +18,7 @@ namespace {
 using GiveFnptrsToDllFn = void (*)(const void*, void*);
 using GetEntityAPIFn = int (*)(void*, int);
 using GetEntityAPI2Fn = int (*)(void*, int*);
-using GetNewDLLFunctionsFn = int (*)(abi::GoldSrcNewServerCallbacksV1*, int*);
+using GetNewDLLFunctionsFn = abi::GetNewDLLFunctionsFunction;
 using GameInitFunction = void (*)();
 
 struct ServerCallbackTableV140 {
@@ -99,7 +99,7 @@ bool all_callback_slots_null(const ServerCallbackTableV140& table) {
 
 bool all_new_callback_slots_after_on_free_are_null(
     const abi::GoldSrcNewServerCallbacksV1& table) {
-    for (std::size_t i = 1; i < abi::kGoldSrcNewCallbackCount; ++i) {
+    for (std::size_t i = 1; i < abi::kGoldSrcNewServerCallbackCount; ++i) {
         if (table.slots[i] != nullptr) {
             std::cerr << "Unexpected NEW_DLL_FUNCTIONS callback slot " << i << '\n';
             return false;
@@ -110,7 +110,7 @@ bool all_new_callback_slots_after_on_free_are_null(
 
 bool all_new_callback_slots_null(
     const abi::GoldSrcNewServerCallbacksV1& table) {
-    for (std::size_t i = 0; i < abi::kGoldSrcNewCallbackCount; ++i) {
+    for (std::size_t i = 0; i < abi::kGoldSrcNewServerCallbackCount; ++i) {
         if (table.slots[i] != nullptr) {
             std::cerr << "NEW_DLL_FUNCTIONS callback slot " << i << " was not cleared\n";
             return false;
