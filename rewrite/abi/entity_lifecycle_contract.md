@@ -245,3 +245,19 @@ isolation, stale-handle rejection, missing string-service handling, duplicate
 and invalid registration rejection, copied bounded storage, and capacity
 limits. This remains an isolated dispatch primitive rather than a complete
 map entity pipeline.
+
+
+## Server Spawn callback bridge
+
+The pinned server callback table's first entries are GameInit and Spawn.
+The independently declared i386 types and positions are in
+`abi/server_api.hpp`. The ABI fixture's slot-1 adapter validates the edict
+through the lifecycle bridge, then dispatches its classname through the
+class registry. A successful test dispatch returns 1; every rejected path
+returns 0 in this fixture.
+
+The loader smoke test drives this callback through the module's negotiated
+`GetEntityAPI2` table using a fake engine string service. It does not load a
+map or call Xash3D's live server. The test registration export and 64-entry
+registry are instrumentation only and must not become the production
+registration API or final capacity choice.
