@@ -226,3 +226,23 @@ if(BUILD_TESTING)
         COMMAND hlsdk_rewrite_entity_runtime_test
     )
 endif()
+
+
+# Bounded, allocation-free map KeyValue collection and dispatch tests.
+add_executable(hlsdk_rewrite_entity_keyvalue_store_test
+    abi/entity_keyvalue_store_test.cpp
+)
+target_compile_features(hlsdk_rewrite_entity_keyvalue_store_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_entity_keyvalue_store_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_entity_keyvalue_store_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_entity_keyvalue_store
+        COMMAND hlsdk_rewrite_entity_keyvalue_store_test
+    )
+endif()
