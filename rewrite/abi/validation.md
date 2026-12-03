@@ -244,3 +244,14 @@ callback safety, null inputs, and capacity exhaustion.
 The test does not allocate or free private-data memory. It models the Xash
 ordering in which the old `pvPrivateData` remains attached during
 `OnFreeEntPrivateData`, then the engine releases or replaces the block.
+
+
+## Pass B.6 — module-owned destructor callback integration
+
+The loader smoke test resolves a test-only registration export, registers a
+synthetic object whose address equals the engine private-data pointer, and
+invokes the negotiated `OnFreeEntPrivateData` function pointer. It verifies
+duplicate registration rejection, block and serial mismatch rejection,
+exactly-once destructor dispatch, and harmless null/unmatched callbacks.
+This validates the fixture's module-owned registry lifetime and callback route,
+not live Xash loading or production registry capacity.
