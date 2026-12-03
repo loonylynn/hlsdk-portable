@@ -230,3 +230,17 @@ and the user's engine checkout commit
 
 Run the normal i386 configure/build/CTest commands. This remains a synthetic
 module test and must not be installed into the active game directory.
+
+
+## Pass B.5 — private-object destructor registry
+
+The fixed-capacity registry is tested without a running engine. The fake-engine
+test verifies valid registration, duplicate and mismatched identity rejection,
+serial mismatch rejection, exact destructor dispatch, repeated callback
+idempotence, explicit destruction followed by engine callback, replacement of
+the private-data block, callback while the edict free flag is set, re-entrant
+callback safety, null inputs, and capacity exhaustion.
+
+The test does not allocate or free private-data memory. It models the Xash
+ordering in which the old `pvPrivateData` remains attached during
+`OnFreeEntPrivateData`, then the engine releases or replaces the block.
