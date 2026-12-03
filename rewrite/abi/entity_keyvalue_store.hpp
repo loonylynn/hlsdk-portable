@@ -11,7 +11,7 @@ namespace hlsdk_rewrite::abi {
 
 enum class EntityKeyValueCaptureResultE4C85F3 {
     Captured,
-    UpdatedDuplicate,
+    DuplicateCaptured,
     ClassesNotInitialized,
     InvalidEntity,
     InvalidInput,
@@ -78,15 +78,12 @@ public:
             if (!slot) return CaptureResult::EntityCapacityExceeded;
         }
 
+        bool duplicate_key = false;
         if (slot->active) {
             for (std::size_t i = 0; i < slot->property_count; ++i) {
-                Property& property = slot->properties[i];
-                if (std::strcmp(property.key, key) == 0) {
-                    // GoldSrc-style map parsing can supply the same key more
-                    // than once. Preserve deterministic last-value-wins
-                    // semantics without consuming another property slot.
-                    copy_text(property.value, value);
-                    return CaptureResult::UpdatedDuplicate;
+                if (std::strcmp(slot->properties[i].key, key) == 0) {
+                    duplicate_key = true;
+                    break;
                 }
             }
             if (slot->property_count >= PropertiesPerEntity)
@@ -104,7 +101,8 @@ public:
         Property& property = slot->properties[slot->property_count++];
         copy_text(property.key, key);
         copy_text(property.value, value);
-        return CaptureResult::Captured;
+        return duplicate_key ? CaptureResult::DuplicateCaptured
+                             : CaptureResult::Captured;
     }
 
     bool get(EntityHandleE4C85F3 handle, const char* key,
@@ -113,8 +111,10 @@ public:
         if (!key || key[0] == '\0') return false;
         const Slot* slot = find(handle);
         if (!slot) return false;
-        for (std::size_t i = 0; i < slot->property_count; ++i) {
-            const Property& property = slot->properties[i];
+        // Scalar convenience lookup returns the latest occurrence. The
+        // backing property sequence still retains every duplicate in order.
+        for (std::size_t i = slot->property_count; i > 0; --i) {
+            const Property& property = slot->properties[i - 1];
             if (std::strcmp(property.key, key) == 0) {
                 value = property.value;
                 return true;
