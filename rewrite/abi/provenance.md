@@ -57,3 +57,23 @@ listed above. It does not add gameplay behavior, does not define player or
 entity callbacks, and must never be installed as the project's active
 `hl.so`. The loader test supplies a synthetic engine table whose callbacks
 record their arguments and return fixed test values.
+
+
+## Shared data ABI records
+
+Files: `shared_data_layout.hpp`, `shared_data_layout_probe.cpp`,
+`shared_data_layout_test.cpp`, and `shared_data_layout.md`.
+
+The i386 records are independently authored from the pinned Xash3D
+`engine/progdefs.h`, `engine/edict.h`, and `common/xash3d_types.h`
+layout requirements. The replacement header contains no include of those
+reference files. Its sizes and offsets are recorded in
+`shared_data_layout.md`; the compile-only probe asserts every member offset
+for the 31-field global record and 123-field entity-variable record, plus the
+nine top-level entity-slot members.
+
+This first pass calculates the expected layout from the pinned declarations
+and the Linux i386 data model. It is not yet a compiler-generated comparison
+against the reference engine headers. A separate audit-only translation unit
+must be compiled against the exact local Xash3D commit before live engine use.
+That comparison is a verification step, not a dependency of the rewrite.
