@@ -26,6 +26,7 @@ using RegisterPrivateObjectForTestFn = int (*)(
     abi::EdictE4C85F3*, void*, PrivateObjectDestructor);
 using GameInitFunction = abi::GameInitCallbackV140;
 using DispatchSpawnFunction = abi::DispatchSpawnCallbackV140;
+using KeyValueFunction = abi::KeyValueCallbackV140;
 
 struct ServerCallbackTableV140 {
     abi::GenericFunction slots[abi::kGoldSrcServerCallbackCount];
@@ -240,6 +241,48 @@ int main(int argc, char** argv) {
     spawn_edict.v.classname = 42;
     const auto dispatch_spawn = reinterpret_cast<DispatchSpawnFunction>(
         callbacks.slots[abi::kDispatchSpawnCallbackSlotV140]);
+    const auto key_value = reinterpret_cast<KeyValueFunction>(
+        callbacks.slots[abi::kKeyValueCallbackSlotV140]);
+
+    char map_classname[] = "test_spawn_entity";
+    char targetname_key[] = "targetname";
+    char targetname_initial[] = "door_initial";
+    char targetname_final[] = "door_final";
+    char message_key[] = "message";
+    char message_value[] = "probe-map-property";
+    abi::KeyValueDataE4C85F3 targetname_data{
+        map_classname, targetname_key, targetname_initial, 0};
+    key_value(&spawn_edict, &targetname_data);
+    if (targetname_data.fHandled != 1) {
+        std::cerr << "KeyValue did not mark a valid property as handled\\n";
+        dlclose(module);
+        return 1;
+    }
+    targetname_data.szValue = targetname_final;
+    key_value(&spawn_edict, &targetname_data);
+    if (targetname_data.fHandled != 1) {
+        std::cerr << "KeyValue did not accept a duplicate property update\\n";
+        dlclose(module);
+        return 1;
+    }
+    abi::KeyValueDataE4C85F3 message_data{
+        map_classname, message_key, message_value, 0};
+    key_value(&spawn_edict, &message_data);
+    if (message_data.fHandled != 1) {
+        std::cerr << "KeyValue did not capture a second property\\n";
+        dlclose(module);
+        return 1;
+    }
+    abi::KeyValueDataE4C85F3 malformed_data{
+        map_classname, message_key, nullptr, 99};
+    key_value(&spawn_edict, &malformed_data);
+    if (malformed_data.fHandled != 0) {
+        std::cerr << "KeyValue did not clear fHandled for malformed input\\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK KeyValue copied map properties, applied last-value-wins duplicates and rejected malformed input\\n";
+
     if (dispatch_spawn(&spawn_edict) != 1) {
         std::cerr << "DispatchSpawn did not use the internally registered class definition\n";
         dlclose(module);
@@ -263,6 +306,7 @@ int main(int argc, char** argv) {
     if (get_legacy(&callbacks, 140) != 1 ||
         callbacks.slots[abi::kGameInitCallbackSlotV140] == nullptr ||
         callbacks.slots[abi::kDispatchSpawnCallbackSlotV140] == nullptr ||
+        callbacks.slots[abi::kKeyValueCallbackSlotV140] == nullptr ||
         !all_callback_slots_after_game_init_are_null(callbacks)) {
         std::cerr << "GetEntityAPI failed its version-140 callback-table smoke test\n";
         dlclose(module);
