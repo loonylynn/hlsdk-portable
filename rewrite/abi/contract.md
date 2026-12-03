@@ -78,3 +78,22 @@ These files are audit references only. Do not copy their declarations or impleme
 ## Explicitly out of scope for this first bridge
 
 No gameplay behavior is migrated here. In particular, player movement, camera-only effects, viewmodel motion, injury/bleeding, temporal feedback, weapons, NPCs, Game Instructor, HUD, ragdolls and water remain untouched.
+
+
+## Shared data ABI — pinned i386 stage
+
+The rewrite now has independently authored data-only views for the pinned
+Xash3D global-variable, entity-variable, and engine-owned entity-slot records
+in `abi/shared_data_layout.hpp`. Their expected sizes, alignment, complete
+field offsets, and ownership rules are recorded in
+`abi/shared_data_layout.md` and enforced by the compile-only
+`hlsdk_rewrite_shared_data_probe` target.
+
+These types are non-owning ABI views. The engine owns entity slots, area links,
+leaf storage, and the private-data allocation. Game code must not allocate or
+free those objects directly. The C++ runtime's entity objects will remain
+separate and refer to engine records through validated handles.
+
+The i386 assertions are not yet a live-engine conformance proof. A separate
+compiler-generated comparison against the exact pinned Xash3D checkout is a
+required gate before any real entity pointer or shared-state block is accessed.
