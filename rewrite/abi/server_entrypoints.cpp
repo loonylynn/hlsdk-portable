@@ -1,3 +1,4 @@
+#include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
 
 #include <cstddef>
@@ -6,6 +7,7 @@
 namespace {
 
 using ServerCallback = hlsdk_rewrite::abi::GenericFunction;
+using EngineApi = hlsdk_rewrite::abi::EngineApiE4C85F3;
 
 struct ServerCallbackTableV140 {
     ServerCallback slots[hlsdk_rewrite::abi::kGoldSrcServerCallbackCount];
@@ -14,8 +16,42 @@ struct ServerCallbackTableV140 {
 static_assert(sizeof(ServerCallbackTableV140) == 50u * sizeof(ServerCallback),
     "The server callback table must occupy exactly 50 function-pointer slots.");
 
-const void* g_engine_functions = nullptr;
+const hlsdk_rewrite::abi::XashEngineFunctionsE4C85F3* g_engine_functions = nullptr;
 void* g_global_variables = nullptr;
+
+// This callback exists only to test the module -> callback -> engine adapter
+// path. It is not a gameplay implementation.
+void ProbeGameInit() noexcept {
+    const EngineApi engine(g_engine_functions);
+
+    float current_time = 0.0f;
+    int test_model_index = -1;
+
+    const bool printed = engine.server_print(
+        "Clean-room ABI probe: GameInit entered");
+    const bool got_time = engine.engine_time(current_time);
+    const bool precached = engine.precache_model(
+        "models/test.mdl", test_model_index);
+
+    if (printed && got_time && precached &&
+        current_time == 123.5f && test_model_index == 37) {
+        engine.server_print(
+            "Clean-room ABI probe: engine bridge OK");
+    } else {
+        engine.server_print(
+            "Clean-room ABI probe: engine bridge FAILED");
+    }
+}
+
+void initialize_callback_table(void* function_table) noexcept {
+    if (!function_table) {
+        return;
+    }
+
+    auto* table = static_cast<ServerCallbackTableV140*>(function_table);
+    std::memset(table, 0, sizeof(*table));
+    table->slots[0] = reinterpret_cast<ServerCallback>(&ProbeGameInit);
+}
 
 } // namespace
 
@@ -25,11 +61,13 @@ void* g_global_variables = nullptr;
 #define HLSDK_ABI_EXPORT __attribute__((visibility("default")))
 #endif
 
-// This is an ABI-only probe. It deliberately does not invoke engine functions
-// or implement gameplay callbacks.
+// This module remains an ABI test fixture. It retains the received engine
+// table and exposes one synthetic GameInit callback to exercise the adapter.
 extern "C" HLSDK_ABI_EXPORT
 void GiveFnptrsToDll(const void* engine_functions, void* global_variables) noexcept {
-    g_engine_functions = engine_functions;
+    g_engine_functions =
+        static_cast<const hlsdk_rewrite::abi::XashEngineFunctionsE4C85F3*>(
+            engine_functions);
     g_global_variables = global_variables;
 }
 
@@ -39,7 +77,7 @@ int GetEntityAPI(void* function_table, int interface_version) noexcept {
         return 0;
     }
 
-    std::memset(function_table, 0, sizeof(ServerCallbackTableV140));
+    initialize_callback_table(function_table);
     return 1;
 }
 
@@ -54,6 +92,6 @@ int GetEntityAPI2(void* function_table, int* interface_version) noexcept {
         return 0;
     }
 
-    std::memset(function_table, 0, sizeof(ServerCallbackTableV140));
+    initialize_callback_table(function_table);
     return 1;
 }
