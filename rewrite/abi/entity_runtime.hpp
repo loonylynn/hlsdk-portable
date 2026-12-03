@@ -3,6 +3,7 @@
 #include "abi/entity_class_registry.hpp"
 #include "abi/entity_object_factory.hpp"
 #include "abi/entity_keyvalue_store.hpp"
+#include "abi/entity_properties.hpp"
 
 #include <cstddef>
 
@@ -38,6 +39,7 @@ public:
         KeyValueMaxClassnameLength, KeyValueMaxKeyLength,
         KeyValueMaxValueLength>;
     using KeyValueCaptureResult = EntityKeyValueCaptureResultE4C85F3;
+    using PropertyReader = EntityPropertyReaderE4C85F3<KeyValueStore>;
 
     EntityRuntimeE4C85F3() noexcept : lifecycle_(nullptr) {}
 
@@ -93,6 +95,10 @@ public:
 
     KeyValueStore& key_values() noexcept { return key_values_; }
     const KeyValueStore& key_values() const noexcept { return key_values_; }
+
+    PropertyReader property_reader(EntityHandleE4C85F3 handle) const noexcept {
+        return PropertyReader(key_values_, handle);
+    }
 
     KeyValueCaptureResult capture_key_value(
         EdictE4C85F3* edict, KeyValueDataE4C85F3* data) noexcept {
