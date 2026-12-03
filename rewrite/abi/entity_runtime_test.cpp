@@ -8,7 +8,6 @@ namespace abi = hlsdk_rewrite::abi;
 
 namespace {
 using Runtime = abi::EntityRuntimeE4C85F3<8, 8>;
-using Factory = abi::EntityObjectFactoryE4C85F3<struct TestEntityRoot, 8>;
 
 abi::EdictE4C85F3 g_edict{};
 alignas(std::max_align_t) unsigned char g_private_block[128]{};
