@@ -75,6 +75,13 @@ public:
         return EntityDispatchResultE4C85F3::Dispatched;
     }
 
+    // Drop registrations only after the runtime has confirmed that no
+    // engine-owned private-data objects remain alive.
+    void clear() noexcept {
+        for (auto& entry : entries_) entry = {};
+        active_count_ = 0;
+    }
+
     std::size_t size() const noexcept { return active_count_; }
 
     bool contains(const char* classname) const noexcept {
