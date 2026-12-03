@@ -112,7 +112,7 @@ public:
     }
 
     EntityDispatchResultE4C85F3 dispatch_spawn(
-        EdictE4C85F3* edict) const noexcept {
+        EdictE4C85F3* edict) noexcept {
         if (!lifecycle_.valid())
             return EntityDispatchResultE4C85F3::MissingClassnameService;
         if (!classes_initialized_)
