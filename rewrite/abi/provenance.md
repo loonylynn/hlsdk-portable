@@ -89,3 +89,31 @@ dependencies.
 This confirms the audited data-layout surface only. It does not validate
 every callable engine function signature, runtime semantics, entity lifecycle
 behavior, or the complete live-engine ABI.
+
+
+## NEW_DLL_FUNCTIONS v1 callback surface
+
+File: `new_dll_api.hpp`
+
+The optional version-1 callback table has five pointer positions. The rewrite
+keeps the table storage opaque and independently declares callable types for
+`OnFreeEntPrivateData`, `GameShutdown`, `ShouldCollide`,
+`CvarValue`, and `CvarValue2`. The version number and callback
+position inventory were observed from the pinned Xash3D FWGS public interface
+at `engine/eiface.h`, commit
+`e4c85f34cbfabaecefe7b8564015621b4decd001`.
+
+The engine's optional-interface loading and private-data cleanup behavior were
+audited in `engine/server/sv_game.c` at that same commit. Its Git blob
+`37e79df859cf306276e05510514d7c86f7cbdf84` is identical at the user's
+local engine commit `7fdbf25a2dcc2ab31b2530347a907976912f803c`.
+The loader requests version 1 and clears the callback table when negotiation
+fails. Entity private-data cleanup invokes `OnFreeEntPrivateData` before
+releasing the engine-owned allocation.
+
+The fixture implementation in `server_entrypoints.cpp` is a test-only
+callback that records dispatch through the fake engine's `ServerPrint`
+service. It is not a production destructor and does not authorize placement
+construction of C++ objects in private data. A later runtime must add an
+explicit destructor/ownership registry, test it against this callback, and
+leave the actual memory release to the engine.
