@@ -3,6 +3,7 @@
 #include "abi/entity_lifecycle.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace hlsdk_rewrite::abi {
@@ -39,6 +40,18 @@ using EntityThinkCallbackE4C85F3 =
 using EntityPairCallbackE4C85F3 =
     void (*)(EntityHandleE4C85F3, EntityHandleE4C85F3, void*) noexcept;
 
+enum class EntityUseTypeE4C85F3 : std::uint8_t {
+    Off,
+    On,
+    Set,
+    Toggle
+};
+
+using EntityTargetUseCallbackE4C85F3 =
+    void (*)(EntityHandleE4C85F3, EntityHandleE4C85F3,
+             EntityHandleE4C85F3, EntityUseTypeE4C85F3,
+             float, void*) noexcept;
+
 enum class EntityEventDispatchResultE4C85F3 {
     Dispatched,
     ClassesNotInitialized,
@@ -63,6 +76,7 @@ struct EntityClassDefinitionE4C85F3 {
     EntityPairCallbackE4C85F3 use = nullptr;
     EntityPairCallbackE4C85F3 touch = nullptr;
     EntityPairCallbackE4C85F3 blocked = nullptr;
+    EntityTargetUseCallbackE4C85F3 target_use = nullptr;
 };
 
 // Fixed-capacity classname registry. It owns copied classname text and callback
@@ -89,14 +103,15 @@ public:
                         ThinkCallback think = nullptr,
                         PairCallback use = nullptr,
                         PairCallback touch = nullptr,
-                        PairCallback blocked = nullptr) noexcept {
+                        PairCallback blocked = nullptr,
+                        EntityTargetUseCallbackE4C85F3 target_use = nullptr) noexcept {
         if (sealed_ || !valid_definition(classname, construct, spawn))
             return false;
         if (find(classname)) return false;
         Entry* available = first_available();
         if (!available) return false;
         write_entry(*available, classname, construct, spawn, context,
-                    think, use, touch, blocked);
+                    think, use, touch, blocked, target_use);
         ++active_count_;
         return true;
     }
@@ -137,7 +152,8 @@ public:
             write_entry(*available, definition.classname,
                         definition.construct, definition.spawn,
                         definition.context, definition.think, definition.use,
-                        definition.touch, definition.blocked);
+                        definition.touch, definition.blocked,
+                        definition.target_use);
             ++active_count_;
         }
 
@@ -189,6 +205,28 @@ public:
         return dispatch_pair_event(handle, other, lifecycle, &Entry::use);
     }
 
+    EventResult dispatch_target_use(
+        EntityHandleE4C85F3 handle, EntityHandleE4C85F3 activator,
+        EntityHandleE4C85F3 caller, EntityUseTypeE4C85F3 use_type,
+        float value, const EntityLifecycleE4C85F3& lifecycle) const noexcept {
+        if (!lifecycle.resolve(handle)) return EventResult::InvalidEntity;
+        if (activator.edict && !lifecycle.resolve(activator))
+            return EventResult::InvalidOtherEntity;
+        if (caller.edict && !lifecycle.resolve(caller))
+            return EventResult::InvalidOtherEntity;
+
+        const Entry* entry = nullptr;
+        const EventResult resolved = resolve_event_entry(handle, lifecycle, entry);
+        if (resolved != EventResult::Dispatched) return resolved;
+
+        const EntityTargetUseCallbackE4C85F3 callback = entry->target_use;
+        void* const context = entry->context;
+        if (!callback) return EventResult::CallbackNotRegistered;
+        // Callback may remove the target, activator or caller synchronously.
+        callback(handle, activator, caller, use_type, value, context);
+        return EventResult::Dispatched;
+    }
+
     EventResult dispatch_touch(
         EntityHandleE4C85F3 handle, EntityHandleE4C85F3 other,
         const EntityLifecycleE4C85F3& lifecycle) const noexcept {
@@ -226,6 +264,7 @@ private:
         PairCallback use = nullptr;
         PairCallback touch = nullptr;
         PairCallback blocked = nullptr;
+        EntityTargetUseCallbackE4C85F3 target_use = nullptr;
         bool active = false;
     };
 
@@ -249,7 +288,8 @@ private:
     void write_entry(Entry& entry, const char* classname,
                      Callback construct, Callback spawn, void* context,
                      ThinkCallback think, PairCallback use,
-                     PairCallback touch, PairCallback blocked) noexcept {
+                     PairCallback touch, PairCallback blocked,
+                      EntityTargetUseCallbackE4C85F3 target_use) noexcept {
         std::size_t length = 0;
         while (classname[length] != '\0') ++length;
         std::memcpy(entry.classname, classname, length);
@@ -261,6 +301,7 @@ private:
         entry.use = use;
         entry.touch = touch;
         entry.blocked = blocked;
+        entry.target_use = target_use;
         entry.active = true;
     }
 
