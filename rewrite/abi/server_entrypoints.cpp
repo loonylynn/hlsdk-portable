@@ -1,5 +1,6 @@
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
+#include "abi/new_dll_api.hpp"
 
 #include <cstddef>
 #include <cstring>
@@ -41,6 +42,14 @@ void ProbeGameInit() noexcept {
         engine.server_print(
             "Clean-room ABI probe: engine bridge FAILED");
     }
+}
+
+void ProbeOnFreeEntPrivateData(
+    hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
+    // Instrumentation for this isolated ABI fixture, not a production destructor.
+    if (!edict || !edict->pvPrivateData) return;
+    const EngineApi engine(g_engine_functions);
+    engine.server_print("Clean-room ABI probe: OnFreeEntPrivateData called");
 }
 
 void initialize_callback_table(void* function_table) noexcept {
@@ -93,5 +102,27 @@ int GetEntityAPI2(void* function_table, int* interface_version) noexcept {
     }
 
     initialize_callback_table(function_table);
+    return 1;
+}
+
+extern "C" HLSDK_ABI_EXPORT
+int GetNewDLLFunctions(
+    hlsdk_rewrite::abi::GoldSrcNewServerCallbacksV1* function_table,
+    int* interface_version) noexcept {
+    using namespace hlsdk_rewrite::abi;
+    if (!function_table || !interface_version) {
+        return 0;
+    }
+
+    std::memset(function_table, 0, sizeof(*function_table));
+    if (*interface_version != kNewDllFunctionsVersionV1) {
+        *interface_version = kNewDllFunctionsVersionV1;
+        return 0;
+    }
+
+    function_table->slots[0] =
+        reinterpret_cast<GenericFunction>(
+            static_cast<OnFreeEntPrivateDataCallback>(
+                &ProbeOnFreeEntPrivateData));
     return 1;
 }
