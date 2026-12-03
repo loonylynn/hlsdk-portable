@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iostream>
+#include <initializer_list>
 
 namespace abi = hlsdk_rewrite::abi;
 
