@@ -60,3 +60,23 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:hlsdk_rewrite_server_abi_probe>
     )
 endif()
+
+
+# Narrow typed engine-service wrapper and synthetic-dispatch test.
+add_executable(hlsdk_rewrite_engine_api_test
+    abi/engine_api_test.cpp
+)
+target_compile_features(hlsdk_rewrite_engine_api_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_engine_api_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_engine_api_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_engine_api_dispatch
+        COMMAND hlsdk_rewrite_engine_api_test
+    )
+endif()
