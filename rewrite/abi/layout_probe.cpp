@@ -1,4 +1,5 @@
 #include "abi/layout_contract.hpp"
+#include "abi/new_dll_api.hpp"
 #include "abi/xash_engine_slots_e4c85f3.hpp"
 
 #include <type_traits>
@@ -51,3 +52,8 @@ static_assert(offsetof(abi::XashEngineFunctionsE4C85F3, slots) +
 // This translation unit intentionally has no runtime entry point. Building
 // the object target proves only that these selected i386 layout assumptions
 // compile. It does not prove that an engine will accept or call this module.
+
+static_assert(sizeof(abi::GoldSrcNewServerCallbacksV1) == 20,
+    "NEW_DLL_FUNCTIONS v1 must occupy 20 bytes on Linux i386.");
+static_assert(abi::kNewDllFunctionsVersionV1 == 1,
+    "NEW_DLL_FUNCTIONS version changed; re-audit the pinned interface.");
