@@ -1,9 +1,7 @@
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
 #include "abi/new_dll_api.hpp"
-#include "abi/private_object_registry.hpp"
-#include "abi/entity_class_registry.hpp"
-#include "abi/entity_lifecycle.hpp"
+#include "abi/entity_runtime.hpp"
 #include "abi/server_api.hpp"
 
 #include <cstddef>
@@ -24,11 +22,10 @@ static_assert(sizeof(ServerCallbackTableV140) == 50u * sizeof(ServerCallback),
 const hlsdk_rewrite::abi::XashEngineFunctionsE4C85F3* g_engine_functions = nullptr;
 void* g_global_variables = nullptr;
 
-// Test fixture only: a long-lived registry instance owned by this module.
-// The production capacity must be derived from the engine's negotiated limits.
-hlsdk_rewrite::abi::PrivateObjectRegistryE4C85F3<4096> g_private_objects{};
-// Test fixture registry; production capacity must be derived from engine limits.
-hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64> g_entity_classes{};
+// One module-owned composition root. Capacities remain test-fixture values;
+// production sizing must be based on the engine's actual entity limits.
+using EntityRuntime = hlsdk_rewrite::abi::EntityRuntimeE4C85F3<4096, 64>;
+EntityRuntime g_entity_runtime{};
 
 // This callback exists only to test the module -> callback -> engine adapter
 // path. It is not a gameplay implementation.
@@ -56,11 +53,8 @@ void ProbeGameInit() noexcept {
 
 int ProbeDispatchSpawn(
     hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
-    using namespace hlsdk_rewrite::abi;
-    EntityLifecycleE4C85F3 lifecycle(g_engine_functions);
-    const EntityHandleE4C85F3 handle = lifecycle.capture(edict);
-    if (!handle) return 0;
-    return g_entity_classes.dispatch_spawn(handle, lifecycle) ==
+    using hlsdk_rewrite::abi::EntityDispatchResultE4C85F3;
+    return g_entity_runtime.dispatch_spawn(edict) ==
         EntityDispatchResultE4C85F3::Dispatched ? 1 : 0;
 }
 
@@ -68,7 +62,7 @@ void ProbeOnFreeEntPrivateData(
     hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
     // This now exercises the same registry dispatch required by the future
     // module adapter. The registry never frees engine-owned private memory.
-    (void)g_private_objects.on_free_ent_private_data(edict);
+    (void)g_entity_runtime.on_free_private_data(edict);
 }
 
 void initialize_callback_table(void* function_table) noexcept {
@@ -99,6 +93,7 @@ void GiveFnptrsToDll(const void* engine_functions, void* global_variables) noexc
     g_engine_functions =
         static_cast<const hlsdk_rewrite::abi::XashEngineFunctionsE4C85F3*>(
             engine_functions);
+    g_entity_runtime.bind_engine(g_engine_functions);
     g_global_variables = global_variables;
 }
 
@@ -165,7 +160,7 @@ int HLSDK_ABI_RegisterPrivateObjectForTest(
         return 0;
 
     const EntityHandleE4C85F3 handle{edict, edict->serialnumber};
-    return g_private_objects.register_object(
+    return g_entity_runtime.private_objects().register_object(
         handle, edict->pvPrivateData, object, destructor) ? 1 : 0;
 }
 
@@ -178,6 +173,6 @@ int HLSDK_ABI_RegisterEntityClassForTest(
     hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback construct,
     hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback spawn,
     void* context) noexcept {
-    return g_entity_classes.register_class(
+    return g_entity_runtime.register_class(
         classname, construct, spawn, context) ? 1 : 0;
 }
