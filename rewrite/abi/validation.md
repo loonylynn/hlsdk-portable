@@ -343,3 +343,28 @@ isolated suite to eight tests.
 This still uses fake engine services and does not load a map or change the
 server module's production class registration. It validates composition of
 the primitives, not live-engine behavior or a finished gameplay framework.
+
+## Pass B.11 — module-owned entity runtime composition
+
+`abi/entity_runtime.hpp` introduces `EntityRuntimeE4C85F3`, a non-copyable
+composition root that owns one stable `EntityLifecycleE4C85F3`, the
+private-object destructor registry, and the classname registry. The engine
+function table is bound after `GiveFnptrsToDll` without moving the lifecycle
+object, so typed factories created from the runtime keep valid references to
+the same lifecycle and private-object registry.
+
+The ABI fixture now routes its `DispatchSpawn` and `OnFreeEntPrivateData`
+callbacks through the same module-static runtime instance. Test-only
+registration seams also use that runtime rather than separate global
+registries. Capacities remain fixture values, not production recommendations.
+
+`abi/entity_runtime_test.cpp` verifies late engine binding, rejection of
+dispatch before binding, class registration, typed factory construction,
+Spawn access to the same object, and engine-driven exactly-once destruction
+through the runtime's OnFree route. The new CTest is
+`hlsdk_rewrite_entity_runtime`.
+
+Run the standard i386 configure/build/CTest commands. This remains synthetic
+engine testing; it does not validate live Xash map loading, module unload
+ordering, production class registration, or gameplay behavior. In particular,
+callback contexts are non-owning and must outlive every registered class.
