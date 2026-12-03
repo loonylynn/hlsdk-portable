@@ -284,3 +284,24 @@ composes these services into `EntityRuntimeE4C85F3`, which owns one stable
 lifecycle bridge, private-object registry, and classname registry. Typed
 factories returned by that runtime refer to its owned lifecycle and registry;
 class callback contexts must still outlive their registrations.
+
+## Module-owned runtime and shutdown (Pass B.11)
+
+`abi/entity_runtime.hpp` provides the module composition root. It owns a
+stable lifecycle bridge, private-object registry, and classname registry.
+`GiveFnptrsToDll` binds the engine table into that existing lifecycle object;
+factories created before binding still refer to the same runtime-owned
+lifecycle and private-object registry. The ABI fixture routes both Spawn and
+`OnFreeEntPrivateData` through one module-static runtime.
+
+`shutdown()` refuses to retire the runtime while any private C++ object is
+registered. Once the engine has delivered all object-release callbacks, it
+clears class registrations and unbinds the engine table. The fixture's
+`GameShutdown` callback invokes this guarded operation. This prevents the
+runtime from silently discarding live destructor records, but does not prove
+the engine's module-unload ordering; live Xash shutdown testing remains a
+separate requirement.
+
+Class callback contexts remain non-owning and must outlive their registered
+classes. The 4096-object and 64-class capacities in the probe module are
+test-fixture values, not finalized production limits.
