@@ -368,3 +368,12 @@ Run the standard i386 configure/build/CTest commands. This remains synthetic
 engine testing; it does not validate live Xash map loading, module unload
 ordering, production class registration, or gameplay behavior. In particular,
 callback contexts are non-owning and must outlive every registered class.
+Runtime shutdown is guarded: it refuses to clear class registrations or unbind
+the engine table while any private C++ object remains registered. After the
+engine has delivered all `OnFreeEntPrivateData` callbacks, `GameShutdown`
+clears class registrations and unbinds the engine table. The loader smoke test
+negotiates and invokes both NEW_DLL_FUNCTIONS callbacks, then confirms that
+Spawn dispatch fails closed after shutdown. The runtime unit test also checks
+that an attempted early shutdown is rejected and a clean shutdown succeeds.
+
+With this addition the isolated suite contains nine CTest cases.
