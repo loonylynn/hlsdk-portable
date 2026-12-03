@@ -163,6 +163,12 @@ int main() {
     other.v.classname = 42;
     no_event.v.classname = 43;
 
+    if (runtime.dispatch_think(&self) !=
+            abi::EntityEventDispatchResultE4C85F3::ClassesNotInitialized ||
+        runtime.dispatch_use(&self, &other) !=
+            abi::EntityEventDispatchResultE4C85F3::ClassesNotInitialized)
+        return fail("event dispatch was allowed before class initialization") ? 0 : 1;
+
     if (runtime.initialize_classes(definitions, 2) !=
         abi::EntityRuntimeClassInitResultE4C85F3::Initialized)
         return fail("event class definitions did not initialize") ? 0 : 1;
@@ -224,6 +230,17 @@ int main() {
         counts.think != 1)
         return fail("stale generation handle reached Think callback") ? 0 : 1;
     --self.serialnumber;
+
+    // The pair API also rejects a saved handle for an older other-entity generation.
+    const auto current_self = runtime.lifecycle().capture(&self);
+    const auto stale_other = runtime.lifecycle().capture(&other);
+    ++other.serialnumber;
+    if (runtime.classes().dispatch_touch(
+            current_self, stale_other, runtime.lifecycle()) !=
+        abi::EntityEventDispatchResultE4C85F3::InvalidOtherEntity ||
+        counts.touch != 1)
+        return fail("stale other-entity generation reached Touch callback") ? 0 : 1;
+    --other.serialnumber;
 
     // A pair callback may synchronously remove the other edict. Dispatch must
     // not dereference it after returning from user code.
