@@ -19,6 +19,9 @@ using GiveFnptrsToDllFn = void (*)(const void*, void*);
 using GetEntityAPIFn = int (*)(void*, int);
 using GetEntityAPI2Fn = int (*)(void*, int*);
 using GetNewDLLFunctionsFn = abi::GetNewDLLFunctionsFunction;
+using PrivateObjectDestructor = abi::PrivateObjectRegistryE4C85F3<4096>::Destructor;
+using RegisterPrivateObjectForTestFn = int (*)(
+    abi::EdictE4C85F3*, void*, PrivateObjectDestructor);
 using GameInitFunction = void (*)();
 
 struct ServerCallbackTableV140 {
@@ -29,6 +32,18 @@ std::string g_last_print;
 int g_print_calls = 0;
 int g_time_calls = 0;
 int g_precache_calls = 0;
+int g_private_object_destructor_calls = 0;
+int g_private_object_destroyed_value = 0;
+
+struct SyntheticPrivateObject {
+    int value;
+};
+
+void destroy_synthetic_private_object(void* object) noexcept {
+    ++g_private_object_destructor_calls;
+    g_private_object_destroyed_value =
+        static_cast<SyntheticPrivateObject*>(object)->value;
+}
 
 void fake_server_print(const char* message) {
     ++g_print_calls;
@@ -137,12 +152,15 @@ int main(int argc, char** argv) {
     void* legacy_symbol = nullptr;
     void* api2_symbol = nullptr;
     void* new_api_symbol = nullptr;
+    void* register_private_object_symbol = nullptr;
 
     bool ok = true;
     ok = check_symbol(module, "GiveFnptrsToDll", &give_symbol) && ok;
     ok = check_symbol(module, "GetEntityAPI", &legacy_symbol) && ok;
     ok = check_symbol(module, "GetEntityAPI2", &api2_symbol) && ok;
     ok = check_symbol(module, "GetNewDLLFunctions", &new_api_symbol) && ok;
+    ok = check_symbol(module, "HLSDK_ABI_RegisterPrivateObjectForTest",
+                      &register_private_object_symbol) && ok;
 
     if (!ok) {
         dlclose(module);
@@ -153,6 +171,8 @@ int main(int argc, char** argv) {
     const auto get_legacy = reinterpret_cast<GetEntityAPIFn>(legacy_symbol);
     const auto get_api2 = reinterpret_cast<GetEntityAPI2Fn>(api2_symbol);
     const auto get_new_api = reinterpret_cast<GetNewDLLFunctionsFn>(new_api_symbol);
+    const auto register_private_object =
+        reinterpret_cast<RegisterPrivateObjectForTestFn>(register_private_object_symbol);
 
     abi::XashEngineFunctionsE4C85F3 engine_functions{};
     engine_functions.slots[static_cast<std::size_t>(
@@ -249,30 +269,69 @@ int main(int argc, char** argv) {
     }
     std::cout << "OK GetNewDLLFunctions negotiated version 1 and returned only OnFreeEntPrivateData\n";
 
-    int private_payload = 0;
+    SyntheticPrivateObject synthetic_object{8675309};
     abi::EdictE4C85F3 probe_edict{};
     probe_edict.free = 0;
-    probe_edict.pvPrivateData = &private_payload;
+    probe_edict.serialnumber = 44;
+    probe_edict.pvPrivateData = &synthetic_object;
     const auto on_free = reinterpret_cast<abi::OnFreeEntPrivateDataCallback>(
         new_callbacks.slots[0]);
-    const int print_calls_before_on_free = g_print_calls;
-    on_free(&probe_edict);
-    if (g_print_calls != print_calls_before_on_free + 1 ||
-        g_last_print != "Clean-room ABI probe: OnFreeEntPrivateData called") {
-        std::cerr << "OnFreeEntPrivateData did not receive the synthetic private-data record\n";
+
+    if (register_private_object(&probe_edict, &synthetic_object,
+                                &destroy_synthetic_private_object) != 1) {
+        std::cerr << "Test fixture could not register its synthetic private object\\n";
         dlclose(module);
         return 1;
     }
-    const int print_calls_before_null = g_print_calls;
+    if (register_private_object(&probe_edict, &synthetic_object,
+                                &destroy_synthetic_private_object) != 0) {
+        std::cerr << "Test fixture accepted duplicate private-object registration\\n";
+        dlclose(module);
+        return 1;
+    }
+
+    // A changed block or serial must not match the registration.
+    int unrelated_block = 0;
+    probe_edict.pvPrivateData = &unrelated_block;
+    on_free(&probe_edict);
+    if (g_private_object_destructor_calls != 0) {
+        std::cerr << "OnFreeEntPrivateData destroyed an object after its block changed\\n";
+        dlclose(module);
+        return 1;
+    }
+    probe_edict.pvPrivateData = &synthetic_object;
+    ++probe_edict.serialnumber;
+    on_free(&probe_edict);
+    if (g_private_object_destructor_calls != 0) {
+        std::cerr << "OnFreeEntPrivateData destroyed an object with a stale serial\\n";
+        dlclose(module);
+        return 1;
+    }
+    --probe_edict.serialnumber;
+
+    on_free(&probe_edict);
+    if (g_private_object_destructor_calls != 1 ||
+        g_private_object_destroyed_value != 8675309) {
+        std::cerr << "OnFreeEntPrivateData did not invoke the registered destructor\\n";
+        dlclose(module);
+        return 1;
+    }
+    on_free(&probe_edict);
+    if (g_private_object_destructor_calls != 1) {
+        std::cerr << "OnFreeEntPrivateData invoked the destructor more than once\\n";
+        dlclose(module);
+        return 1;
+    }
+
     on_free(nullptr);
     abi::EdictE4C85F3 empty_private_data_edict{};
     on_free(&empty_private_data_edict);
-    if (g_print_calls != print_calls_before_null) {
-        std::cerr << "OnFreeEntPrivateData did not ignore null entity/private-data inputs\n";
+    if (g_private_object_destructor_calls != 1) {
+        std::cerr << "OnFreeEntPrivateData mishandled null entity/private-data inputs\\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK OnFreeEntPrivateData callback dispatches only for a non-null private-data record\n";
+    std::cout << "OK OnFreeEntPrivateData routes through the module-owned registry and destroys once\\n";
 
     std::memset(&new_callbacks, 0xA5, sizeof(new_callbacks));
     new_version = 999;
