@@ -196,3 +196,37 @@ translation unit against the exact Xash3D commit and compare all listed
 `sizeof`/`offsetof` results. Keep that reference-header audit outside
 `rewrite/`; the replacement build must remain independent of the restricted
 headers.
+
+
+## Pass B.4 — NEW_DLL_FUNCTIONS v1 and private-data release callback
+
+The replacement now specifies the optional five-slot NEW_DLL_FUNCTIONS
+interface in `abi/new_dll_api.hpp`, with version 1 and independently
+declared callable types for its five callback positions. The isolated server
+ABI fixture exports `GetNewDLLFunctions` and registers a test-only
+`OnFreeEntPrivateData` callback in slot 0.
+
+The dynamic-loader smoke test now verifies:
+
+- Export discovery for `GetNewDLLFunctions`.
+- Successful version-1 negotiation and a five-slot table with only slot 0 set.
+- Invocation of `OnFreeEntPrivateData` with a synthetic edict containing
+  non-null private data.
+- Safe no-op handling for a null edict in the fixture callback.
+- Version mismatch reporting and null-argument rejection.
+
+The callback in this ABI fixture is deliberately instrumentation only. It
+prints a test message; it does not own or destroy C++ objects. The replacement
+must implement its real object-destructor registry before constructing C++
+objects in engine-managed private data.
+
+The pinned Xash loader treats this interface as optional: it looks up
+`GetNewDLLFunctions`, requests version 1, and clears the table if negotiation
+fails. The pinned `SV_FreePrivateData` calls slot 0 before releasing the
+private-data block. The `engine/server/sv_game.c` blob is identical between
+the audited reference commit `e4c85f34cbfabaecefe7b8564015621b4decd001`
+and the user's engine checkout commit
+`7fdbf25a2dcc2ab31b2530347a907976912f803c`.
+
+Run the normal i386 configure/build/CTest commands. This remains a synthetic
+module test and must not be installed into the active game directory.
