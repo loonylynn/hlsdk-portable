@@ -38,3 +38,38 @@ Load the new modules only in a disposable copy of the game install. Verify start
 ## Pass D — behavioural regression
 
 Migrate one small entity family at a time and compare old/new behaviour on the same maps. Record expected behaviour before changing implementation. Existing project-specific effects are regression requirements, not optional cleanup.
+
+
+## Pass A.1 — compile-only i386 layout probe
+
+A standalone CMake project now exists under `rewrite/`. It does not link to the legacy SDK, does not use Valve-restricted headers, and does not modify the active game modules.
+
+Configure it explicitly for i386 and build outside the worktree:
+
+```bash
+cmake -S rewrite -B /tmp/hlsdk-rewrite-abi-i386 \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS=-m32
+
+cmake --build /tmp/hlsdk-rewrite-abi-i386 --verbose
+```
+
+The target contains compile-time checks for 32-bit pointers, the 159-slot Xash3D engine-function table, the 50-slot server callback table, the 5-slot new-server callback table, and the two final engine-function slot offsets.
+
+A successful build validates those compile-time assumptions only. It does not load a module, call the engine, prove every callback signature, or validate the full entity/global/network structure layouts.
+
+Before running the compile-only probe, record the architecture of the installed reference modules:
+
+```bash
+file \
+  "/media/lucasg/wii_gamecube hdd/HALF-LIFE PROJECT/xash3d-fwgs-linux-i386/valve/dlls/hl.so" \
+  "/media/lucasg/wii_gamecube hdd/HALF-LIFE PROJECT/xash3d-fwgs-linux-i386/valve/cl_dlls/client.so"
+
+readelf -h \
+  "/media/lucasg/wii_gamecube hdd/HALF-LIFE PROJECT/xash3d-fwgs-linux-i386/valve/dlls/hl.so" \
+  | grep -E 'Class:|Machine:'
+
+readelf -h \
+  "/media/lucasg/wii_gamecube hdd/HALF-LIFE PROJECT/xash3d-fwgs-linux-i386/valve/cl_dlls/client.so" \
+  | grep -E 'Class:|Machine:'
+```
