@@ -17,9 +17,12 @@ headers, and it contains no engine implementation or gameplay logic. Its
 purpose is to represent the exact data shape expected at this module boundary.
 
 This is a technical ABI record, not legal advice. Keep the reference headers
-out of the rewrite build. A local compiler-generated comparison against the
-exact pinned engine checkout is required before these declarations are used
-against a live engine.
+out of the rewrite build. An independent compiler-generated comparison against
+the local Xash3D checkout at
+`7fdbf25a2dcc2ab31b2530347a907976912f803c` has now passed for the records
+and members listed below. This establishes layout agreement for the audited
+32-bit Linux target; it does not establish runtime compatibility or legal
+clearance.
 
 ## i386 assumptions and expected layout
 
