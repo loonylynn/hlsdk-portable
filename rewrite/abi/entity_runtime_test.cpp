@@ -83,7 +83,8 @@ bool spawn_entity(abi::EntityHandleE4C85F3 handle, void* opaque) noexcept {
     const char* map_value = nullptr;
     if (!context->runtime || !root || root->value != 20261203 ||
         root->counters != context->counters ||
-        !context->runtime->key_values().get(handle, "targetname", map_value) ||
+        context->runtime->property_reader(handle).string("targetname", map_value) !=
+            abi::EntityPropertyParseResultE4C85F3::Parsed ||
         !map_value || std::strcmp(map_value, "door_runtime_updated") != 0)
         return false;
     ++context->counters->spawned;
