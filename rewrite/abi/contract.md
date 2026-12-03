@@ -119,3 +119,14 @@ an entity's private-data allocation. The rewrite declares this callback
 surface independently in abi/new_dll_api.hpp. A test-only loader fixture
 now verifies version negotiation and slot-0 dispatch; it does not yet provide
 the production destructor registry required for C++ entity objects.
+
+
+## Private-object destruction
+
+The optional `OnFreeEntPrivateData` callback now has an isolated fixed-capacity
+registry implementation in `abi/private_object_registry.hpp`. Each record is
+keyed by entity pointer, serial number, and exact private-data block. The
+registry invokes a registered non-throwing destructor once, retires the
+record before calling user code, and never frees engine memory. A later
+production module entrypoint must own and route the callback through a
+long-lived registry instance before C++ objects are placed in private data.
