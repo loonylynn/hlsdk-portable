@@ -155,10 +155,9 @@ int main() {
         !failed_key || std::strcmp(failed_key, "bad_boolean") != 0)
         return fail("invalid present value was not reported by schema validation") ? 0 : 1;
 
-    const abi::EntityPropertyRuleE4C85F3 null_schema[] = {};
     if (decltype(reader)::validate_schema(reader, nullptr, 1, failed_key) !=
             abi::EntityPropertySchemaResultE4C85F3::InvalidSchema ||
-        decltype(reader)::validate_schema(reader, null_schema, 0, failed_key) !=
+        decltype(reader)::validate_schema(reader, nullptr, 0, failed_key) !=
             abi::EntityPropertySchemaResultE4C85F3::Valid)
         return fail("empty/null schema handling is incorrect") ? 0 : 1;
 
