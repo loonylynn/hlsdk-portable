@@ -102,6 +102,7 @@ bool check_symbol(void* handle, const char* name, void** output) {
 bool all_callback_slots_after_game_init_are_null(
     const ServerCallbackTableV140& table) {
     for (std::size_t i = 2; i < abi::kGoldSrcServerCallbackCount; ++i) {
+        if (i == abi::kKeyValueCallbackSlotV140) continue;
         if (table.slots[i] != nullptr) {
             std::cerr << "Unexpected non-null callback slot " << i << '\n';
             return false;
@@ -213,8 +214,9 @@ int main(int argc, char** argv) {
 
     if (!callbacks.slots[abi::kGameInitCallbackSlotV140] ||
         !callbacks.slots[abi::kDispatchSpawnCallbackSlotV140] ||
+        !callbacks.slots[abi::kKeyValueCallbackSlotV140] ||
         !all_callback_slots_after_game_init_are_null(callbacks)) {
-        std::cerr << "GetEntityAPI2 did not return GameInit and DispatchSpawn callbacks\n";
+        std::cerr << "GetEntityAPI2 did not return GameInit, DispatchSpawn and KeyValue callbacks\n";
         dlclose(module);
         return 1;
     }
