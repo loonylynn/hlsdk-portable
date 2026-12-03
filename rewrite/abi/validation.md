@@ -459,3 +459,23 @@ not a live Xash map-load test and does not yet implement class-specific
 property conversion, entity key schemas, targets, save/restore or gameplay.
 See [entity KeyValue contract](entity_keyvalue_contract.md) for limits and
 ownership rules.
+
+
+## Pass B.14 — typed entity properties and class schemas
+
+`entity_properties.hpp` supplies a non-owning reader over an entity's copied
+KeyValue record. It provides string, strict integer, finite float, boolean and
+three-component vector accessors. Fixed per-class rule arrays describe field
+types, required fields and optional textual defaults. Schema validation checks
+duplicate rule names, missing required values, malformed present values and
+invalid defaults before a class callback applies the values to its own state.
+
+The B.14 test uses representative `func_door` map values and verifies all
+supported types, defaults, required fields, malformed numeric/boolean/vector
+values, no partial output mutation on parse failure, and invalidation when the
+backing property record is cleared.
+
+The suite now contains eleven CTest cases. These tests validate the generic
+parser/schema mechanism only; they do not establish authoritative schemas or
+default values for every Half-Life classname, nor do they validate live Xash
+map loading.
