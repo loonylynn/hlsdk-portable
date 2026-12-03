@@ -131,11 +131,28 @@ int main() {
     if (store.capture(first_handle, data, lifecycle) !=
         abi::EntityKeyValueCaptureResultE4C85F3::InvalidEntity)
         return fail("freed edict accepted keyvalue input") ? 0 : 1;
+    if (store.contains(first_handle) ||
+        store.property_count(first_handle) != 0 ||
+        store.classname(first_handle) != nullptr ||
+        store.get(first_handle, "health", value) || value != nullptr ||
+        store.property_at(first_handle, 0, ordered_key, ordered_value) ||
+        store.clear(first_handle))
+        return fail("freed edict still exposed pending map properties") ? 0 : 1;
+
     first.free = 0;
     ++first.serialnumber;
-    if (store.contains(first_handle))
+    value = nullptr;
+    if (store.contains(first_handle) ||
+        store.property_count(first_handle) != 0 ||
+        store.classname(first_handle) != nullptr ||
+        store.get(first_handle, "health", value) || value != nullptr ||
+        store.property_at(first_handle, 0, ordered_key, ordered_value) ||
+        store.clear(first_handle))
         return fail("stale serial handle still resolved old map properties") ? 0 : 1;
     --first.serialnumber;
+    if (!store.contains(first_handle) ||
+        store.property_count(first_handle) != 3)
+        return fail("restored live serial did not resolve its pending properties") ? 0 : 1;
 
     if (store.capture(second_handle, data, lifecycle) !=
             abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
