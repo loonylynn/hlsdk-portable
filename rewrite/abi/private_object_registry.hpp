@@ -30,7 +30,7 @@ public:
                          void* private_data,
                          void* object,
                          Destructor destructor) noexcept {
-        if (!handle.edict || !private_data || !object || !destructor)
+        if (!handle.edict || !private_data || object != private_data || !destructor)
             return false;
 
         // Registration is allowed only while the exact engine slot and its
@@ -48,8 +48,9 @@ public:
                 continue;
             }
 
-            // One root C++ object per entity/private-data block. This avoids
-            // ambiguous destruction ordering and accidental double ownership.
+            // One root C++ object, placement-constructed at the beginning of
+            // each engine-owned private-data block. This avoids ambiguous
+            // destruction ordering and accidental double ownership.
             if (entry.edict == handle.edict ||
                 entry.private_data == private_data ||
                 entry.object == object)
