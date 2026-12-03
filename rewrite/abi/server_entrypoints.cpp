@@ -42,8 +42,15 @@ bool ProbeEntityConstruct(
 
 bool ProbeEntitySpawn(
     hlsdk_rewrite::abi::EntityHandleE4C85F3 handle, void* context) noexcept {
-    return handle.edict != nullptr && context == &g_probe_entity_context &&
-        *static_cast<int*>(context) == 0xB12;
+    if (!handle.edict || context != &g_probe_entity_context ||
+        *static_cast<int*>(context) != 0xB12)
+        return false;
+    const char* targetname = nullptr;
+    const char* message = nullptr;
+    return g_entity_runtime.key_values().get(handle, "targetname", targetname) &&
+        targetname && std::strcmp(targetname, "door_final") == 0 &&
+        g_entity_runtime.key_values().get(handle, "message", message) &&
+        message && std::strcmp(message, "probe-map-property") == 0;
 }
 
 const EntityClassDefinition g_probe_class_definitions[] = {
@@ -89,6 +96,12 @@ int ProbeDispatchSpawn(
         EntityDispatchResultE4C85F3::Dispatched ? 1 : 0;
 }
 
+void ProbeKeyValue(
+    hlsdk_rewrite::abi::EdictE4C85F3* edict,
+    hlsdk_rewrite::abi::KeyValueDataE4C85F3* data) noexcept {
+    (void)g_entity_runtime.capture_key_value(edict, data);
+}
+
 void ProbeOnFreeEntPrivateData(
     hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
     // This now exercises the same registry dispatch required by the future
@@ -113,6 +126,8 @@ void initialize_callback_table(void* function_table) noexcept {
         reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::GameInitCallbackV140>(&ProbeGameInit));
     table->slots[hlsdk_rewrite::abi::kDispatchSpawnCallbackSlotV140] =
         reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::DispatchSpawnCallbackV140>(&ProbeDispatchSpawn));
+    table->slots[hlsdk_rewrite::abi::kKeyValueCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::KeyValueCallbackV140>(&ProbeKeyValue));
 }
 
 } // namespace
