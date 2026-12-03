@@ -44,8 +44,9 @@ public:
 
         // The engine allocation is authoritative. Do not construct if its
         // returned pointer is not the block attached to this exact edict.
-        if (!storage || handle.edict->pvPrivateData != storage ||
-            (reinterpret_cast<std::uintptr_t>(storage) % alignof(T)) != 0) {
+        if (!storage || handle.edict->pvPrivateData != storage)
+            return nullptr;
+        if ((reinterpret_cast<std::uintptr_t>(storage) % alignof(T)) != 0) {
             (void)lifecycle_.free_private_data(handle);
             return nullptr;
         }
