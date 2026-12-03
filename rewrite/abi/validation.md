@@ -319,3 +319,27 @@ test-only registration export are not production settings; real class
 registration and callbacks must be internal to the eventual game module.
 Only the first two server callback signatures have been declared here. Other
 server callback slots remain null and untyped.
+
+
+## Pass B.10 — factory-backed classname dispatch
+
+`abi/entity_factory_dispatch_test.cpp` combines the classname registry,
+`EntityObjectFactoryE4C85F3`, the engine private-data allocation/release
+services, and the module-style private-object destructor registry in one
+synthetic integration test. It verifies the complete sequence:
+
+1. Resolve an entity classname through the fake engine string service.
+2. Dispatch the registered construct callback.
+3. Allocate private data through the engine service.
+4. Placement-construct and register a typed C++ root object.
+5. Dispatch Spawn and retrieve/check the same typed object.
+6. Simulate `OnFreeEntPrivateData`, destroy the object exactly once, then
+   clear the engine-owned private-data pointer.
+
+After pulling, run the standard i386 configure/build/CTest commands. The
+new expected test is `hlsdk_rewrite_entity_factory_dispatch`, bringing the
+isolated suite to eight tests.
+
+This still uses fake engine services and does not load a map or change the
+server module's production class registration. It validates composition of
+the primitives, not live-engine behavior or a finished gameplay framework.
