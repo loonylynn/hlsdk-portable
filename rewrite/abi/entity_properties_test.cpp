@@ -166,10 +166,13 @@ int main() {
         return fail("missing typed property did not return Missing") ? 0 : 1;
 
     store.clear(handle);
+    const char* stale_default = nullptr;
     if (reader.valid() ||
         reader.integer("spawnflags", unchanged_int) !=
-            abi::EntityPropertyParseResultE4C85F3::Missing)
-        return fail("reader remained valid after its property record was cleared") ? 0 : 1;
+            abi::EntityPropertyParseResultE4C85F3::Missing ||
+        reader.raw_or_default("optional", "fallback", stale_default) ||
+        stale_default != nullptr)
+        return fail("reader remained valid or exposed defaults after its property record was cleared") ? 0 : 1;
 
     std::cout << "Entity typed properties passed: strict scalar/vector parsing, "
                  "class schema validation, required/default rules, malformed values, "
