@@ -512,11 +512,23 @@ int main(int argc, char** argv) {
     spawn_edict.free = 0;
     g_spawn_classname = "test_spawn_entity";
     if (dispatch_spawn(&spawn_edict) != 0) {
-        std::cerr << "GameShutdown left the entity runtime dispatchable\n";
+        std::cerr << "GameShutdown left Spawn dispatch enabled\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK GameShutdown retired the empty runtime and disabled dispatch\n";
+    think(&spawn_edict);
+    use(&spawn_edict, &other_edict);
+    touch(&spawn_edict, &other_edict);
+    blocked(&spawn_edict, &other_edict);
+    int after_shutdown_counts[5]{};
+    if (!get_event_counters(after_shutdown_counts, 5) ||
+        std::memcmp(event_counts, after_shutdown_counts,
+                    sizeof(event_counts)) != 0) {
+        std::cerr << "GameShutdown left entity event callbacks dispatchable\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK GameShutdown retired the empty runtime and disabled Spawn plus event dispatch\n";
 
     if (dlclose(module) != 0) {
         std::cerr << "dlclose failed: " << dlerror() << '\n';
