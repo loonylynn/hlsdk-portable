@@ -59,7 +59,15 @@ int main() {
         return fail("private-data pointer mismatch was accepted") ? 0 : 1;
 
     auto stale = handle;
+    int detached_block = 0;
+    g_edict.pvPrivateData = &detached_block;
+    if (registry.on_free_ent_private_data(&g_edict) || g_destroy_a != 0)
+        return fail("callback matched an entity whose private-data block changed") ? 0 : 1;
+    g_edict.pvPrivateData = private_block_a;
+
     ++g_edict.serialnumber;
+    if (registry.on_free_ent_private_data(&g_edict) || g_destroy_a != 0)
+        return fail("callback matched a reused entity serial number") ? 0 : 1;
     if (registry.register_object(stale, private_block_a, &object_a, &destroy_a))
         return fail("stale serial number was accepted during registration") ? 0 : 1;
     --g_edict.serialnumber;
