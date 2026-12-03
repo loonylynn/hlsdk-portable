@@ -138,6 +138,32 @@ public:
         return result;
     }
 
+    EntityEventDispatchResultE4C85F3 dispatch_think(
+        EdictE4C85F3* edict) noexcept {
+        if (!lifecycle_.valid())
+            return EntityEventDispatchResultE4C85F3::MissingClassnameService;
+        if (!classes_initialized_)
+            return EntityEventDispatchResultE4C85F3::ClassesNotInitialized;
+        const EntityHandleE4C85F3 handle = lifecycle_.capture(edict);
+        if (!handle) return EntityEventDispatchResultE4C85F3::InvalidEntity;
+        return classes_.dispatch_think(handle, lifecycle_);
+    }
+
+    EntityEventDispatchResultE4C85F3 dispatch_use(
+        EdictE4C85F3* used, EdictE4C85F3* other) noexcept {
+        return dispatch_pair_event(used, other, &ClassRegistry::dispatch_use);
+    }
+
+    EntityEventDispatchResultE4C85F3 dispatch_touch(
+        EdictE4C85F3* touched, EdictE4C85F3* other) noexcept {
+        return dispatch_pair_event(touched, other, &ClassRegistry::dispatch_touch);
+    }
+
+    EntityEventDispatchResultE4C85F3 dispatch_blocked(
+        EdictE4C85F3* blocked, EdictE4C85F3* other) noexcept {
+        return dispatch_pair_event(blocked, other, &ClassRegistry::dispatch_blocked);
+    }
+
     bool on_free_private_data(EdictE4C85F3* edict) noexcept {
         key_values_.clear_edict(edict);
         return private_objects_.on_free_ent_private_data(edict);
@@ -159,6 +185,31 @@ public:
     }
 
 private:
+    using PairDispatchMethod = EntityEventDispatchResultE4C85F3
+        (ClassRegistry::*)(EntityHandleE4C85F3, EntityHandleE4C85F3,
+                           const EntityLifecycleE4C85F3&) const noexcept;
+
+    EntityEventDispatchResultE4C85F3 dispatch_pair_event(
+        EdictE4C85F3* self, EdictE4C85F3* other,
+        PairDispatchMethod method) noexcept {
+        if (!lifecycle_.valid())
+            return EntityEventDispatchResultE4C85F3::MissingClassnameService;
+        if (!classes_initialized_)
+            return EntityEventDispatchResultE4C85F3::ClassesNotInitialized;
+
+        const EntityHandleE4C85F3 self_handle = lifecycle_.capture(self);
+        if (!self_handle)
+            return EntityEventDispatchResultE4C85F3::InvalidEntity;
+
+        EntityHandleE4C85F3 other_handle{};
+        if (other) {
+            other_handle = lifecycle_.capture(other);
+            if (!other_handle)
+                return EntityEventDispatchResultE4C85F3::InvalidOtherEntity;
+        }
+        return (classes_.*method)(self_handle, other_handle, lifecycle_);
+    }
+
     EntityLifecycleE4C85F3 lifecycle_;
     PrivateRegistry private_objects_{};
     ClassRegistry classes_{};
