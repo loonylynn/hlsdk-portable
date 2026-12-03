@@ -48,3 +48,12 @@ slots, then checks that the wrappers dispatch to the correct callbacks and
 handle null tables/slots. This verifies the wrapper mechanics and selected
 function types in the current i386 build, not compatibility with a live engine
 or the complete ABI of pointed-to objects.
+
+## Synthetic GameInit integration test
+
+The ABI test module's `ProbeGameInit` callback is test-only. It uses the
+independently declared wrappers in `engine_api.hpp` for the three functions
+listed above. It does not add gameplay behavior, does not define player or
+entity callbacks, and must never be installed as the project's active
+`hl.so`. The loader test supplies a synthetic engine table whose callbacks
+record their arguments and return fixed test values.
