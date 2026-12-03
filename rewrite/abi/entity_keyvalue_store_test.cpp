@@ -54,6 +54,17 @@ int main() {
         !value || std::strcmp(value, "200") != 0)
         return fail("duplicate key did not preserve the latest value") ? 0 : 1;
 
+    const char* ordered_key = nullptr;
+    const char* ordered_value = nullptr;
+    if (!store.property_at(first_handle, 0, ordered_key, ordered_value) ||
+        std::strcmp(ordered_key, "health") != 0 ||
+        std::strcmp(ordered_value, "100") != 0 ||
+        !store.property_at(first_handle, 1, ordered_key, ordered_value) ||
+        std::strcmp(ordered_key, "health") != 0 ||
+        std::strcmp(ordered_value, "200") != 0 ||
+        store.property_at(first_handle, 2, ordered_key, ordered_value))
+        return fail("ordered duplicate property enumeration did not preserve each occurrence") ? 0 : 1;
+
     data.szKeyName = const_cast<char*>("targetname");
     data.szValue = const_cast<char*>("door_a");
     if (store.capture(first_handle, data, lifecycle) !=
