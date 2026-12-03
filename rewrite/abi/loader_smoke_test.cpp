@@ -348,7 +348,7 @@ int main(int argc, char** argv) {
         new_callbacks.slots[0] == nullptr ||
         new_callbacks.slots[1] == nullptr ||
         !all_new_callback_slots_after_lifecycle_are_null(new_callbacks)) {
-        std::cerr << "GetNewDLLFunctions did not return the v1 OnFree callback table\n";
+        std::cerr << "GetNewDLLFunctions did not return the v1 OnFree and GameShutdown callbacks\n";
         dlclose(module);
         return 1;
     }
