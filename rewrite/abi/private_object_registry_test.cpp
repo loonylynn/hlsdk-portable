@@ -36,8 +36,8 @@ int main() {
     Registry registry;
     abi::EntityHandleE4C85F3 handle{};
 
-    int private_block_a = 0;
     TestObject object_a{101};
+    void* private_block_a = &object_a;
     g_edict = {};
     g_edict.free = 0;
     g_edict.serialnumber = 31;
@@ -74,8 +74,8 @@ int main() {
         return fail("repeated on-free callback double-destroyed the object") ? 0 : 1;
 
     // Explicit destruction retires the registration before the engine callback.
-    int private_block_b = 0;
     TestObject object_b{202};
+    void* private_block_b = &object_b;
     g_edict.pvPrivateData = &private_block_b;
     handle = {&g_edict, g_edict.serialnumber};
     if (!registry.register_object(handle, &private_block_b, &object_b, &destroy_a) ||
@@ -86,17 +86,17 @@ int main() {
         return fail("engine callback repeated an explicitly completed destructor") ? 0 : 1;
 
     // Replacement semantics: the old block is still visible during callback.
-    int old_block = 0;
-    int replacement_block = 0;
     TestObject object_c{303};
-    g_edict.pvPrivateData = &old_block;
+    void* old_block = &object_c;
+    g_edict.pvPrivateData = old_block;
     handle = {&g_edict, g_edict.serialnumber};
     if (!registry.register_object(handle, &old_block, &object_c, &destroy_a))
         return fail("replacement scenario registration failed") ? 0 : 1;
     if (!registry.on_free_ent_private_data(&g_edict) || g_destroy_a != 3)
         return fail("old object was not destroyed before private-data replacement") ? 0 : 1;
-    g_edict.pvPrivateData = &replacement_block;
     TestObject object_d{404};
+    void* replacement_block = &object_d;
+    g_edict.pvPrivateData = replacement_block;
     if (!registry.register_object(handle, &replacement_block, &object_d, &destroy_b))
         return fail("new object could not register after old block was retired") ? 0 : 1;
     if (!registry.on_free_ent_private_data(&g_edict) || g_destroy_b != 1)
@@ -104,10 +104,10 @@ int main() {
 
     // A callback can arrive while the slot is marked free during engine
     // reinitialization; matching serial and block, not the free flag, governs it.
-    int reinit_block = 0;
     TestObject object_e{505};
+    void* reinit_block = &object_e;
     g_edict.free = 0;
-    g_edict.pvPrivateData = &reinit_block;
+    g_edict.pvPrivateData = reinit_block;
     handle = {&g_edict, g_edict.serialnumber};
     if (!registry.register_object(handle, &reinit_block, &object_e, &destroy_reentrant))
         return fail("reinitialization scenario registration failed") ? 0 : 1;
@@ -129,21 +129,23 @@ int main() {
 
     // Capacity is fixed and exhaustion fails without taking ownership.
     Registry small;
-    int block1 = 0, block2 = 0, block3 = 0;
     TestObject a{1}, b{2}, c{3};
+    void* block1 = &a;
+    void* block2 = &b;
+    void* block3 = &c;
     g_edict.free = 0;
     g_edict.serialnumber = 70;
-    g_edict.pvPrivateData = &block1;
+    g_edict.pvPrivateData = block1;
     abi::EntityHandleE4C85F3 h1{&g_edict, 70};
     if (!small.register_object(h1, &block1, &a, &destroy_a))
         return fail("first fixed-capacity registration failed") ? 0 : 1;
     abi::EdictE4C85F3 second{};
-    second.free = 0; second.serialnumber = 71; second.pvPrivateData = &block2;
+    second.free = 0; second.serialnumber = 71; second.pvPrivateData = block2;
     abi::EntityHandleE4C85F3 h2{&second, 71};
     if (!small.register_object(h2, &block2, &b, &destroy_b))
         return fail("second fixed-capacity registration failed") ? 0 : 1;
     abi::EdictE4C85F3 third{};
-    third.free = 0; third.serialnumber = 72; third.pvPrivateData = &block3;
+    third.free = 0; third.serialnumber = 72; third.pvPrivateData = block3;
     abi::EntityHandleE4C85F3 h3{&third, 72};
     if (small.register_object(h3, &block3, &c, &destroy_b) ||
         small.active_count() != 2)
