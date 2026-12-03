@@ -47,6 +47,9 @@ add_executable(hlsdk_rewrite_loader_smoke_test
     abi/loader_smoke_test.cpp
 )
 target_compile_features(hlsdk_rewrite_loader_smoke_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_loader_smoke_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
 target_link_libraries(hlsdk_rewrite_loader_smoke_test PRIVATE ${CMAKE_DL_LIBS})
 
 include(CTest)
