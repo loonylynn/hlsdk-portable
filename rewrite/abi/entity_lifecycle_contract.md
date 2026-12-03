@@ -279,7 +279,8 @@ checks exactly-once destruction and that the factory can no longer retrieve
 the object.
 
 This is an end-to-end unit/integration test over synthetic engine services.
-It does not change the module's production callback registration, add a real
-gameplay class, or prove live Xash map loading. The class registry, factory,
-and private-object registry still need to be composed into a deliberate
-module-owned runtime before gameplay migration.
+It does not add a real gameplay class or prove live Xash map loading. Pass B.11
+composes these services into `EntityRuntimeE4C85F3`, which owns one stable
+lifecycle bridge, private-object registry, and classname registry. Typed
+factories returned by that runtime refer to its owned lifecycle and registry;
+class callback contexts must still outlive their registrations.
