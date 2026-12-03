@@ -1,3 +1,4 @@
+#include "abi/private_object_registry.hpp"
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
 #include "abi/new_dll_api.hpp"
