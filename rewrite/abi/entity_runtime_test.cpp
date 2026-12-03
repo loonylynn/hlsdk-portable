@@ -1,6 +1,7 @@
 #include "abi/entity_runtime.hpp"
 
 #include <cstddef>
+#include <cstring>
 #include <iostream>
 #include <new>
 
@@ -61,10 +62,12 @@ using EntityFactory = abi::EntityObjectFactoryE4C85F3<TestEntityRoot, 8>;
 
 struct ClassContext {
     EntityFactory factory;
+    Runtime* runtime;
     Counters* counters;
 
-    ClassContext(Runtime& runtime, Counters& counts) noexcept
-        : factory(runtime.factory<TestEntityRoot>()), counters(&counts) {}
+    ClassContext(Runtime& owner, Counters& counts) noexcept
+        : factory(owner.factory<TestEntityRoot>()), runtime(&owner),
+          counters(&counts) {}
 };
 
 bool construct_entity(abi::EntityHandleE4C85F3 handle, void* opaque) noexcept {
@@ -77,7 +80,11 @@ bool spawn_entity(abi::EntityHandleE4C85F3 handle, void* opaque) noexcept {
     auto* context = static_cast<ClassContext*>(opaque);
     if (!context || !context->counters) return false;
     TestEntityRoot* root = context->factory.get(handle);
-    if (!root || root->value != 20261203 || root->counters != context->counters)
+    const char* map_value = nullptr;
+    if (!context->runtime || !root || root->value != 20261203 ||
+        root->counters != context->counters ||
+        !context->runtime->key_values().get(handle, "targetname", map_value) ||
+        !map_value || std::strcmp(map_value, "door_runtime") != 0)
         return false;
     ++context->counters->spawned;
     return true;
@@ -151,6 +158,32 @@ int main() {
         runtime.classes().size() != 1)
         return fail("runtime accepted a second class initialization pass") ? 0 : 1;
 
+    abi::KeyValueDataE4C85F3 map_property{
+        const_cast<char*>("runtime_test_entity"),
+        const_cast<char*>("targetname"),
+        const_cast<char*>("door_runtime"),
+        0
+    };
+    if (runtime.capture_key_value(&g_edict, &map_property) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
+        map_property.fHandled != 1)
+        return fail("runtime did not capture a map property before Spawn") ? 0 : 1;
+
+    map_property.szValue = const_cast<char*>("door_runtime_updated");
+    if (runtime.capture_key_value(&g_edict, &map_property) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
+        map_property.fHandled != 1)
+        return fail("runtime did not mark duplicate map properties handled") ? 0 : 1;
+
+    // Spawn checks the latest duplicate value. Set the expected map value here
+    // after the duplicate semantics have been exercised.
+    map_property.szValue = const_cast<char*>("door_runtime");
+    // Submit the final value again; last-value-wins remains deterministic.
+    if (runtime.capture_key_value(&g_edict, &map_property) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
+        map_property.fHandled != 1)
+        return fail("runtime could not update a duplicate map property") ? 0 : 1;
+
     if (runtime.dispatch_spawn(&g_edict) !=
         abi::EntityDispatchResultE4C85F3::Dispatched)
         return fail("runtime did not dispatch through its owned lifecycle/class/factory services") ? 0 : 1;
@@ -160,6 +193,7 @@ int main() {
     if (!runtime.initialized() || !root || root->value != 20261203 ||
         counters.constructed != 1 || counters.spawned != 1 ||
         counters.destroyed != 0 || runtime.live_object_count() != 1 ||
+        runtime.key_values().contains(handle) ||
         g_allocations != 1)
         return fail("runtime did not retain and expose the registered typed root") ? 0 : 1;
 
