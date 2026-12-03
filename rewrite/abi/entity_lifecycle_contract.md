@@ -179,3 +179,36 @@ Its `GetNewDLLFunctions` slot-0 callback routes directly to
 host smoke test to register a synthetic object, invoke the callback through
 the negotiated table, and verify exactly-once destruction across the
 `dlopen` module boundary. The seam is not a production gameplay API.
+
+
+## Typed C++ entity-root factory
+
+`EntityObjectFactoryE4C85F3<T, Capacity>` is a type-specific helper over the
+engine lifecycle bridge and private-object registry. It:
+
+- Refuses construction for stale handles, entities with an existing
+  `pvPrivateData` block, or an engine table without the matching release
+  service.
+- Requests exactly `sizeof(T)` bytes from the engine; it never allocates the
+  entity slot or private-data block itself.
+- Requires a non-throwing constructor and destructor, and rejects storage
+  whose address does not satisfy `alignof(T)`. Over-aligned types are not
+  supported by this initial i386 contract.
+- Placement-constructs one root object at the beginning of the engine block
+  and registers that exact address with the fixed-capacity registry.
+- Returns an object only when the handle is live and the registry confirms the
+  exact entity/serial/private-block association.
+- Provides explicit `release`, which retires and destroys the root before
+  asking the engine to release its block. The engine's subsequent on-free
+  callback is therefore a no-op for that registration.
+
+Entity removal or any engine-side private-data replacement still depends on
+the module's `OnFreeEntPrivateData` callback being wired to the same
+long-lived registry. The factory does not own that callback or the engine
+allocation. Its registry must outlive every object registered in it.
+
+The fake-engine test covers construction, typed retrieval, duplicate/foreign
+private-data rejection, stale handles, explicit release, engine-driven
+release, and refusal when the engine release service is absent. This is a
+construction/lifetime primitive, not yet a classname-to-C++-type registry,
+map spawn dispatcher, or gameplay entity framework.
