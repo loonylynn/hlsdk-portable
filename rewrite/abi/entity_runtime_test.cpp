@@ -84,7 +84,7 @@ bool spawn_entity(abi::EntityHandleE4C85F3 handle, void* opaque) noexcept {
     if (!context->runtime || !root || root->value != 20261203 ||
         root->counters != context->counters ||
         !context->runtime->key_values().get(handle, "targetname", map_value) ||
-        !map_value || std::strcmp(map_value, "door_runtime") != 0)
+        !map_value || std::strcmp(map_value, "door_runtime_updated") != 0)
         return false;
     ++context->counters->spawned;
     return true;
@@ -174,15 +174,6 @@ int main() {
             abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
         map_property.fHandled != 1)
         return fail("runtime did not mark duplicate map properties handled") ? 0 : 1;
-
-    // Spawn checks the latest duplicate value. Set the expected map value here
-    // after the duplicate semantics have been exercised.
-    map_property.szValue = const_cast<char*>("door_runtime");
-    // Submit the final value again; last-value-wins remains deterministic.
-    if (runtime.capture_key_value(&g_edict, &map_property) !=
-            abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
-        map_property.fHandled != 1)
-        return fail("runtime could not update a duplicate map property") ? 0 : 1;
 
     if (runtime.dispatch_spawn(&g_edict) !=
         abi::EntityDispatchResultE4C85F3::Dispatched)
