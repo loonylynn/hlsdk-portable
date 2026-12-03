@@ -277,15 +277,15 @@ public:
             const char* value = nullptr;
             const bool present = reader.raw(rule.key, value);
             if (!present) {
-                if (rule.default_value) {
-                    if (validate_value(rule.type, rule.default_value) !=
-                        EntityPropertyParseResultE4C85F3::Parsed) {
-                        failed_key = rule.key;
-                        return EntityPropertySchemaResultE4C85F3::InvalidValue;
-                    }
-                } else if (rule.required) {
+                if (rule.required) {
                     failed_key = rule.key;
                     return EntityPropertySchemaResultE4C85F3::MissingRequired;
+                }
+                if (rule.default_value &&
+                    validate_value(rule.type, rule.default_value) !=
+                        EntityPropertyParseResultE4C85F3::Parsed) {
+                    failed_key = rule.key;
+                    return EntityPropertySchemaResultE4C85F3::InvalidValue;
                 }
                 continue;
             }
