@@ -126,4 +126,39 @@ compile-time/call-boundary tests for that subset before expanding by subsystem.
 The map is a positional index reference only; never call a slot through a
 function-pointer type until that exact signature and its dependent ABI types
 have been reviewed.
+## Pass B.2 — first typed engine-service bridge
 
+The rewrite now contains `abi/engine_api.hpp`, a narrow typed view over the
+pinned 159-slot table. The first callable services are:
+
+- `server_print()` — slot 81
+- `engine_time()` — slot 93
+- `precache_model()` — slot 0
+
+The view keeps the raw engine table opaque and checks for a null table, null
+slot, and null string argument before dispatch. Its function-pointer casts are
+deliberately limited to these individually reviewed signatures.
+
+A fake-engine test populates only those three table positions and verifies
+dispatch, argument/result handling, and null handling. It does not invoke a
+live Xash3D engine and does not validate entity, movement, save/restore, or
+client interfaces.
+
+Build and run:
+
+```bash
+cmake -S rewrite -B /tmp/hlsdk-rewrite-abi-i386 \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS=-m32
+
+cmake --build /tmp/hlsdk-rewrite-abi-i386 --verbose
+
+ctest --test-dir /tmp/hlsdk-rewrite-abi-i386 --output-on-failure
+```
+
+Expected tests:
+- `hlsdk_rewrite_server_module_entrypoints`
+- `hlsdk_rewrite_engine_api_dispatch`
+
+Do not install either probe module in the game directory. This stage only
+tests the adapter against a synthetic engine function table.
