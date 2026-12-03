@@ -153,3 +153,29 @@ The pinned Xash reference header's Git blob at the audited commit was
 `24c16ed474212008f076ccd46e7a1699071b4b8d`. This source record establishes
 the observed ABI layout only; it is not a legal conclusion or evidence of a
 successful live-engine map parse.
+
+
+## Entity target lookup and string allocation
+
+Files: `entity_lifecycle.hpp`, `entity_targets.hpp`,
+`entity_class_registry.hpp`, and `entity_runtime.hpp`.
+
+The replacement independently declares the Xash engine
+`FindEntityByString` callback type using the field sequence observed in
+`engine/eiface.h` / `enginefuncs_t` at pinned commit
+`e4c85f34cbfabaecefe7b8564015621b4decd001`. The callback is slot 14 in the
+existing name/index manifest and has the observed shape
+`edict_t* (edict_t*, const char*, const char*)`. The same reference interface
+declares `AllocString` at slot 67, returning the engine string index.
+
+These callable declarations were inspected from the reference interface; the
+restricted header is not included by the rewrite. `entity_targets.hpp` is
+new rewrite-side infrastructure: a fixed-capacity registry retains only the
+engine string handle for the map's `killtarget` value, keyed by edict pointer
+and serial. `target` and `targetname` use the existing independently
+declared entity-variable string-handle fields.
+
+The fake-engine test declares local callbacks with the observed signatures
+and verifies target lookup and dispatch. This source record establishes the
+selected callable declaration shape and slot position; it does not by itself
+prove every engine semantic, live-map behavior, or license status.
