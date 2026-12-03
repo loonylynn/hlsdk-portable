@@ -27,6 +27,30 @@ void* g_global_variables = nullptr;
 using EntityRuntime = hlsdk_rewrite::abi::EntityRuntimeE4C85F3<4096, 64>;
 EntityRuntime g_entity_runtime{};
 
+using EntityClassDefinition =
+    hlsdk_rewrite::abi::EntityClassDefinitionE4C85F3;
+
+// The ABI probe owns a fixed class-definition table with module-duration
+// callback context. The eventual game module will use the same initialization
+// path with its actual entity classes; this synthetic class is test-only.
+int g_probe_entity_context = 0xB12;
+bool ProbeEntityConstruct(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle, void* context) noexcept {
+    return handle.edict != nullptr && context == &g_probe_entity_context &&
+        *static_cast<int*>(context) == 0xB12;
+}
+
+bool ProbeEntitySpawn(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle, void* context) noexcept {
+    return handle.edict != nullptr && context == &g_probe_entity_context &&
+        *static_cast<int*>(context) == 0xB12;
+}
+
+const EntityClassDefinition g_probe_class_definitions[] = {
+    {"test_spawn_entity", &ProbeEntityConstruct, &ProbeEntitySpawn,
+     &g_probe_entity_context}
+};
+
 // This callback exists only to test the module -> callback -> engine adapter
 // path. It is not a gameplay implementation.
 void ProbeGameInit() noexcept {
@@ -41,13 +65,20 @@ void ProbeGameInit() noexcept {
     const bool precached = engine.precache_model(
         "models/test.mdl", test_model_index);
 
-    if (printed && got_time && precached &&
+    const bool classes_initialized =
+        g_entity_runtime.initialize_classes(
+            g_probe_class_definitions,
+            sizeof(g_probe_class_definitions) /
+                sizeof(g_probe_class_definitions[0])) ==
+        hlsdk_rewrite::abi::EntityRuntimeClassInitResultE4C85F3::Initialized;
+
+    if (printed && got_time && precached && classes_initialized &&
         current_time == 123.5f && test_model_index == 37) {
         engine.server_print(
-            "Clean-room ABI probe: engine bridge OK");
+            "Clean-room ABI probe: engine bridge and static class initialization OK");
     } else {
         engine.server_print(
-            "Clean-room ABI probe: engine bridge FAILED");
+            "Clean-room ABI probe: engine bridge or static class initialization FAILED");
     }
 }
 
@@ -174,14 +205,3 @@ int HLSDK_ABI_RegisterPrivateObjectForTest(
 }
 
 
-// Test-only classname registration seam. Production classes will register
-// internally during module initialization rather than exporting this function.
-extern "C" HLSDK_ABI_EXPORT
-int HLSDK_ABI_RegisterEntityClassForTest(
-    const char* classname,
-    hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback construct,
-    hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback spawn,
-    void* context) noexcept {
-    return g_entity_runtime.register_class(
-        classname, construct, spawn, context) ? 1 : 0;
-}
