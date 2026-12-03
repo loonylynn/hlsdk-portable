@@ -22,9 +22,11 @@ static_assert(sizeof(ServerCallbackTableV140) == 50u * sizeof(ServerCallback),
 const hlsdk_rewrite::abi::XashEngineFunctionsE4C85F3* g_engine_functions = nullptr;
 void* g_global_variables = nullptr;
 
-// One module-owned composition root. Capacities remain test-fixture values;
-// production sizing must be based on the engine's actual entity limits.
-using EntityRuntime = hlsdk_rewrite::abi::EntityRuntimeE4C85F3<4096, 64>;
+// One module-owned composition root. Every capacity below is an ABI-probe
+// fixture value, including 64 pending entities and 32 properties per entity.
+// A production table must size these from the chosen engine/map requirements.
+using EntityRuntime =
+    hlsdk_rewrite::abi::EntityRuntimeE4C85F3<4096, 64, 64, 32, 64, 64, 256>;
 EntityRuntime g_entity_runtime{};
 
 using EntityClassDefinition =
