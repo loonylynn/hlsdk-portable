@@ -420,3 +420,42 @@ for the initialization and callback-context lifetime rules.
 Re-run the full i386 CMake build and CTest suite. This remains an isolated
 synthetic ABI probe; it does not validate production entity capacities, live
 Xash map loading, map key/value parsing, save/restore, or migrated gameplay.
+
+
+## Pass B.13 — map KeyValue callback and bounded property capture
+
+The independently declared v140 server callback table now includes KeyValue at
+slot 6. `server_api.hpp` declares the 16-byte i386 KeyValueData record and
+asserts the offsets of its three string pointers and handled flag. The
+provenance record pins the observed slot and record layout to the selected
+Xash3D revision without including its restricted interface header.
+
+The entity runtime now owns a fixed-capacity pending map-property store.
+KeyValue copies incoming classname, key and value strings; it does not retain
+the engine's temporary parser pointers. Duplicate keys are preserved in their
+original order. `property_at()` exposes every occurrence, while scalar
+`get()` returns the latest occurrence.
+
+The probe runtime uses fixture limits of 64 pending entities and 32 properties
+per entity, with 64-byte classname/key buffers and 256-byte value buffers.
+These are not final production limits. The runtime template exposes these
+capacities so they can be set after the real map/entity requirements are
+audited. Capacity and length failures leave the property store unchanged and
+set `fHandled` to zero.
+
+Properties remain available during class construction and Spawn callbacks,
+then the runtime clears the entity's pending record after DispatchSpawn returns.
+The private-data release path and GameShutdown also clear pending records.
+
+New tests cover the KeyValue record layout, ordered duplicate properties,
+latest-value lookup, property/entity capacity, malformed and oversized input,
+classname consistency, stale/free handles, runtime initialization order,
+property access during Spawn, cleanup, and module callback dispatch in the
+synthetic loader test.
+
+The suite now contains ten CTest cases. Reconfigure, build and run the full
+i386 suite after pulling. This is still a synthetic map-callback test; it is
+not a live Xash map-load test and does not yet implement class-specific
+property conversion, entity key schemas, targets, save/restore or gameplay.
+See [entity KeyValue contract](entity_keyvalue_contract.md) for limits and
+ownership rules.
