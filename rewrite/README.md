@@ -32,4 +32,5 @@ The initial supported validation target is the project's current Linux i386 Xash
 - No replacement of the current `server` or `client` build targets yet.
 
 See [ABI contract](abi/contract.md), [validation plan](abi/validation.md),
-and the [entity lifecycle bridge contract](abi/entity_lifecycle_contract.md).
+and the [entity lifecycle bridge contract](abi/entity_lifecycle_contract.md),
+[entity class registration contract](abi/entity_class_registration_contract.md).
