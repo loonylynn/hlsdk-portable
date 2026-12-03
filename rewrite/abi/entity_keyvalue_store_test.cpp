@@ -65,7 +65,7 @@ int main() {
     data.szValue = const_cast<char*>("overflow");
     if (store.capture(first_handle, data, lifecycle) !=
             abi::EntityKeyValueCaptureResultE4C85F3::PropertyCapacityExceeded ||
-        store.property_count(first_handle) != 2)
+        store.property_count(first_handle) != 3)
         return fail("per-entity property capacity was not enforced atomically") ? 0 : 1;
 
     data.szClassName = const_cast<char*>("another_class");
@@ -94,6 +94,10 @@ int main() {
         return fail("overlong value was accepted") ? 0 : 1;
 
     data.szValue = const_cast<char*>("value");
+    data.szKeyName = nullptr;
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::InvalidInput)
+        return fail("null key pointer was accepted") ? 0 : 1;
     data.szKeyName = const_cast<char*>("");
     if (store.capture(first_handle, data, lifecycle) !=
         abi::EntityKeyValueCaptureResultE4C85F3::InvalidKey)
@@ -117,6 +121,10 @@ int main() {
         abi::EntityKeyValueCaptureResultE4C85F3::InvalidEntity)
         return fail("freed edict accepted keyvalue input") ? 0 : 1;
     first.free = 0;
+    ++first.serialnumber;
+    if (store.contains(first_handle))
+        return fail("stale serial handle still resolved old map properties") ? 0 : 1;
+    --first.serialnumber;
 
     if (store.capture(second_handle, data, lifecycle) !=
             abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
