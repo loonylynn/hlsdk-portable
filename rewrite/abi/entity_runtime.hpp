@@ -100,7 +100,7 @@ public:
         const KeyValueCaptureResult result =
             key_values_.capture(handle, *data, lifecycle_);
         if (result == KeyValueCaptureResult::Captured ||
-            result == KeyValueCaptureResult::UpdatedDuplicate)
+            result == KeyValueCaptureResult::DuplicateCaptured)
             data->fHandled = 1;
         return result;
     }
