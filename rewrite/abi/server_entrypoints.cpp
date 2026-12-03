@@ -71,7 +71,7 @@ void initialize_callback_table(void* function_table) noexcept {
 #endif
 
 // This module remains an ABI test fixture. It retains the received engine
-// table and exposes one synthetic GameInit callback to exercise the adapter.
+// table and exposes synthetic GameInit and OnFreeEntPrivateData callbacks.
 extern "C" HLSDK_ABI_EXPORT
 void GiveFnptrsToDll(const void* engine_functions, void* global_variables) noexcept {
     g_engine_functions =
