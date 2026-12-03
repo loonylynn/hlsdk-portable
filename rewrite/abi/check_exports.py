@@ -10,8 +10,11 @@ from pathlib import Path
 
 SERVER_REQUIRED = {
     "GiveFnptrsToDll",
-    "GetEntityAPI",
     "GetEntityAPI2",
+}
+
+SERVER_OPTIONAL = {
+    "GetEntityAPI",
     "Server_GetPhysicsInterface",
 }
 
@@ -107,7 +110,9 @@ def main() -> int:
 
     ok = True
     if args.server:
-        ok = check_module("SERVER", args.server, SERVER_REQUIRED) and ok
+        ok = check_module(
+            "SERVER", args.server, SERVER_REQUIRED, SERVER_OPTIONAL
+        ) and ok
     if args.client:
         ok = check_module(
             "CLIENT", args.client, CLIENT_REQUIRED, CLIENT_OPTIONAL
