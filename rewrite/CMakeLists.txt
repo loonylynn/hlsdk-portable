@@ -102,4 +102,8 @@ if(BUILD_TESTING)
         NAME hlsdk_rewrite_engine_api_dispatch
         COMMAND hlsdk_rewrite_engine_api_test
     )
+    add_test(
+        NAME hlsdk_rewrite_shared_data_layout
+        COMMAND hlsdk_rewrite_shared_data_test
+    )
 endif()
