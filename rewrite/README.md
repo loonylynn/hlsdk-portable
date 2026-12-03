@@ -35,4 +35,5 @@ See [ABI contract](abi/contract.md), [validation plan](abi/validation.md),
 and the [entity lifecycle bridge contract](abi/entity_lifecycle_contract.md),
 [entity class registration contract](abi/entity_class_registration_contract.md),
 [entity KeyValue contract](abi/entity_keyvalue_contract.md), including
-[typed class properties](abi/entity_keyvalue_contract.md#typed-class-properties-pass-b14).
+[typed class properties](abi/entity_keyvalue_contract.md#typed-class-properties-pass-b14),
+and the [entity target relationship contract](abi/entity_targets_contract.md).
