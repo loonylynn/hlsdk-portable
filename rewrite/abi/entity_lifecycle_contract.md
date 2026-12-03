@@ -261,3 +261,25 @@ The loader smoke test drives this callback through the module's negotiated
 map or call Xash3D's live server. The test registration export and 64-entry
 registry are instrumentation only and must not become the production
 registration API or final capacity choice.
+
+## Factory-backed classname dispatch (Pass B.10)
+
+`abi/entity_factory_dispatch_test.cpp` now joins the classname registry,
+typed entity-object factory, engine lifecycle services, and private-object
+destructor registry in one fake-engine test. The registered class's construct
+callback requests an engine-owned private-data block and placement-constructs
+a typed C++ root through `EntityObjectFactoryE4C85F3`. Its spawn callback
+retrieves that exact root through the factory and checks its state before
+reporting success.
+
+The test then simulates the engine's `OnFreeEntPrivateData` ordering: the
+registry destroys the root while the old private-data pointer is still
+attached, and only afterward does the fake engine clear the pointer. It
+checks exactly-once destruction and that the factory can no longer retrieve
+the object.
+
+This is an end-to-end unit/integration test over synthetic engine services.
+It does not change the module's production callback registration, add a real
+gameplay class, or prove live Xash map loading. The class registry, factory,
+and private-object registry still need to be composed into a deliberate
+module-owned runtime before gameplay migration.
