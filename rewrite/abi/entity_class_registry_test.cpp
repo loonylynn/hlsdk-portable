@@ -165,6 +165,14 @@ int main() {
                                        &spawn_entity, &context))
         return fail("clear did not reset registry contents and sealed state") ? 0 : 1;
 
+    abi::EntityClassRegistryE4C85F3<1> empty_registry;
+    if (empty_registry.register_classes(nullptr, 0) !=
+            Registration::Registered ||
+        empty_registry.size() != 0 || !empty_registry.is_sealed() ||
+        empty_registry.register_class("late_entity", &construct_entity,
+                                      &spawn_entity, &context))
+        return fail("empty class table did not seal as an intentional empty set") ? 0 : 1;
+
     std::cout << "Entity class registry passed: bounded single registration, atomic startup batches, "
                  "duplicate/invalid/capacity rejection, sealed tables, construct-before-spawn "
                  "dispatch, failure isolation, unknown classes and stale handles.\n";
