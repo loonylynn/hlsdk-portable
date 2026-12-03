@@ -159,13 +159,14 @@ public:
     // data, so pending map properties cannot outlive an engine edict slot.
     bool clear_edict(const EdictE4C85F3* edict) noexcept {
         if (!edict) return false;
+        bool cleared = false;
         for (auto& slot : slots_) {
             if (slot.active && slot.edict == edict) {
                 slot = {};
-                return true;
+                cleared = true;
             }
         }
-        return false;
+        return cleared;
     }
 
     void clear_all() noexcept {
@@ -173,6 +174,7 @@ public:
     }
 
     std::size_t active_entity_count() const noexcept {
+        prune_stale_slots();
         std::size_t count = 0;
         for (const auto& slot : slots_) {
             if (slot.active) ++count;
@@ -214,7 +216,17 @@ private:
         destination[length] = '\0';
     }
 
+    void prune_stale_slots() const noexcept {
+        for (auto& slot : slots_) {
+            if (slot.active &&
+                (!slot.edict || slot.edict->free != 0 ||
+                 slot.edict->serialnumber != slot.serial))
+                slot = {};
+        }
+    }
+
     Slot* first_available() noexcept {
+        prune_stale_slots();
         for (auto& slot : slots_) {
             if (!slot.active) return &slot;
         }
@@ -222,33 +234,44 @@ private:
     }
 
     Slot* find(EntityHandleE4C85F3 handle) noexcept {
-        // Stored identity is useful only if every lookup also validates the
-        // edict's current identity. It may have been freed or reused since the
-        // caller captured this handle.
-        if (!handle.edict || handle.edict->free != 0 ||
-            handle.edict->serialnumber != handle.serial)
-            return nullptr;
+        if (!handle.edict) return nullptr;
         for (auto& slot : slots_) {
-            if (slot.active && slot.edict == handle.edict &&
-                slot.serial == handle.serial)
-                return &slot;
+            if (!slot.active || slot.edict != handle.edict) continue;
+
+            // First determine whether the stored record still belongs to the
+            // edict's current generation. Retire that record if the engine has
+            // freed or reused the edict slot.
+            if (handle.edict->free != 0 ||
+                handle.edict->serialnumber != slot.serial) {
+                slot = {};
+                return nullptr;
+            }
+
+            // A caller may itself hold an old handle. Reject it without
+            // disturbing properties belonging to the edict's newer generation.
+            return slot.serial == handle.serial ? &slot : nullptr;
         }
         return nullptr;
     }
 
     const Slot* find(EntityHandleE4C85F3 handle) const noexcept {
-        if (!handle.edict || handle.edict->free != 0 ||
-            handle.edict->serialnumber != handle.serial)
-            return nullptr;
-        for (const auto& slot : slots_) {
-            if (slot.active && slot.edict == handle.edict &&
-                slot.serial == handle.serial)
-                return &slot;
+        if (!handle.edict) return nullptr;
+        for (auto& slot : slots_) {
+            if (!slot.active || slot.edict != handle.edict) continue;
+            if (handle.edict->free != 0 ||
+                handle.edict->serialnumber != slot.serial) {
+                slot = {};
+                return nullptr;
+            }
+            return slot.serial == handle.serial ? &slot : nullptr;
         }
         return nullptr;
     }
 
-    Slot slots_[EntityCapacity]{};
+    // Lookups and capacity queries may lazily retire records after Xash changes
+    // an edict's serial. The array is mutable only for this housekeeping; the
+    // stored properties are never modified by a successful const lookup.
+    mutable Slot slots_[EntityCapacity]{};
 };
 
 } // namespace hlsdk_rewrite::abi
