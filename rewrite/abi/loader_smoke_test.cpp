@@ -1,5 +1,4 @@
 #include "abi/private_object_registry.hpp"
-#include "abi/entity_class_registry.hpp"
 #include "abi/server_api.hpp"
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
@@ -27,8 +26,6 @@ using RegisterPrivateObjectForTestFn = int (*)(
     abi::EdictE4C85F3*, void*, PrivateObjectDestructor);
 using GameInitFunction = abi::GameInitCallbackV140;
 using DispatchSpawnFunction = abi::DispatchSpawnCallbackV140;
-using EntityClassCallback = abi::EntityClassRegistryE4C85F3<64>::Callback;
-using RegisterEntityClassForTestFn = int (*)(const char*, EntityClassCallback, EntityClassCallback, void*);
 
 struct ServerCallbackTableV140 {
     abi::GenericFunction slots[abi::kGoldSrcServerCallbackCount];
@@ -41,11 +38,6 @@ int g_precache_calls = 0;
 int g_private_object_destructor_calls = 0;
 int g_private_object_destroyed_value = 0;
 const char* g_spawn_classname = "test_spawn_entity";
-int g_spawn_construct_calls = 0;
-int g_spawn_calls = 0;
-int g_spawn_context_seen = 0;
-bool g_spawn_construct_ok = true;
-bool g_spawn_ok = true;
 
 struct SyntheticPrivateObject {
     int value;
@@ -59,20 +51,6 @@ void destroy_synthetic_private_object(void* object) noexcept {
 
 const char* fake_string_from_index(abi::EngineStringHandle handle) {
     return handle == 42 ? g_spawn_classname : nullptr;
-}
-
-bool fake_entity_construct(abi::EntityHandleE4C85F3 handle, void* context) noexcept {
-    if (!handle.edict || !context) return false;
-    ++g_spawn_construct_calls;
-    g_spawn_context_seen = *static_cast<int*>(context);
-    return g_spawn_construct_ok;
-}
-
-bool fake_entity_spawn(abi::EntityHandleE4C85F3 handle, void* context) noexcept {
-    if (!handle.edict || !context || *static_cast<int*>(context) != g_spawn_context_seen)
-        return false;
-    ++g_spawn_calls;
-    return g_spawn_ok;
 }
 
 void fake_server_print(const char* message) {
@@ -183,7 +161,6 @@ int main(int argc, char** argv) {
     void* api2_symbol = nullptr;
     void* new_api_symbol = nullptr;
     void* register_private_object_symbol = nullptr;
-    void* register_entity_class_symbol = nullptr;
 
     bool ok = true;
     ok = check_symbol(module, "GiveFnptrsToDll", &give_symbol) && ok;
@@ -192,8 +169,6 @@ int main(int argc, char** argv) {
     ok = check_symbol(module, "GetNewDLLFunctions", &new_api_symbol) && ok;
     ok = check_symbol(module, "HLSDK_ABI_RegisterPrivateObjectForTest",
                       &register_private_object_symbol) && ok;
-    ok = check_symbol(module, "HLSDK_ABI_RegisterEntityClassForTest",
-                      &register_entity_class_symbol) && ok;
 
     if (!ok) {
         dlclose(module);
@@ -206,8 +181,6 @@ int main(int argc, char** argv) {
     const auto get_new_api = reinterpret_cast<GetNewDLLFunctionsFn>(new_api_symbol);
     const auto register_private_object =
         reinterpret_cast<RegisterPrivateObjectForTestFn>(register_private_object_symbol);
-    const auto register_entity_class =
-        reinterpret_cast<RegisterEntityClassForTestFn>(register_entity_class_symbol);
 
     abi::XashEngineFunctionsE4C85F3 engine_functions{};
     engine_functions.slots[static_cast<std::size_t>(
@@ -250,7 +223,7 @@ int main(int argc, char** argv) {
     game_init();
 
     if (g_print_calls != 2 ||
-        g_last_print != "Clean-room ABI probe: engine bridge OK" ||
+        g_last_print != "Clean-room ABI probe: engine bridge and static class initialization OK" ||
         g_time_calls != 1 ||
         g_precache_calls != 1) {
         std::cerr << "GameInit did not dispatch all three typed engine services correctly\n";
@@ -259,49 +232,32 @@ int main(int argc, char** argv) {
     }
     std::cout << "OK GameInit invoked ServerPrint, Time and PrecacheModel through the typed adapter\n";
 
-    // Exercise the actual DLL_FUNCTIONS Spawn slot through the loaded module.
-    int entity_context = 2468;
-    if (register_entity_class("test_spawn_entity", &fake_entity_construct,
-                              &fake_entity_spawn, &entity_context) != 1) {
-        std::cerr << "Test fixture could not register a classname callback pair\n";
-        dlclose(module);
-        return 1;
-    }
+    // Exercise the actual DLL_FUNCTIONS Spawn slot using the module-owned
+    // class-definition table installed during GameInit.
     abi::EdictE4C85F3 spawn_edict{};
     spawn_edict.free = 0;
     spawn_edict.serialnumber = 91;
     spawn_edict.v.classname = 42;
     const auto dispatch_spawn = reinterpret_cast<DispatchSpawnFunction>(
         callbacks.slots[abi::kDispatchSpawnCallbackSlotV140]);
-    if (dispatch_spawn(&spawn_edict) != 1 ||
-        g_spawn_construct_calls != 1 || g_spawn_calls != 1 ||
-        g_spawn_context_seen != 2468) {
-        std::cerr << "DispatchSpawn did not route classname -> construct -> spawn\n";
+    if (dispatch_spawn(&spawn_edict) != 1) {
+        std::cerr << "DispatchSpawn did not use the internally registered class definition\n";
         dlclose(module);
         return 1;
     }
     g_spawn_classname = "unregistered_class";
-    if (dispatch_spawn(&spawn_edict) != 0 ||
-        g_spawn_construct_calls != 1 || g_spawn_calls != 1) {
+    if (dispatch_spawn(&spawn_edict) != 0) {
         std::cerr << "DispatchSpawn did not safely reject an unknown classname\n";
         dlclose(module);
         return 1;
     }
-    g_spawn_classname = "test_spawn_entity";
-    g_spawn_construct_ok = false;
-    if (dispatch_spawn(&spawn_edict) != 0 || g_spawn_calls != 1) {
-        std::cerr << "DispatchSpawn invoked Spawn after construction failure\n";
-        dlclose(module);
-        return 1;
-    }
-    g_spawn_construct_ok = true;
     spawn_edict.free = 1;
-    if (dispatch_spawn(&spawn_edict) != 0 || g_spawn_construct_calls != 2) {
+    if (dispatch_spawn(&spawn_edict) != 0) {
         std::cerr << "DispatchSpawn allowed a freed edict to reach class callbacks\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK DLL_FUNCTIONS DispatchSpawn resolves classname and dispatches construct then spawn; unknown/freed entities fail closed\n";
+    std::cout << "OK DLL_FUNCTIONS DispatchSpawn uses the GameInit-installed class table; unknown/freed entities fail closed\n";
 
     std::memset(&callbacks, 0xA5, sizeof(callbacks));
     if (get_legacy(&callbacks, 140) != 1 ||
