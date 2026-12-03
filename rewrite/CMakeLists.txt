@@ -207,3 +207,22 @@ if(BUILD_TESTING)
         COMMAND hlsdk_rewrite_entity_factory_dispatch_test
     )
 endif()
+
+# Module-owned entity runtime composition root and lifecycle integration test.
+add_executable(hlsdk_rewrite_entity_runtime_test
+    abi/entity_runtime_test.cpp
+)
+target_compile_features(hlsdk_rewrite_entity_runtime_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_entity_runtime_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_entity_runtime_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_entity_runtime
+        COMMAND hlsdk_rewrite_entity_runtime_test
+    )
+endif()
