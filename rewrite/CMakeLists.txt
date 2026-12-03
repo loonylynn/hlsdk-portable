@@ -24,3 +24,36 @@ set_target_properties(hlsdk_rewrite_abi_probe PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     CXX_EXTENSIONS OFF
 )
+
+
+# Independent server-module entry-point smoke test. This target is loaded only
+# by the local test host; it is never installed into a game directory.
+add_library(hlsdk_rewrite_server_abi_probe MODULE
+    abi/server_entrypoints.cpp
+)
+target_compile_features(hlsdk_rewrite_server_abi_probe PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_server_abi_probe PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_server_abi_probe PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "hlsdk_server_abi_probe"
+    CXX_EXTENSIONS OFF
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+
+add_executable(hlsdk_rewrite_loader_smoke_test
+    abi/loader_smoke_test.cpp
+)
+target_compile_features(hlsdk_rewrite_loader_smoke_test PRIVATE cxx_std_17)
+target_link_libraries(hlsdk_rewrite_loader_smoke_test PRIVATE ${CMAKE_DL_LIBS})
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_server_module_entrypoints
+        COMMAND hlsdk_rewrite_loader_smoke_test
+                $<TARGET_FILE:hlsdk_rewrite_server_abi_probe>
+    )
+endif()
