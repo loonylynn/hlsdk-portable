@@ -108,3 +108,14 @@ The next isolated service slice is specified in
 engine-managed creation/removal, private-data access, string handles,
 index conversion, and stale-handle protection. Its fake-engine tests are a
 required gate before gameplay migration.
+
+
+## Optional new-server callback interface
+
+The pinned interface also exposes optional NEW_DLL_FUNCTIONS version 1,
+a five-slot callback table negotiated through GetNewDLLFunctions. Its
+OnFreeEntPrivateData callback is invoked by Xash before the engine releases
+an entity's private-data allocation. The rewrite declares this callback
+surface independently in abi/new_dll_api.hpp. A test-only loader fixture
+now verifies version negotiation and slot-0 dispatch; it does not yet provide
+the production destructor registry required for C++ entity objects.
