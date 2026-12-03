@@ -65,6 +65,12 @@ void ProbeOnFreeEntPrivateData(
     (void)g_entity_runtime.on_free_private_data(edict);
 }
 
+void ProbeGameShutdown() noexcept {
+    // The runtime refuses shutdown while any engine-owned object is still
+    // registered. Xash must deliver OnFreeEntPrivateData before this callback.
+    (void)g_entity_runtime.shutdown();
+}
+
 void initialize_callback_table(void* function_table) noexcept {
     if (!function_table) {
         return;
@@ -141,6 +147,9 @@ int GetNewDLLFunctions(
         reinterpret_cast<GenericFunction>(
             static_cast<OnFreeEntPrivateDataCallback>(
                 &ProbeOnFreeEntPrivateData));
+    function_table->slots[1] =
+        reinterpret_cast<GenericFunction>(
+            static_cast<GameShutdownCallback>(&ProbeGameShutdown));
     return 1;
 }
 
