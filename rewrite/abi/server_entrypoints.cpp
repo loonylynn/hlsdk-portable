@@ -55,9 +55,72 @@ bool ProbeEntitySpawn(
         message && std::strcmp(message, "probe-map-property") == 0;
 }
 
+struct ProbeEventCounters {
+    int think = 0;
+    int use = 0;
+    int touch = 0;
+    int blocked = 0;
+    int errors = 0;
+};
+
+ProbeEventCounters g_probe_event_counters{};
+
+bool valid_probe_event_handle(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle,
+    void* context) noexcept {
+    return handle.edict != nullptr && context == &g_probe_entity_context &&
+        *static_cast<int*>(context) == 0xB12;
+}
+
+void ProbeEntityThink(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle, void* context) noexcept {
+    if (!valid_probe_event_handle(handle, context)) {
+        ++g_probe_event_counters.errors;
+        return;
+    }
+    ++g_probe_event_counters.think;
+}
+
+void ProbeEntityUse(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle,
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 other, void* context) noexcept {
+    if (!valid_probe_event_handle(handle, context) ||
+        (other.edict && (other.edict->free != 0 ||
+                         other.edict->serialnumber != other.serial))) {
+        ++g_probe_event_counters.errors;
+        return;
+    }
+    ++g_probe_event_counters.use;
+}
+
+void ProbeEntityTouch(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle,
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 other, void* context) noexcept {
+    if (!valid_probe_event_handle(handle, context) ||
+        (other.edict && (other.edict->free != 0 ||
+                         other.edict->serialnumber != other.serial))) {
+        ++g_probe_event_counters.errors;
+        return;
+    }
+    ++g_probe_event_counters.touch;
+}
+
+void ProbeEntityBlocked(
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 handle,
+    hlsdk_rewrite::abi::EntityHandleE4C85F3 other, void* context) noexcept {
+    if (!valid_probe_event_handle(handle, context) ||
+        (other.edict && (other.edict->free != 0 ||
+                         other.edict->serialnumber != other.serial))) {
+        ++g_probe_event_counters.errors;
+        return;
+    }
+    ++g_probe_event_counters.blocked;
+}
+
 const EntityClassDefinition g_probe_class_definitions[] = {
     {"test_spawn_entity", &ProbeEntityConstruct, &ProbeEntitySpawn,
-     &g_probe_entity_context}
+     &g_probe_entity_context, &ProbeEntityThink, &ProbeEntityUse,
+     &ProbeEntityTouch, &ProbeEntityBlocked}
 };
 
 // This callback exists only to test the module -> callback -> engine adapter
@@ -98,6 +161,25 @@ int ProbeDispatchSpawn(
         EntityDispatchResultE4C85F3::Dispatched ? 1 : 0;
 }
 
+void ProbeThink(hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
+    (void)g_entity_runtime.dispatch_think(edict);
+}
+
+void ProbeUse(hlsdk_rewrite::abi::EdictE4C85F3* used,
+              hlsdk_rewrite::abi::EdictE4C85F3* other) noexcept {
+    (void)g_entity_runtime.dispatch_use(used, other);
+}
+
+void ProbeTouch(hlsdk_rewrite::abi::EdictE4C85F3* touched,
+                hlsdk_rewrite::abi::EdictE4C85F3* other) noexcept {
+    (void)g_entity_runtime.dispatch_touch(touched, other);
+}
+
+void ProbeBlocked(hlsdk_rewrite::abi::EdictE4C85F3* blocked,
+                  hlsdk_rewrite::abi::EdictE4C85F3* other) noexcept {
+    (void)g_entity_runtime.dispatch_blocked(blocked, other);
+}
+
 void ProbeKeyValue(
     hlsdk_rewrite::abi::EdictE4C85F3* edict,
     hlsdk_rewrite::abi::KeyValueDataE4C85F3* data) noexcept {
@@ -128,6 +210,14 @@ void initialize_callback_table(void* function_table) noexcept {
         reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::GameInitCallbackV140>(&ProbeGameInit));
     table->slots[hlsdk_rewrite::abi::kDispatchSpawnCallbackSlotV140] =
         reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::DispatchSpawnCallbackV140>(&ProbeDispatchSpawn));
+    table->slots[hlsdk_rewrite::abi::kThinkCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::ThinkCallbackV140>(&ProbeThink));
+    table->slots[hlsdk_rewrite::abi::kUseCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::UseCallbackV140>(&ProbeUse));
+    table->slots[hlsdk_rewrite::abi::kTouchCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::TouchCallbackV140>(&ProbeTouch));
+    table->slots[hlsdk_rewrite::abi::kBlockedCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::BlockedCallbackV140>(&ProbeBlocked));
     table->slots[hlsdk_rewrite::abi::kKeyValueCallbackSlotV140] =
         reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::KeyValueCallbackV140>(&ProbeKeyValue));
 }
@@ -207,7 +297,17 @@ int GetNewDLLFunctions(
 // dlopen smoke test can register a synthetic object and exercise the real
 // NEW_DLL_FUNCTIONS callback through the module boundary.
 extern "C" HLSDK_ABI_EXPORT
-int HLSDK_ABI_RegisterPrivateObjectForTest(
+int HLSDK_ABI_GetEntityEventCounters(int* output, int count) noexcept {
+    if (!output || count < 5) return 0;
+    output[0] = g_probe_event_counters.think;
+    output[1] = g_probe_event_counters.use;
+    output[2] = g_probe_event_counters.touch;
+    output[3] = g_probe_event_counters.blocked;
+    output[4] = g_probe_event_counters.errors;
+    return 1;
+}
+
+// Test-only registration seam. Production gameplay code will use an internal
     hlsdk_rewrite::abi::EdictE4C85F3* edict,
     void* object,
     hlsdk_rewrite::abi::PrivateObjectRegistryE4C85F3<4096>::Destructor destructor) noexcept {
