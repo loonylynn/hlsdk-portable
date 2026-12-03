@@ -127,3 +127,24 @@ if(BUILD_TESTING)
         COMMAND hlsdk_rewrite_entity_lifecycle_test
     )
 endif()
+
+
+# Fixed-capacity private-object destructor registry. This test never allocates
+# or releases the engine-owned private-data block itself.
+add_executable(hlsdk_rewrite_private_object_registry_test
+    abi/private_object_registry_test.cpp
+)
+target_compile_features(hlsdk_rewrite_private_object_registry_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_private_object_registry_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_private_object_registry_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_private_object_registry
+        COMMAND hlsdk_rewrite_private_object_registry_test
+    )
+endif()
