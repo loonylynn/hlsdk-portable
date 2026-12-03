@@ -377,3 +377,9 @@ Spawn dispatch fails closed after shutdown. The runtime unit test also checks
 that an attempted early shutdown is rejected and a clean shutdown succeeds.
 
 With this addition the isolated suite contains nine CTest cases.
+For the pinned Xash checkout `7fdbf25a2dcc2ab31b2530347a907976912f803c`,
+the audited unload sequence is `SV_UnloadProgs` -> `SV_DeactivateServer` ->
+`SV_FreeEdicts` -> `SV_FreeEdict` -> `SV_FreePrivateData`/
+`OnFreeEntPrivateData` -> `GameShutdown`. This is why the runtime can require
+zero live object registrations at GameShutdown. Re-audit this ordering before
+changing the pinned engine revision.
