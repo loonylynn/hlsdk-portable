@@ -89,6 +89,11 @@ public:
         return output != nullptr;
     }
 
+    bool can_free_private_data() const noexcept {
+        return get<FreeEntPrivateDataFunction>(
+            XashEngineSlotE4C85F3::FreeEntPrivateData) != nullptr;
+    }
+
     bool free_private_data(EntityHandleE4C85F3 handle) const noexcept {
         if (!resolve(handle)) return false;
         const auto fn = get<FreeEntPrivateDataFunction>(
