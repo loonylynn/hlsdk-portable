@@ -13,6 +13,7 @@ enum class EntityTargetFireStatusE4C85F3 {
     InvalidActivator,
     MissingEngineServices,
     MissingFindService,
+    EntitySearchFailed,
     TargetMatchCapacityExceeded
 };
 
