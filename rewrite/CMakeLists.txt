@@ -265,3 +265,22 @@ if(BUILD_TESTING)
         COMMAND hlsdk_rewrite_entity_properties_test
     )
 endif()
+
+# Think, Use, Touch and Blocked event dispatch with synchronous-removal safety.
+add_executable(hlsdk_rewrite_entity_event_dispatch_test
+    abi/entity_event_dispatch_test.cpp
+)
+target_compile_features(hlsdk_rewrite_entity_event_dispatch_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_entity_event_dispatch_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_entity_event_dispatch_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_entity_event_dispatch
+        COMMAND hlsdk_rewrite_entity_event_dispatch_test
+    )
+endif()
