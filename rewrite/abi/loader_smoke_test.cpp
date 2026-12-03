@@ -27,6 +27,11 @@ using RegisterPrivateObjectForTestFn = int (*)(
 using GameInitFunction = abi::GameInitCallbackV140;
 using DispatchSpawnFunction = abi::DispatchSpawnCallbackV140;
 using KeyValueFunction = abi::KeyValueCallbackV140;
+using ThinkFunction = abi::ThinkCallbackV140;
+using UseFunction = abi::UseCallbackV140;
+using TouchFunction = abi::TouchCallbackV140;
+using BlockedFunction = abi::BlockedCallbackV140;
+using GetEntityEventCountersFn = int (*)(int*, int);
 
 struct ServerCallbackTableV140 {
     abi::GenericFunction slots[abi::kGoldSrcServerCallbackCount];
@@ -102,7 +107,12 @@ bool check_symbol(void* handle, const char* name, void** output) {
 bool all_callback_slots_after_game_init_are_null(
     const ServerCallbackTableV140& table) {
     for (std::size_t i = 2; i < abi::kGoldSrcServerCallbackCount; ++i) {
-        if (i == abi::kKeyValueCallbackSlotV140) continue;
+        if (i == abi::kThinkCallbackSlotV140 ||
+            i == abi::kUseCallbackSlotV140 ||
+            i == abi::kTouchCallbackSlotV140 ||
+            i == abi::kBlockedCallbackSlotV140 ||
+            i == abi::kKeyValueCallbackSlotV140)
+            continue;
         if (table.slots[i] != nullptr) {
             std::cerr << "Unexpected non-null callback slot " << i << '\n';
             return false;
@@ -163,6 +173,7 @@ int main(int argc, char** argv) {
     void* api2_symbol = nullptr;
     void* new_api_symbol = nullptr;
     void* register_private_object_symbol = nullptr;
+    void* event_counters_symbol = nullptr;
 
     bool ok = true;
     ok = check_symbol(module, "GiveFnptrsToDll", &give_symbol) && ok;
@@ -171,6 +182,8 @@ int main(int argc, char** argv) {
     ok = check_symbol(module, "GetNewDLLFunctions", &new_api_symbol) && ok;
     ok = check_symbol(module, "HLSDK_ABI_RegisterPrivateObjectForTest",
                       &register_private_object_symbol) && ok;
+    ok = check_symbol(module, "HLSDK_ABI_GetEntityEventCounters",
+                      &event_counters_symbol) && ok;
 
     if (!ok) {
         dlclose(module);
@@ -183,6 +196,8 @@ int main(int argc, char** argv) {
     const auto get_new_api = reinterpret_cast<GetNewDLLFunctionsFn>(new_api_symbol);
     const auto register_private_object =
         reinterpret_cast<RegisterPrivateObjectForTestFn>(register_private_object_symbol);
+    const auto get_event_counters =
+        reinterpret_cast<GetEntityEventCountersFn>(event_counters_symbol);
 
     abi::XashEngineFunctionsE4C85F3 engine_functions{};
     engine_functions.slots[static_cast<std::size_t>(
@@ -214,9 +229,13 @@ int main(int argc, char** argv) {
 
     if (!callbacks.slots[abi::kGameInitCallbackSlotV140] ||
         !callbacks.slots[abi::kDispatchSpawnCallbackSlotV140] ||
+        !callbacks.slots[abi::kThinkCallbackSlotV140] ||
+        !callbacks.slots[abi::kUseCallbackSlotV140] ||
+        !callbacks.slots[abi::kTouchCallbackSlotV140] ||
+        !callbacks.slots[abi::kBlockedCallbackSlotV140] ||
         !callbacks.slots[abi::kKeyValueCallbackSlotV140] ||
         !all_callback_slots_after_game_init_are_null(callbacks)) {
-        std::cerr << "GetEntityAPI2 did not return GameInit, DispatchSpawn and KeyValue callbacks\n";
+        std::cerr << "GetEntityAPI2 did not return GameInit, Spawn, Think, Use, Touch, Blocked and KeyValue callbacks\n";
         dlclose(module);
         return 1;
     }
@@ -304,10 +323,57 @@ int main(int argc, char** argv) {
     }
     std::cout << "OK DLL_FUNCTIONS DispatchSpawn uses the GameInit-installed class table; unknown/freed entities fail closed\n";
 
+    // Exercise the actual v140 event slots, not just the lower-level registry.
+    const auto think = reinterpret_cast<ThinkFunction>(
+        callbacks.slots[abi::kThinkCallbackSlotV140]);
+    const auto use = reinterpret_cast<UseFunction>(
+        callbacks.slots[abi::kUseCallbackSlotV140]);
+    const auto touch = reinterpret_cast<TouchFunction>(
+        callbacks.slots[abi::kTouchCallbackSlotV140]);
+    const auto blocked = reinterpret_cast<BlockedFunction>(
+        callbacks.slots[abi::kBlockedCallbackSlotV140]);
+
+    spawn_edict.free = 0;
+    abi::EdictE4C85F3 other_edict{};
+    other_edict.free = 0;
+    other_edict.serialnumber = 92;
+
+    think(&spawn_edict);
+    use(&spawn_edict, &other_edict);
+    touch(&spawn_edict, &other_edict);
+    blocked(&spawn_edict, &other_edict);
+    use(&spawn_edict, nullptr);
+
+    int event_counts[5]{};
+    if (!get_event_counters(event_counts, 5) ||
+        event_counts[0] != 1 || event_counts[1] != 2 ||
+        event_counts[2] != 1 || event_counts[3] != 1 ||
+        event_counts[4] != 0) {
+        std::cerr << "Think/Use/Touch/Blocked ABI callbacks did not reach their registered class handlers\n";
+        dlclose(module);
+        return 1;
+    }
+
+    // Invalid event participants must be rejected before invoking gameplay callbacks.
+    other_edict.free = 1;
+    use(&spawn_edict, &other_edict);
+    int rejected_counts[5]{};
+    if (!get_event_counters(rejected_counts, 5) ||
+        std::memcmp(event_counts, rejected_counts, sizeof(event_counts)) != 0) {
+        std::cerr << "An invalid other edict reached the registered Use callback\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK v140 Think/Use/Touch/Blocked slots route to class handlers; null and invalid other handles are handled safely\n";
+
     std::memset(&callbacks, 0xA5, sizeof(callbacks));
     if (get_legacy(&callbacks, 140) != 1 ||
         callbacks.slots[abi::kGameInitCallbackSlotV140] == nullptr ||
         callbacks.slots[abi::kDispatchSpawnCallbackSlotV140] == nullptr ||
+        callbacks.slots[abi::kThinkCallbackSlotV140] == nullptr ||
+        callbacks.slots[abi::kUseCallbackSlotV140] == nullptr ||
+        callbacks.slots[abi::kTouchCallbackSlotV140] == nullptr ||
+        callbacks.slots[abi::kBlockedCallbackSlotV140] == nullptr ||
         callbacks.slots[abi::kKeyValueCallbackSlotV140] == nullptr ||
         !all_callback_slots_after_game_init_are_null(callbacks)) {
         std::cerr << "GetEntityAPI failed its version-140 callback-table smoke test\n";
