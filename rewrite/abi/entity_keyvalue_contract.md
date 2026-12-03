@@ -23,7 +23,9 @@ server_api.hpp. No restricted SDK header is included by the replacement.
 After GameInit has bound the engine table and initialized the class-definition
 table, KeyValue callbacks are accepted for live edict/serial handles. The
 collector copies all three incoming strings into fixed-size storage; it never
-retains pointers into the engine's temporary parser buffers.
+retains pointers into the engine's temporary parser buffers. Every property
+lookup also checks the edict's current free flag and serial number, preventing
+a saved handle from reading data after the engine frees or reuses that slot.
 
 The collector is a bounded fixed-array component. Runtime template parameters
 select pending entity capacity, properties per entity, and maximum classname,
