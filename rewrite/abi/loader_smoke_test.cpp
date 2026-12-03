@@ -1,3 +1,4 @@
+#include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
 #include "abi/xash_engine_slots_e4c85f3.hpp"
 
