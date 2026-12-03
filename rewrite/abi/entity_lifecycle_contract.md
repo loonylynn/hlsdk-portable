@@ -1,0 +1,113 @@
+# Entity lifecycle bridge contract
+
+## Scope
+
+This is the next isolated ABI implementation slice after the shared-data
+compiler comparison passed for the local Linux i386 Xash3D revision
+`7fdbf25a2dcc2ab31b2530347a907976912f803c`.
+
+The bridge will expose only the engine services required to create, identify,
+associate private game state with, and remove entities. It is not a gameplay
+entity system and does not migrate any legacy gameplay code.
+
+## Engine service slots
+
+The names and zero-based positions below are already present in the
+independently authored `xash_engine_slots_e4c85f3.hpp` manifest:
+
+| Purpose | Service | Slot |
+|---|---|---:|
+| Find a free entity slot | `CreateEntity` | 21 |
+| Request entity removal | `RemoveEntity` | 22 |
+| Create an entity from a string handle | `CreateNamedEntity` | 23 |
+| Allocate engine-owned private data | `PvAllocEntPrivateData` | 63 |
+| Retrieve engine-owned private data | `PvEntPrivateData` | 64 |
+| Release engine-owned private data | `FreeEntPrivateData` | 65 |
+| Convert a string handle to text | `SzFromIndex` | 66 |
+| Allocate an engine string handle | `AllocString` | 67 |
+| Convert an entity pointer to an index | `IndexOfEdict` | 71 |
+| Resolve an entity index to a pointer | `PEntityOfEntIndex` | 72 |
+
+The initial implementation must use these exact slots for the pinned interface.
+It must not import `engine/eiface.h` or legacy SDK headers into the rewrite.
+
+## Entity handles
+
+An internal entity handle is a non-owning pair:
+
+- The engine-provided entity-slot pointer.
+- The `serialnumber` value observed when the handle was captured.
+
+A handle is resolvable only when its pointer is non-null, the engine record is
+not marked free, and the record's current serial number matches the captured
+serial. This protects internal references from silently resolving to a
+different entity after slot reuse.
+
+The wrapper must not allocate, free, move, or copy an engine entity slot. It
+must not assume a slot pointer remains usable after engine removal unless the
+engine's documented lifetime rules allow it. After requesting removal, code
+must not blindly dereference the old handle; it must validate or reacquire it.
+
+The wrapper cannot independently prove that an arbitrary pointer belongs to
+the engine's entity pool. Entity pointers entering the system must originate
+from engine callbacks or already validated engine-owned records.
+
+## Private game data
+
+Private data is allocated, retrieved, and released only through the matching
+engine services. The rewrite must not use `new`, `delete`, `malloc`, or
+`free` on the engine's private-data allocation.
+
+The first bridge exposes raw non-owning access only. It does not yet construct
+C++ entity objects in engine-owned storage. Before adding placement
+construction or destruction, verify when the engine automatically releases
+private data during entity removal so that the implementation cannot
+double-free storage or skip a destructor.
+
+The size parameter must be range-checked for the pinned Linux i386 ABI.
+The build must assert that `sizeof(long) == 4` before using the engine's
+allocation callback.
+
+## String handles and indices
+
+Classnames are represented at the engine boundary by the existing 32-bit
+string-handle type. Named creation must obtain that handle through the
+engine's string service rather than passing a raw C string where an integer
+handle is expected.
+
+Entity pointer/index conversion must use the engine services. The bridge
+must reject null or invalid inputs and must not manufacture entity pointers
+from integer arithmetic.
+
+## Required fake-engine tests
+
+The first implementation is not complete until a fake engine table verifies:
+
+1. Entity creation returns the exact engine-provided slot.
+2. Named creation passes the engine-allocated classname handle.
+3. Removal dispatches exactly once and to the correct slot.
+4. Private-data allocation, retrieval, and explicit release dispatch to the
+   correct slots with the original entity and requested size.
+5. Pointer-to-index and index-to-pointer conversion preserve identity.
+6. Null tables, null slots, null pointers, invalid sizes, and invalid handles
+   fail without calling an engine function.
+7. A freed handle is rejected.
+8. A handle captured before slot reuse is rejected after the same slot is
+   assigned a different serial number.
+9. A current handle for the reused slot resolves successfully.
+10. No test or wrapper allocates or frees engine entity-slot memory directly.
+
+The tests must run in the isolated rewrite build. They must not load or install
+the test module into the active game directory.
+
+## Explicitly deferred
+
+- Map key/value parsing and entity spawn dispatch.
+- Entity class registration and C++ object construction in private data.
+- Targetname/target matching and entity search.
+- Save/restore and level transitions.
+- Player, NPC, weapon, movement, HUD, camera, ragdoll, water, or other gameplay
+  migration.
+- Client module ABI changes.
+
+Those systems come only after the service bridge and lifecycle tests pass.
