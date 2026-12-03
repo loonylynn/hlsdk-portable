@@ -102,8 +102,10 @@ known key's type, whether it is required, and an optional textual default.
 `validate_schema()` rejects duplicate/invalid schema keys, missing required
 properties, invalid present values and invalid defaults. A missing optional
 property with a valid default is accepted; the class callback can retrieve the
-textual default with `raw_or_default()` and convert it using the matching
-typed accessor or the shared `validate_value()` parser.
+textual default with `raw_or_default()` and convert it with the public
+`parse_integer_text()`, `parse_float_text()`, `parse_boolean_text()` or
+`parse_vector3_text()` helpers. These helpers use the same strict conversion
+rules as the entity-key accessors and do not partially modify output values.
 
 The schema mechanism is generic infrastructure, not a completed catalogue of
 Half-Life entity schemas. This pass does not invent per-entity defaults,
