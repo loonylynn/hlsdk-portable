@@ -100,3 +100,30 @@ Expected test name: `hlsdk_rewrite_server_module_entrypoints`.
 Do not copy `hlsdk_server_abi_probe.so` into the active game directory or rename it to `hl.so`. Its only purpose is to exercise the exported entry points and version negotiation in a local test process.
 
 A passing test still does not prove the engine callback function signatures, the 159 individual engine-function types, or in-engine entity lifecycle behaviour. Those are later validation phases.
+
+## Pass B.1 — pinned engine callback slot-name inventory
+
+The rewrite now has an independently authored name/index manifest at
+`abi/xash_engine_slots_e4c85f3.hpp`. It maps all 159 engine callback positions
+for the pinned Xash3D revision without importing the restricted engine header
+or reproducing any callback prototypes.
+
+The manifest is accompanied by `abi/provenance.md`, which records its source
+revision and the limits of what the manifest establishes.
+
+The layout probe now checks that the named positions agree with the existing
+opaque table contract:
+
+- `CheckParm`: slot 157, byte offset 628 on i386.
+- `PEntityOfEntIndexAllEntities`: slot 158, byte offset 632 on i386.
+- Total engine callback table: 159 pointer slots, 636 bytes on i386.
+
+Re-run Pass A.1 and Pass A.2 after updating the worktree. The next bridge task
+is not to declare all 159 function signatures at once. It is to identify the
+small set of engine functions needed for module initialization and basic
+single-player lifecycle, define their ABI types independently, and add
+compile-time/call-boundary tests for that subset before expanding by subsystem.
+The map is a positional index reference only; never call a slot through a
+function-pointer type until that exact signature and its dependent ABI types
+have been reviewed.
+
