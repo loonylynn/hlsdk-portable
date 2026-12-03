@@ -212,3 +212,36 @@ private-data rejection, stale handles, explicit release, engine-driven
 release, and refusal when the engine release service is absent. This is a
 construction/lifetime primitive, not yet a classname-to-C++-type registry,
 map spawn dispatcher, or gameplay entity framework.
+
+
+## Fixed-capacity classname registry and spawn dispatch
+
+`abi/entity_class_registry.hpp` introduces a small, allocation-free registry
+that copies classname text into fixed-capacity entries. Each registered class
+provides two non-throwing callbacks: construct the class's C++ root object,
+then execute its spawn behavior. Both callbacks receive the validated
+entity/serial handle and an opaque caller-owned context pointer.
+
+`dispatch_spawn` reads the classname string handle from the entity's
+engine-owned `entvars`, resolves it through the lifecycle string service,
+looks up the registered class, and invokes construction before spawn. It
+returns a distinct result for invalid handles, missing classname service,
+invalid or unknown classnames, construction failure, and spawn failure.
+Unknown classes are left untouched; there is no implicit generic entity
+creation and no unsafe fallback.
+
+The registry copies classname bytes (up to its configured maximum), so the
+caller need not retain the original classname buffer. Callback context remains
+non-owning and must outlive the registry entries. Registration rejects
+duplicates, empty/overlong names, missing callbacks, and capacity overflow.
+The registry does not allocate edicts or private data, construct objects
+itself, own callback contexts, parse map key/value pairs, or call the engine's
+DLL spawn callback automatically. Production callbacks can delegate to the
+typed entity-object factory introduced in Pass B.7.
+
+The fake-engine test verifies classname-handle resolution, successful
+construct-before-spawn ordering, unknown-class rejection, callback failure
+isolation, stale-handle rejection, missing string-service handling, duplicate
+and invalid registration rejection, copied bounded storage, and capacity
+limits. This remains an isolated dispatch primitive rather than a complete
+map entity pipeline.
