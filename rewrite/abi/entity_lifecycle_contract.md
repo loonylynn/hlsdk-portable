@@ -59,10 +59,24 @@ engine services. The rewrite must not use `new`, `delete`, `malloc`, or
 `free` on the engine's private-data allocation.
 
 The first bridge exposes raw non-owning access only. It does not yet construct
-C++ entity objects in engine-owned storage. Before adding placement
-construction or destruction, verify when the engine automatically releases
-private data during entity removal so that the implementation cannot
-double-free storage or skip a destructor.
+C++ entity objects in engine-owned storage.
+
+The pinned Xash implementation establishes these lifetime rules:
+
+- `SV_FreePrivateData` calls the registered `NEW_DLL_FUNCTIONS` callback
+  `pfnOnFreeEntPrivateData` (slot 0) before releasing the engine-owned block,
+  then clears `pvPrivateData`.
+- `pfnPvAllocEntPrivateData` first calls `SV_FreePrivateData`; allocating a
+  second block for an entity therefore destroys/releases the previous block
+  before allocating the replacement.
+- `SV_FreeEdict`, reached by successful `RemoveEntity`, also releases private
+  data before incrementing `serialnumber` and marking the edict free.
+
+Consequently, C++ objects must not be placement-constructed in private data
+until the rewrite registers and tests `pfnOnFreeEntPrivateData`. That callback
+must perform the object's destruction only; the engine remains responsible
+for freeing the memory. Code must not manually destroy an object and then let
+the engine's on-free callback destroy it again.
 
 The size parameter must be range-checked for the pinned Linux i386 ABI.
 The build must assert that `sizeof(long) == 4` before using the engine's
@@ -96,6 +110,14 @@ The first implementation is not complete until a fake engine table verifies:
    assigned a different serial number.
 9. A current handle for the reused slot resolves successfully.
 10. No test or wrapper allocates or frees engine entity-slot memory directly.
+11. If the engine refuses a removal request (for example, for the world or a
+    client edict), the wrapper returns failure and preserves the still-live
+    handle. A successful removal invalidates the slot and the caller's handle.
+
+For the pinned Xash implementation, `pfnRemoveEntity` refuses world/client
+edict indices and otherwise calls `SV_FreeEdict` synchronously. The wrapper
+must verify the resulting handle state instead of assuming that a `void`
+callback necessarily removed the entity.
 
 The tests must run in the isolated rewrite build. They must not load or install
 the test module into the active game directory.
