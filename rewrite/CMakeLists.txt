@@ -284,3 +284,23 @@ if(BUILD_TESTING)
         COMMAND hlsdk_rewrite_entity_event_dispatch_test
     )
 endif()
+
+
+# Bounded targetname/killtarget relationships and removal-safe target dispatch.
+add_executable(hlsdk_rewrite_entity_targets_test
+    abi/entity_targets_test.cpp
+)
+target_compile_features(hlsdk_rewrite_entity_targets_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_entity_targets_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_entity_targets_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_entity_targets
+        COMMAND hlsdk_rewrite_entity_targets_test
+    )
+endif()
