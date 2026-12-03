@@ -60,7 +60,7 @@ int main() {
 
     auto stale = handle;
     ++g_edict.serialnumber;
-    if (registry.register_object(stale, &private_block_a, &object_a, &destroy_a))
+    if (registry.register_object(stale, private_block_a, &object_a, &destroy_a))
         return fail("stale serial number was accepted during registration") ? 0 : 1;
     --g_edict.serialnumber;
 
