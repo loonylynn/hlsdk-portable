@@ -129,3 +129,27 @@ declared entity record and handle from `shared_data_layout.hpp` and
 pinned Xash `engine/server/sv_game.c` implementation. It imports no Valve
 SDK or Xash engine implementation code. The registry is a fixed-capacity
 array, does not allocate, and does not release engine-owned private data.
+
+
+## KeyValue callback and map property record
+
+Files: `server_api.hpp`, `entity_keyvalue_store.hpp`.
+
+The callback slot position and data-record field sequence were audited against
+the v140 interface in `engine/eiface.h` at Xash3D FWGS commit
+`7fdbf25a2dcc2ab31b2530347a907976912f803c`. In the 50-entry DLL_FUNCTIONS
+table, KeyValue is slot 6 after GameInit, Spawn, Think, Use, Touch and Blocked.
+The record contains three mutable character pointers followed by a 32-bit
+handled flag; the independently authored i386 declaration asserts a 16-byte
+size and offsets 0, 4, 8 and 12.
+
+The replacement declaration in `server_api.hpp` is handwritten as an ABI
+record. The callback and record are not included from or linked against the
+Valve-restricted header. The new store in `entity_keyvalue_store.hpp` is
+original rewrite-side fixed-capacity C++ code; it copies incoming strings,
+retains repeated keys in order, and owns no engine entity or parser memory.
+
+The pinned Xash reference header's Git blob at the audited commit was
+`24c16ed474212008f076ccd46e7a1699071b4b8d`. This source record establishes
+the observed ABI layout only; it is not a legal conclusion or evidence of a
+successful live-engine map parse.
