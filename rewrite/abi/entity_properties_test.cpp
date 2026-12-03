@@ -118,6 +118,14 @@ int main() {
         !failed_key || std::strcmp(failed_key, "missing_required") != 0)
         return fail("missing required property was not identified") ? 0 : 1;
 
+    const abi::EntityPropertyRuleE4C85F3 required_with_default[] = {
+        {"required_but_absent", abi::EntityPropertyTypeE4C85F3::Integer, true, "5"}
+    };
+    if (decltype(reader)::validate_schema(reader, required_with_default, 1,
+            failed_key) != abi::EntityPropertySchemaResultE4C85F3::MissingRequired ||
+        !failed_key || std::strcmp(failed_key, "required_but_absent") != 0)
+        return fail("default incorrectly satisfied a required map property") ? 0 : 1;
+
     const abi::EntityPropertyRuleE4C85F3 duplicate_rules[] = {
         {"speed", abi::EntityPropertyTypeE4C85F3::Float, false, nullptr},
         {"speed", abi::EntityPropertyTypeE4C85F3::Float, false, nullptr}
