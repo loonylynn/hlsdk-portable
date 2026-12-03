@@ -135,6 +135,11 @@ int main() {
         g_allocations != 1)
         return fail("runtime did not retain and expose the registered typed root") ? 0 : 1;
 
+    // Shutdown must refuse to discard a live destructor registration.
+    if (runtime.shutdown() || !runtime.initialized() ||
+        runtime.classes().size() != 1)
+        return fail("runtime shut down while an engine-owned C++ object was still live") ? 0 : 1;
+
     // The engine callback routes through this exact runtime-owned registry.
     fake_private_free(&g_edict);
     if (counters.destroyed != 1 || runtime.live_object_count() != 0 ||
@@ -142,12 +147,16 @@ int main() {
         context.factory.get(handle) != nullptr)
         return fail("runtime OnFree path did not destroy and retire the root exactly once") ? 0 : 1;
 
+    if (!runtime.shutdown() || runtime.initialized() ||
+        runtime.classes().size() != 0 || runtime.live_object_count() != 0)
+        return fail("runtime did not shut down cleanly after all engine objects were released") ? 0 : 1;
+
     fake_private_free(&g_edict);
     if (counters.destroyed != 1 || runtime.live_object_count() != 0)
         return fail("runtime repeated OnFree path invoked a second destructor") ? 0 : 1;
 
     g_runtime = nullptr;
-    std::cout << "Entity runtime passed: stable engine binding, owned registries, typed factory, "
-                 "Spawn dispatch and OnFree destruction.\n";
+    std::cout << "Entity runtime passed: stable engine binding, guarded shutdown, owned registries, "
+                 "typed factory, Spawn dispatch and OnFree destruction.\n";
     return 0;
 }
