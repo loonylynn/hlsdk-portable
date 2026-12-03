@@ -171,9 +171,9 @@ int main() {
 
     map_property.szValue = const_cast<char*>("door_runtime_updated");
     if (runtime.capture_key_value(&g_edict, &map_property) !=
-            abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
+            abi::EntityKeyValueCaptureResultE4C85F3::DuplicateCaptured ||
         map_property.fHandled != 1)
-        return fail("runtime did not mark duplicate map properties handled") ? 0 : 1;
+        return fail("runtime did not preserve duplicate map properties") ? 0 : 1;
 
     if (runtime.dispatch_spawn(&g_edict) !=
         abi::EntityDispatchResultE4C85F3::Dispatched)
