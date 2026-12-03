@@ -92,6 +92,10 @@ bool fail(const char* message) {
 int main() {
     Runtime runtime;
     g_runtime = &runtime;
+    Counters counters{};
+    // Create the typed factory before the engine table is bound. Its references
+    // must remain valid when GiveFnptrsToDll-style binding happens afterward.
+    ClassContext context(runtime, counters);
 
     if (runtime.initialized() ||
         runtime.dispatch_spawn(&g_edict) !=
@@ -115,8 +119,6 @@ int main() {
     g_edict.serialnumber = 512;
     g_edict.v.classname = 42;
 
-    Counters counters{};
-    ClassContext context(runtime, counters);
     if (!runtime.register_class("runtime_test_entity",
                                 &construct_entity, &spawn_entity, &context))
         return fail("runtime failed to register the typed entity callbacks") ? 0 : 1;
