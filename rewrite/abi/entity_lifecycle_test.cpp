@@ -122,6 +122,7 @@ int main() {
         api.entity_by_index(-1))
         return fail("invalid classname/index was accepted") ? 0 : 1;
 
+    g_edict.free = 0;
     abi::XashEngineFunctionsE4C85F3 empty{};
     abi::EntityLifecycleE4C85F3 no_services(&empty);
     auto empty_handle = no_services.capture(&g_edict);
@@ -141,9 +142,12 @@ int main() {
         null_api.entity_by_index(0) || null_api.remove_entity(empty_handle))
         return fail("null engine table was not handled") ? 0 : 1;
 
+    g_edict.free = 0;
+    g_edict.serialnumber = 13;
+    const auto size_handle = api.capture(&g_edict);
     data = reinterpret_cast<void*>(1);
-    if (api.allocate_private_data(created, 0, data) || data != nullptr ||
-        api.allocate_private_data(created, std::numeric_limits<std::size_t>::max(), data))
+    if (api.allocate_private_data(size_handle, 0, data) || data != nullptr ||
+        api.allocate_private_data(size_handle, std::numeric_limits<std::size_t>::max(), data))
         return fail("invalid private-data allocation size was accepted") ? 0 : 1;
 
     std::cout << "Entity lifecycle bridge passed: create, named create, removal, private data, "
