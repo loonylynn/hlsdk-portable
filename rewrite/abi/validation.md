@@ -73,3 +73,30 @@ readelf -h \
   "/media/lucasg/wii_gamecube hdd/HALF-LIFE PROJECT/xash3d-fwgs-linux-i386/valve/cl_dlls/client.so" \
   | grep -E 'Class:|Machine:'
 ```
+
+
+## Pass A.2 — isolated server entry-point smoke test
+
+The rewrite tree contains an ABI-only shared module and a small dynamic-loader host:
+
+- `abi/server_entrypoints.cpp` exports `GiveFnptrsToDll`, `GetEntityAPI`, and `GetEntityAPI2`.
+- `abi/loader_smoke_test.cpp` opens that test module with `dlopen`, resolves the three names, tests version-140 negotiation, and checks that all 50 callback slots are initialized.
+- The module deliberately returns an all-null callback table. It contains no gameplay and is **not a functioning game DLL**.
+
+Build and run it in the isolated build directory:
+
+```bash
+cmake -S rewrite -B /tmp/hlsdk-rewrite-abi-i386 \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS=-m32
+
+cmake --build /tmp/hlsdk-rewrite-abi-i386 --verbose
+
+ctest --test-dir /tmp/hlsdk-rewrite-abi-i386 --output-on-failure
+```
+
+Expected test name: `hlsdk_rewrite_server_module_entrypoints`.
+
+Do not copy `hlsdk_server_abi_probe.so` into the active game directory or rename it to `hl.so`. Its only purpose is to exercise the exported entry points and version negotiation in a local test process.
+
+A passing test still does not prove the engine callback function signatures, the 159 individual engine-function types, or in-engine entity lifecycle behaviour. Those are later validation phases.
