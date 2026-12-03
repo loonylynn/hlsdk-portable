@@ -142,9 +142,9 @@ bool all_callback_slots_null(const ServerCallbackTableV140& table) {
 }
 
 
-bool all_new_callback_slots_after_on_free_are_null(
+bool all_new_callback_slots_after_lifecycle_are_null(
     const abi::GoldSrcNewServerCallbacksV1& table) {
-    for (std::size_t i = 1; i < abi::kGoldSrcNewServerCallbackCount; ++i) {
+    for (std::size_t i = 2; i < abi::kGoldSrcNewServerCallbackCount; ++i) {
         if (table.slots[i] != nullptr) {
             std::cerr << "Unexpected NEW_DLL_FUNCTIONS callback slot " << i << '\n';
             return false;
@@ -346,12 +346,15 @@ int main(int argc, char** argv) {
     if (get_new_api(&new_callbacks, &new_version) != 1 ||
         new_version != abi::kNewDllFunctionsVersionV1 ||
         new_callbacks.slots[0] == nullptr ||
-        !all_new_callback_slots_after_on_free_are_null(new_callbacks)) {
+        new_callbacks.slots[1] == nullptr ||
+        !all_new_callback_slots_after_lifecycle_are_null(new_callbacks)) {
         std::cerr << "GetNewDLLFunctions did not return the v1 OnFree callback table\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK GetNewDLLFunctions negotiated version 1 and returned only OnFreeEntPrivateData\n";
+    const auto game_shutdown = reinterpret_cast<abi::GameShutdownCallback>(
+        new_callbacks.slots[1]);
+    std::cout << "OK GetNewDLLFunctions negotiated version 1 and returned OnFreeEntPrivateData plus GameShutdown\n";
 
     SyntheticPrivateObject synthetic_object{8675309};
     abi::EdictE4C85F3 probe_edict{};
@@ -433,6 +436,18 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::cout << "OK GetNewDLLFunctions reports version mismatch and rejects null arguments\n";
+
+    // All synthetic private objects have received OnFree. GameShutdown may
+    // now retire the runtime; subsequent dispatch must fail closed.
+    game_shutdown();
+    spawn_edict.free = 0;
+    g_spawn_classname = "test_spawn_entity";
+    if (dispatch_spawn(&spawn_edict) != 0) {
+        std::cerr << "GameShutdown left the entity runtime dispatchable\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK GameShutdown retired the empty runtime and disabled dispatch\n";
 
     if (dlclose(module) != 0) {
         std::cerr << "dlclose failed: " << dlerror() << '\n';
