@@ -147,7 +147,7 @@ the edict's current `pvPrivateData` is exactly the supplied block. Duplicate
 registrations for an entity, block, or object are rejected. A registration
 contains a non-throwing destructor function pointer.
 
-The `OnFreeEntPrivateData` adapter calls
+The eventual production `OnFreeEntPrivateData` adapter must call
 `PrivateObjectRegistryE4C85F3::on_free_ent_private_data`. The registry
 matches the entity pointer, current serial number, and still-attached private
 block. It retires the registration before invoking the destructor, preventing
@@ -162,9 +162,10 @@ a no-op for that object. It does not release or modify the private-data block.
 
 The registry does not construct objects, allocate private data, free private
 data, or own entity slots. Object construction must happen only after a
-successful engine allocation and before registration. The caller must ensure
-that the registered object is a live object whose destructor is valid and
-that all subobjects are destroyed by its root destructor. A future module
+successful engine allocation and before registration. The caller must placement-construct the root object at the beginning of the
+private-data block, then register that same address as both `private_data`
+and `object`. The caller must ensure that the registered object is live, its
+destructor is valid, and all subobjects are destroyed by its root destructor. A future module
 entrypoint must own the registry for the entire interval in which the engine
 can invoke callbacks and must route its actual `OnFreeEntPrivateData`
 function through that registry.
