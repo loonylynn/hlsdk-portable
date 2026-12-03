@@ -128,6 +128,17 @@ public:
         return slot ? slot->classname : nullptr;
     }
 
+    bool property_at(EntityHandleE4C85F3 handle, std::size_t index,
+                      const char*& key, const char*& value) const noexcept {
+        key = nullptr;
+        value = nullptr;
+        const Slot* slot = find(handle);
+        if (!slot || index >= slot->property_count) return false;
+        key = slot->properties[index].key;
+        value = slot->properties[index].value;
+        return true;
+    }
+
     std::size_t property_count(EntityHandleE4C85F3 handle) const noexcept {
         const Slot* slot = find(handle);
         return slot ? slot->property_count : 0;
