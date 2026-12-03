@@ -510,6 +510,7 @@ int main(int argc, char** argv) {
     // now retire the runtime; subsequent dispatch must fail closed.
     game_shutdown();
     spawn_edict.free = 0;
+    other_edict.free = 0;
     g_spawn_classname = "test_spawn_entity";
     if (dispatch_spawn(&spawn_edict) != 0) {
         std::cerr << "GameShutdown left Spawn dispatch enabled\n";
