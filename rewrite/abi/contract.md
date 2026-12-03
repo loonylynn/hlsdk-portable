@@ -1,0 +1,80 @@
+# GoldSrc / Xash3D module ABI contract
+
+This document records the compatibility boundary that the replacement must satisfy. It is a requirements inventory, not a copied SDK header and not a claim that the old declarations are safe to redistribute.
+
+## Server module boundary
+
+The current project exposes these server-side entry points:
+
+- `GiveFnptrsToDll`: receives the engine function table and global-variable block during module initialization.
+- `GetEntityAPI` and `GetEntityAPI2`: provide the versioned game-DLL callback table. The current project requests interface version 140.
+- `Server_GetPhysicsInterface`: Xash3D-specific physics extension used by the existing ragdoll/physics integration.
+
+The callback table is positional ABI. Its field order, field types, calling convention, and pointer width are part of the contract. A replacement must not reorder, omit, or silently change callbacks.
+
+The engine-facing operations that the server adapter must eventually cover include:
+
+- Entity allocation, named-entity creation, private-data access, removal and string conversion.
+- Model/sound precaching, model assignment, origin/size updates and collision state.
+- Tracing, movement helpers, entity searches, PVS and visibility-related services.
+- Sound emission, message creation, network messages and user messages.
+- Cvar, command, file, resource and engine time/global-state services.
+- Save/restore and level-transition support.
+- Game-DLL callbacks for client lifecycle, map lifecycle, entity lifecycle, player commands, movement, networking and client packing.
+
+## Engine-owned entity memory
+
+The engine owns each entity slot and its engine-side bookkeeping. The game module receives an entity pointer and stores game-owned state through the private-data mechanism. The replacement must preserve this ownership boundary.
+
+Required compatibility concepts:
+
+- An engine entity handle/pointer that remains valid only under the engine's lifetime rules.
+- Engine-managed entity variables used by maps and the simulation.
+- Stable entity identity across slot reuse (serial/generation information).
+- A well-defined private game-object association.
+- Correct handling of removal, deferred removal and engine-owned world/client entities.
+
+The replacement runtime must not allocate a second authoritative world or assume it can change the engine's entity-memory layout. The internal C++ entity object is separate from the engine entity slot.
+
+## Shared state and client boundary
+
+The broader replacement also needs independently specified contracts for:
+
+- Global server state and map/global-transition state.
+- Network entity state and client data.
+- Weapon prediction data and client/server shared movement inputs/outputs.
+- Player movement traces, collision entities and user-command data.
+- Client engine callbacks and client-module exports.
+- Xash3D extension APIs used by this project, including the render API and physics interface.
+
+These are separate ABI surfaces. They should be introduced in stages rather than copied into one giant header before their consumers are understood.
+
+## Current source inventory (names only)
+
+The existing SDK locations that reveal which contracts are used are:
+
+| Area | Current reference locations |
+|---|---|
+| Server engine contract | `engine/eiface.h`, `engine/progdefs.h`, `engine/edict.h` |
+| Shared constants and network state | `common/const.h`, `common/entity_state.h` |
+| Movement/prediction | `pm_shared/pm_defs.h`, `pm_shared/pm_shared.c` |
+| Server module exports | `dlls/h_export.cpp`, `dlls/cbase.cpp` |
+| Client module exports | `cl_dll/cdll_int.cpp`, `cl_dll/` |
+| Build coupling | `dlls/CMakeLists.txt`, `cl_dll/CMakeLists.txt` |
+
+These files are audit references only. Do not copy their declarations or implementation into the rewrite directory.
+
+## Compatibility rules
+
+1. The first ABI target is 32-bit Linux (i386), matching the current local deployment.
+2. Match the exact Xash3D revision used by the game build before validating layouts. The working engine branch at audit time is `feature/shallow-water-ripples-step1` (`e4c85f3`).
+3. Define C-compatible boundary types and exported functions separately from the C++ gameplay runtime.
+4. Keep ABI-facing structures plain, fixed-layout and free of C++ virtual methods, STL containers, exceptions and RTTI.
+5. Do not expose internal C++ object pointers as engine-owned entity structures. Use a private-data bridge with explicit lifetime handling.
+6. Treat Xash3D extensions as optional, versioned capabilities. Do not assume a stock GoldSrc engine provides them.
+7. Do not import ReHLDS or ReGameDLL headers just because their repository-level license is permissive; inspect individual file notices and transitive dependencies first.
+8. Record the provenance of every ABI declaration and third-party component before adding implementation code.
+
+## Explicitly out of scope for this first bridge
+
+No gameplay behavior is migrated here. In particular, player movement, camera-only effects, viewmodel motion, injury/bleeding, temporal feedback, weapons, NPCs, Game Instructor, HUD, ragdolls and water remain untouched.
