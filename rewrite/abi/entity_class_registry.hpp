@@ -24,6 +24,8 @@ enum class EntityDispatchResultE4C85F3 {
     Dispatched,
     InvalidEntity,
     MissingClassnameService,
+    MissingStringService,
+    TargetRelationshipCapacityExceeded,
     ClassesNotInitialized,
     InvalidClassname,
     UnknownClass,
