@@ -283,3 +283,17 @@ spawn dispatch.
 Reconfigure, build and run all isolated tests after pulling the change. The
 new expected test is `hlsdk_rewrite_entity_object_factory`. Do not install
 the test module or any artifact into the active game directory.
+
+
+## Pass B.8 — classname registration and spawn dispatch
+
+The new `abi/entity_class_registry.hpp` provides a fixed-capacity registry
+mapping copied classname strings to non-throwing construct and spawn callbacks.
+The dispatcher obtains the classname through the engine string service and
+requires a live entity/serial handle. Unknown classes fail closed and do not
+invoke callbacks. Construction must succeed before spawn is called.
+
+The new CTest target is `hlsdk_rewrite_entity_class_registry`. The registry
+does not allocate engine entities or private data and is not yet wired to the
+module's real `DispatchSpawn` entrypoint. The callback context is non-owning;
+production code must ensure it outlives all registrations.
