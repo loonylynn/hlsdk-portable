@@ -147,12 +147,35 @@ int main() {
         store.classname(first_handle) != nullptr ||
         store.get(first_handle, "health", value) || value != nullptr ||
         store.property_at(first_handle, 0, ordered_key, ordered_value) ||
-        store.clear(first_handle))
-        return fail("stale serial handle still resolved old map properties") ? 0 : 1;
-    --first.serialnumber;
-    if (!store.contains(first_handle) ||
-        store.property_count(first_handle) != 3)
-        return fail("restored live serial did not resolve its pending properties") ? 0 : 1;
+        store.clear(first_handle) ||
+        store.active_entity_count() != 0)
+        return fail("stale serial handle exposed properties or retained its obsolete slot") ? 0 : 1;
+
+    // The same edict storage now represents a new entity generation. Its
+    // property capture must reclaim the obsolete slot instead of exhausting
+    // the fixed-capacity table.
+    const abi::EntityHandleE4C85F3 reused_handle{
+        &first, first.serialnumber
+    };
+    data.szKeyName = const_cast<char*>("reused_key");
+    data.szValue = const_cast<char*>("fresh_value");
+    if (store.capture(reused_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
+        !store.contains(reused_handle) ||
+        store.property_count(reused_handle) != 1 ||
+        !store.get(reused_handle, "reused_key", value) ||
+        !value || std::strcmp(value, "fresh_value") != 0)
+        return fail("reused edict could not reclaim its stale KeyValue slot") ? 0 : 1;
+
+    // An old handle must not be able to observe or erase properties belonging
+    // to the new serial generation.
+    value = nullptr;
+    if (store.contains(first_handle) ||
+        store.get(first_handle, "reused_key", value) || value != nullptr ||
+        !store.contains(reused_handle) ||
+        !store.get(reused_handle, "reused_key", value) ||
+        !value || std::strcmp(value, "fresh_value") != 0)
+        return fail("stale handle disturbed the new edict generation's properties") ? 0 : 1;
 
     if (store.capture(second_handle, data, lifecycle) !=
             abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
@@ -177,6 +200,6 @@ int main() {
 
     std::cout << "Entity KeyValue store passed: bounded capture, ordered duplicate key preservation with latest-value lookup, "
                  "class consistency, malformed/oversized input rejection, per-entity and entity "
-                 "capacity, stale-edict checks and cleanup.\n";
+                 "capacity, stale-handle isolation, edict-generation slot reclamation and cleanup.\n";
     return 0;
 }
