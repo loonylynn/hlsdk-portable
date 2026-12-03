@@ -66,6 +66,10 @@ public:
     bool raw_or_default(const char* key, const char* default_value,
                         const char*& output) const noexcept {
         if (raw(key, output)) return true;
+        if (!valid()) {
+            output = nullptr;
+            return false;
+        }
         output = default_value;
         return output != nullptr;
     }
