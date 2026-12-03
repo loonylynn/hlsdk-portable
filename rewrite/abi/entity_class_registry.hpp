@@ -31,6 +31,24 @@ enum class EntityDispatchResultE4C85F3 {
     RegistryFull
 };
 
+// Think receives the entity itself. Use, Touch and Blocked receive the entity
+// whose callback is running plus the other entity involved in the event. The
+// other handle may be empty when the engine supplies a null pointer.
+using EntityThinkCallbackE4C85F3 =
+    void (*)(EntityHandleE4C85F3, void*) noexcept;
+using EntityPairCallbackE4C85F3 =
+    void (*)(EntityHandleE4C85F3, EntityHandleE4C85F3, void*) noexcept;
+
+enum class EntityEventDispatchResultE4C85F3 {
+    Dispatched,
+    InvalidEntity,
+    InvalidOtherEntity,
+    MissingClassnameService,
+    InvalidClassname,
+    UnknownClass,
+    CallbackNotRegistered
+};
+
 struct EntityClassDefinitionE4C85F3 {
     const char* classname = nullptr;
     bool (*construct)(EntityHandleE4C85F3, void*) noexcept = nullptr;
@@ -38,6 +56,12 @@ struct EntityClassDefinitionE4C85F3 {
     // Non-owning. The pointed-to context must outlive this registration and
     // every entity that can dispatch through it.
     void* context = nullptr;
+    // Event callbacks are optional. An absent callback is a normal, explicit
+    // no-op class capability, not a call through a null function pointer.
+    EntityThinkCallbackE4C85F3 think = nullptr;
+    EntityPairCallbackE4C85F3 use = nullptr;
+    EntityPairCallbackE4C85F3 touch = nullptr;
+    EntityPairCallbackE4C85F3 blocked = nullptr;
 };
 
 // Fixed-capacity classname registry. It owns copied classname text and callback
@@ -50,20 +74,28 @@ class EntityClassRegistryE4C85F3 final {
 
 public:
     using Callback = bool (*)(EntityHandleE4C85F3, void*) noexcept;
+    using ThinkCallback = EntityThinkCallbackE4C85F3;
+    using PairCallback = EntityPairCallbackE4C85F3;
     using Definition = EntityClassDefinitionE4C85F3;
     using RegistrationResult = EntityClassRegistrationResultE4C85F3;
+    using EventResult = EntityEventDispatchResultE4C85F3;
 
     // Legacy one-at-a-time registration remains useful for isolated primitive
     // tests. Production initialization should use register_classes(), which
     // validates the full set before changing the registry and then seals it.
     bool register_class(const char* classname, Callback construct,
-                        Callback spawn, void* context = nullptr) noexcept {
+                        Callback spawn, void* context = nullptr,
+                        ThinkCallback think = nullptr,
+                        PairCallback use = nullptr,
+                        PairCallback touch = nullptr,
+                        PairCallback blocked = nullptr) noexcept {
         if (sealed_ || !valid_definition(classname, construct, spawn))
             return false;
         if (find(classname)) return false;
         Entry* available = first_available();
         if (!available) return false;
-        write_entry(*available, classname, construct, spawn, context);
+        write_entry(*available, classname, construct, spawn, context,
+                    think, use, touch, blocked);
         ++active_count_;
         return true;
     }
@@ -103,7 +135,8 @@ public:
             const Definition& definition = definitions[i];
             write_entry(*available, definition.classname,
                         definition.construct, definition.spawn,
-                        definition.context);
+                        definition.context, definition.think, definition.use,
+                        definition.touch, definition.blocked);
             ++active_count_;
         }
 
@@ -134,6 +167,39 @@ public:
         return EntityDispatchResultE4C85F3::Dispatched;
     }
 
+    EventResult dispatch_think(
+        EntityHandleE4C85F3 handle,
+        const EntityLifecycleE4C85F3& lifecycle) const noexcept {
+        const Entry* entry = nullptr;
+        const EventResult resolved = resolve_event_entry(handle, lifecycle, entry);
+        if (resolved != EventResult::Dispatched) return resolved;
+        const ThinkCallback callback = entry->think;
+        void* const context = entry->context;
+        if (!callback) return EventResult::CallbackNotRegistered;
+        // Do not access the edict or registry entry after calling user code:
+        // the callback is allowed to remove this entity synchronously.
+        callback(handle, context);
+        return EventResult::Dispatched;
+    }
+
+    EventResult dispatch_use(
+        EntityHandleE4C85F3 handle, EntityHandleE4C85F3 other,
+        const EntityLifecycleE4C85F3& lifecycle) const noexcept {
+        return dispatch_pair_event(handle, other, lifecycle, &Entry::use);
+    }
+
+    EventResult dispatch_touch(
+        EntityHandleE4C85F3 handle, EntityHandleE4C85F3 other,
+        const EntityLifecycleE4C85F3& lifecycle) const noexcept {
+        return dispatch_pair_event(handle, other, lifecycle, &Entry::touch);
+    }
+
+    EventResult dispatch_blocked(
+        EntityHandleE4C85F3 handle, EntityHandleE4C85F3 other,
+        const EntityLifecycleE4C85F3& lifecycle) const noexcept {
+        return dispatch_pair_event(handle, other, lifecycle, &Entry::blocked);
+    }
+
     // Drop registrations only after the runtime has confirmed that no
     // engine-owned private-data objects remain alive.
     void clear() noexcept {
@@ -155,6 +221,10 @@ private:
         Callback construct = nullptr;
         Callback spawn = nullptr;
         void* context = nullptr;
+        ThinkCallback think = nullptr;
+        PairCallback use = nullptr;
+        PairCallback touch = nullptr;
+        PairCallback blocked = nullptr;
         bool active = false;
     };
 
@@ -176,8 +246,9 @@ private:
     }
 
     void write_entry(Entry& entry, const char* classname,
-                     Callback construct, Callback spawn,
-                     void* context) noexcept {
+                     Callback construct, Callback spawn, void* context,
+                     ThinkCallback think, PairCallback use,
+                     PairCallback touch, PairCallback blocked) noexcept {
         std::size_t length = 0;
         while (classname[length] != '\0') ++length;
         std::memcpy(entry.classname, classname, length);
@@ -185,7 +256,48 @@ private:
         entry.construct = construct;
         entry.spawn = spawn;
         entry.context = context;
+        entry.think = think;
+        entry.use = use;
+        entry.touch = touch;
+        entry.blocked = blocked;
         entry.active = true;
+    }
+
+    EventResult resolve_event_entry(
+        EntityHandleE4C85F3 handle,
+        const EntityLifecycleE4C85F3& lifecycle,
+        const Entry*& output) const noexcept {
+        output = nullptr;
+        if (!lifecycle.resolve(handle)) return EventResult::InvalidEntity;
+        const char* classname = nullptr;
+        if (!lifecycle.string_from_handle(handle.edict->v.classname, classname))
+            return EventResult::MissingClassnameService;
+        if (!classname || classname[0] == '\0')
+            return EventResult::InvalidClassname;
+        output = find(classname);
+        return output ? EventResult::Dispatched : EventResult::UnknownClass;
+    }
+
+    EventResult dispatch_pair_event(
+        EntityHandleE4C85F3 handle, EntityHandleE4C85F3 other,
+        const EntityLifecycleE4C85F3& lifecycle,
+        PairCallback Entry::* callback_member) const noexcept {
+        if (!lifecycle.resolve(handle)) return EventResult::InvalidEntity;
+        if (other.edict && !lifecycle.resolve(other))
+            return EventResult::InvalidOtherEntity;
+
+        const Entry* entry = nullptr;
+        const EventResult resolved = resolve_event_entry(handle, lifecycle, entry);
+        if (resolved != EventResult::Dispatched) return resolved;
+
+        const PairCallback callback = entry->*callback_member;
+        void* const context = entry->context;
+        if (!callback) return EventResult::CallbackNotRegistered;
+        // Both handles are generation-checked before entry. Either callback
+        // participant may be removed by user code; nothing is dereferenced
+        // after the callback returns.
+        callback(handle, other, context);
+        return EventResult::Dispatched;
     }
 
     const Entry* find(const char* classname) const noexcept {
