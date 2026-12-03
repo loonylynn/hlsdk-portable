@@ -16,7 +16,7 @@ bool fail(const char* message) {
 int main() {
     abi::XashEngineFunctionsE4C85F3 functions{};
     abi::EntityLifecycleE4C85F3 lifecycle(&functions);
-    abi::EntityKeyValueStoreE4C85F3<2, 2, 32, 16, 16> store;
+    abi::EntityKeyValueStoreE4C85F3<2, 3, 32, 16, 16> store;
 
     abi::EdictE4C85F3 first{};
     abi::EdictE4C85F3 second{};
@@ -45,9 +45,9 @@ int main() {
 
     data.szValue = const_cast<char*>("200");
     if (store.capture(first_handle, data, lifecycle) !=
-            abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
-        store.property_count(first_handle) != 1)
-        return fail("duplicate property did not update in place") ? 0 : 1;
+            abi::EntityKeyValueCaptureResultE4C85F3::DuplicateCaptured ||
+        store.property_count(first_handle) != 2)
+        return fail("duplicate property occurrence was not preserved") ? 0 : 1;
 
     const char* value = nullptr;
     if (!store.get(first_handle, "health", value) ||
@@ -58,7 +58,7 @@ int main() {
     data.szValue = const_cast<char*>("door_a");
     if (store.capture(first_handle, data, lifecycle) !=
             abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
-        store.property_count(first_handle) != 2)
+        store.property_count(first_handle) != 3)
         return fail("second distinct property was not captured") ? 0 : 1;
 
     data.szKeyName = const_cast<char*>("third_key");
@@ -139,7 +139,7 @@ int main() {
     if (store.active_entity_count() != 0)
         return fail("clear-all did not release every property slot") ? 0 : 1;
 
-    std::cout << "Entity KeyValue store passed: bounded capture, last-value-wins duplicate keys, "
+    std::cout << "Entity KeyValue store passed: bounded capture, ordered duplicate key preservation with latest-value lookup, "
                  "class consistency, malformed/oversized input rejection, per-entity and entity "
                  "capacity, stale-edict checks and cleanup.\n";
     return 0;
