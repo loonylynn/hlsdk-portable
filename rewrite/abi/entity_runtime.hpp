@@ -7,15 +7,16 @@
 
 namespace hlsdk_rewrite::abi {
 
-// Module-owned composition root for the engine-facing entity services.
-// The engine owns edicts/private-data blocks; this runtime owns the registries
-// and coordinates callbacks while the module remains loaded.
+// Module-owned composition root for engine-facing entity services. The engine
+// owns edicts/private-data blocks; this runtime owns the registries and
+// coordinates their callbacks while the module remains loaded.
 template <std::size_t PrivateCapacity, std::size_t ClassCapacity>
 class EntityRuntimeE4C85F3 final {
 public:
     using PrivateRegistry = PrivateObjectRegistryE4C85F3<PrivateCapacity>;
     using ClassRegistry = EntityClassRegistryE4C85F3<ClassCapacity>;
-    using ClassCallback = typename ClassRegistry::Callback;
+    using ClassDefinition = typename ClassRegistry::Definition;
+    using ClassRegistrationResult = typename ClassRegistry::RegistrationResult;
 
     EntityRuntimeE4C85F3() noexcept : lifecycle_(nullptr) {}
 
@@ -29,6 +30,25 @@ public:
     }
 
     bool initialized() const noexcept { return lifecycle_.valid(); }
+    bool classes_initialized() const noexcept { return classes_initialized_; }
+
+    // Called once from the module's GameInit path, after GiveFnptrsToDll has
+    // supplied the engine table. The registry validates the complete static
+    // module-owned definition set, copies its names/callbacks/contexts, and
+    // seals itself against late registration.
+    ClassRegistrationResult initialize_classes(
+        const ClassDefinition* definitions, std::size_t count) noexcept {
+        if (!lifecycle_.valid())
+            return ClassRegistrationResult::NullDefinitions;
+        if (classes_initialized_)
+            return ClassRegistrationResult::AlreadySealed;
+
+        const ClassRegistrationResult result =
+            classes_.register_classes(definitions, count);
+        if (result == ClassRegistrationResult::Registered)
+            classes_initialized_ = true;
+        return result;
+    }
 
     EntityLifecycleE4C85F3& lifecycle() noexcept { return lifecycle_; }
     const EntityLifecycleE4C85F3& lifecycle() const noexcept { return lifecycle_; }
@@ -36,7 +56,6 @@ public:
     PrivateRegistry& private_objects() noexcept { return private_objects_; }
     const PrivateRegistry& private_objects() const noexcept { return private_objects_; }
 
-    ClassRegistry& classes() noexcept { return classes_; }
     const ClassRegistry& classes() const noexcept { return classes_; }
 
     template <typename T>
@@ -45,15 +64,12 @@ public:
             lifecycle_, private_objects_);
     }
 
-    bool register_class(const char* classname, ClassCallback construct,
-                        ClassCallback spawn, void* context = nullptr) noexcept {
-        return classes_.register_class(classname, construct, spawn, context);
-    }
-
     EntityDispatchResultE4C85F3 dispatch_spawn(
         EdictE4C85F3* edict) const noexcept {
         if (!lifecycle_.valid())
             return EntityDispatchResultE4C85F3::MissingClassnameService;
+        if (!classes_initialized_)
+            return EntityDispatchResultE4C85F3::ClassesNotInitialized;
         const EntityHandleE4C85F3 handle = lifecycle_.capture(edict);
         if (!handle) return EntityDispatchResultE4C85F3::InvalidEntity;
         return classes_.dispatch_spawn(handle, lifecycle_);
@@ -68,6 +84,7 @@ public:
     bool shutdown() noexcept {
         if (private_objects_.active_count() != 0) return false;
         classes_.clear();
+        classes_initialized_ = false;
         lifecycle_.bind(nullptr);
         return true;
     }
@@ -80,6 +97,7 @@ private:
     EntityLifecycleE4C85F3 lifecycle_;
     PrivateRegistry private_objects_{};
     ClassRegistry classes_{};
+    bool classes_initialized_ = false;
 };
 
 } // namespace hlsdk_rewrite::abi
