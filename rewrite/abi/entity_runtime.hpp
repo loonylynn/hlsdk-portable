@@ -63,6 +63,15 @@ public:
         return private_objects_.on_free_ent_private_data(edict);
     }
 
+    // GameShutdown may retire the runtime only after the engine has delivered
+    // OnFree for every registered object. Never discard live destructor records.
+    bool shutdown() noexcept {
+        if (private_objects_.active_count() != 0) return false;
+        classes_.clear();
+        lifecycle_.bind(nullptr);
+        return true;
+    }
+
     std::size_t live_object_count() const noexcept {
         return private_objects_.active_count();
     }
