@@ -1,4 +1,5 @@
 #include "abi/layout_contract.hpp"
+#include "abi/xash_engine_slots_e4c85f3.hpp"
 
 #include <type_traits>
 
@@ -16,6 +17,19 @@ static_assert(std::is_standard_layout<abi::XashEngineFunctionsE4C85F3>::value,
 static_assert(sizeof(abi::XashEngineFunctionsE4C85F3) ==
               abi::kXashEngineFunctionCount * sizeof(abi::GenericFunction),
     "Xash3D engine function table size does not match its 159 slots.");
+
+static_assert(abi::kXashEngineSlotCountE4C85F3 ==
+              abi::kXashEngineFunctionCount,
+    "Named engine slot map and opaque storage count must agree.");
+
+static_assert(static_cast<std::size_t>(abi::XashEngineSlotE4C85F3::CheckParm) ==
+              abi::kCheckParmSlot,
+    "Named pfnCheckParm index differs from the audited ABI contract.");
+
+static_assert(static_cast<std::size_t>(
+                  abi::XashEngineSlotE4C85F3::PEntityOfEntIndexAllEntities) ==
+              abi::kPEntityOfEntIndexAllEntitiesSlot,
+    "Named final engine callback index differs from the audited ABI contract.");
 
 static_assert(sizeof(abi::GoldSrcServerCallbacksV140) ==
               abi::kGoldSrcServerCallbackCount * sizeof(abi::GenericFunction),
