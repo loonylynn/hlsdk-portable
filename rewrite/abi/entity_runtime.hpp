@@ -23,7 +23,10 @@ enum class EntityRuntimeClassInitResultE4C85F3 {
 // coordinates their callbacks while the module remains loaded.
 template <std::size_t PrivateCapacity, std::size_t ClassCapacity,
           std::size_t KeyValueEntityCapacity = 64,
-          std::size_t KeyValuesPerEntity = 32>
+          std::size_t KeyValuesPerEntity = 32,
+          std::size_t KeyValueMaxClassnameLength = 64,
+          std::size_t KeyValueMaxKeyLength = 64,
+          std::size_t KeyValueMaxValueLength = 256>
 class EntityRuntimeE4C85F3 final {
 public:
     using PrivateRegistry = PrivateObjectRegistryE4C85F3<PrivateCapacity>;
@@ -31,7 +34,9 @@ public:
     using ClassDefinition = typename ClassRegistry::Definition;
     using ClassRegistrationResult = EntityRuntimeClassInitResultE4C85F3;
     using KeyValueStore = EntityKeyValueStoreE4C85F3<
-        KeyValueEntityCapacity, KeyValuesPerEntity>;
+        KeyValueEntityCapacity, KeyValuesPerEntity,
+        KeyValueMaxClassnameLength, KeyValueMaxKeyLength,
+        KeyValueMaxValueLength>;
     using KeyValueCaptureResult = EntityKeyValueCaptureResultE4C85F3;
 
     EntityRuntimeE4C85F3() noexcept : lifecycle_(nullptr) {}
