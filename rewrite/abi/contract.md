@@ -102,3 +102,9 @@ actual engine headers. This closes the shared-data layout gate for the
 specific audited records; it does not validate runtime entity lifecycle,
 callable signatures beyond previously tested wrappers, or the complete
 engine ABI.
+
+The next isolated service slice is specified in
+[entity lifecycle bridge contract](entity_lifecycle_contract.md). It covers
+engine-managed creation/removal, private-data access, string handles,
+index conversion, and stale-handle protection. Its fake-engine tests are a
+required gate before gameplay migration.
