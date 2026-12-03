@@ -334,6 +334,7 @@ int main(int argc, char** argv) {
         callbacks.slots[abi::kBlockedCallbackSlotV140]);
 
     spawn_edict.free = 0;
+    g_spawn_classname = "test_spawn_entity";
     abi::EdictE4C85F3 other_edict{};
     other_edict.free = 0;
     other_edict.serialnumber = 92;
