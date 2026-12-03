@@ -22,3 +22,29 @@ This provenance record is a technical source record, not legal advice or a concl
 - It records names and order only. It does not validate parameter types, return types, calling conventions, pointed-to structures, ownership rules, or runtime semantics.
 - The current i386 layout probe validates the table's 159 pointer slots and the two critical tail offsets. It does not validate each callback's callable type.
 - CheckParm is slot 157 and PEntityOfEntIndexAllEntities is slot 158 in this pinned revision.
+## Initial typed engine-service wrappers
+
+File: `engine_api.hpp`
+
+The first typed wrapper set declares only three function-pointer signatures needed
+for a minimal service bridge:
+
+- `ServerPrint`: accepts one read-only message string and returns no value.
+- `Time`: accepts no arguments and returns a floating-point engine time.
+- `PrecacheModel`: accepts a model path and returns an integer resource index.
+
+Their slot positions are represented by the independent index manifest:
+`ServerPrint` (81), `Time` (93), and `PrecacheModel` (0).
+
+These are handwritten compatibility declarations for the pinned Xash3D FWGS
+revision `e4c85f34cbfabaecefe7b8564015621b4decd001`, reference location
+`engine/eiface.h` / `enginefuncs_t`. The replacement does not include that
+header and does not copy its structure or implementation. The declarations
+are limited to these three calls; no other engine function is callable through
+this wrapper yet.
+
+The fake-engine test supplies matching local function pointers in the audited
+slots, then checks that the wrappers dispatch to the correct callbacks and
+handle null tables/slots. This verifies the wrapper mechanics and selected
+function types in the current i386 build, not compatibility with a live engine
+or the complete ABI of pointed-to objects.
