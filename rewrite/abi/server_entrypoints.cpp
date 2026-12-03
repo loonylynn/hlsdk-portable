@@ -54,6 +54,16 @@ void ProbeGameInit() noexcept {
     }
 }
 
+int ProbeDispatchSpawn(
+    hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
+    using namespace hlsdk_rewrite::abi;
+    EntityLifecycleE4C85F3 lifecycle(g_engine_functions);
+    const EntityHandleE4C85F3 handle = lifecycle.capture(edict);
+    if (!handle) return 0;
+    return g_entity_classes.dispatch_spawn(handle, lifecycle) ==
+        EntityDispatchResultE4C85F3::Dispatched ? 1 : 0;
+}
+
 void ProbeOnFreeEntPrivateData(
     hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
     // This now exercises the same registry dispatch required by the future
@@ -68,10 +78,10 @@ void initialize_callback_table(void* function_table) noexcept {
 
     auto* table = static_cast<ServerCallbackTableV140*>(function_table);
     std::memset(table, 0, sizeof(*table));
-    table->slots[kGameInitCallbackSlotV140] =
-        reinterpret_cast<ServerCallback>(static_cast<GameInitCallbackV140>(&ProbeGameInit));
-    table->slots[kDispatchSpawnCallbackSlotV140] =
-        reinterpret_cast<ServerCallback>(static_cast<DispatchSpawnCallbackV140>(&ProbeDispatchSpawn));
+    table->slots[hlsdk_rewrite::abi::kGameInitCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::GameInitCallbackV140>(&ProbeGameInit));
+    table->slots[hlsdk_rewrite::abi::kDispatchSpawnCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<hlsdk_rewrite::abi::DispatchSpawnCallbackV140>(&ProbeDispatchSpawn));
 }
 
 } // namespace
