@@ -83,3 +83,35 @@ loader_smoke_test.cpp resolves the actual slot-6 callback from the module's
 DLL_FUNCTIONS table, sends duplicate and distinct properties, verifies
 malformed input is not marked handled, then calls Spawn and checks the copied
 values from inside the module-owned synthetic class callback.
+
+
+## Typed class properties (Pass B.14)
+
+`entity_properties.hpp` adds a non-owning `EntityPropertyReaderE4C85F3`
+over a live entity's copied KeyValue record. A class construct or Spawn callback
+can obtain it through `runtime.property_reader(handle)`.
+
+The reader provides strict accessors for strings, base-10 integers, finite
+floating-point values, booleans (`0`, `1`, `true`, `false`, case-insensitive),
+and three-component whitespace-separated vectors. Numeric parsers reject
+trailing junk, range errors and non-finite floats. Vector parsing writes its
+output only after all three components have parsed successfully.
+
+A class may declare a fixed `EntityPropertyRuleE4C85F3` array describing each
+known key's type, whether it is required, and an optional textual default.
+`validate_schema()` rejects duplicate/invalid schema keys, missing required
+properties, invalid present values and invalid defaults. A missing optional
+property with a valid default is accepted; the class callback can retrieve the
+textual default with `raw_or_default()` and convert it using the matching
+typed accessor or the shared `validate_value()` parser.
+
+The schema mechanism is generic infrastructure, not a completed catalogue of
+Half-Life entity schemas. This pass does not invent per-entity defaults,
+silently coerce malformed values, or change the original map text. Class
+callbacks remain responsible for selecting their own rules and applying
+validated values to their own object state.
+
+The B.14 test covers representative `func_door` values, all supported types,
+required/default rules, duplicate schema keys, malformed values, strict
+numeric parsing, preservation of output values on failure, and invalidation
+after the backing KeyValue record is cleared.
