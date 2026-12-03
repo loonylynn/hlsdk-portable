@@ -109,7 +109,64 @@ int main() {
         registry.size() != 2)
         return fail("fixed registry capacity was not enforced") ? 0 : 1;
 
-    std::cout << "Entity class registry passed: copied classnames, bounded registration, "
-                 "construct-before-spawn dispatch, failure isolation, unknown classes and stale handles.\n";
+    // A startup definition batch must either commit completely or leave the
+    // registry untouched. Successful initialization seals all later writes.
+    using Definition = abi::EntityClassDefinitionE4C85F3;
+    using Registration = abi::EntityClassRegistrationResultE4C85F3;
+    abi::EntityClassRegistryE4C85F3<2> batch_registry;
+    const Definition duplicates[] = {
+        {"batch_duplicate", &construct_entity, &spawn_entity, &context},
+        {"batch_duplicate", &construct_entity, &spawn_entity, &context}
+    };
+    if (batch_registry.register_classes(duplicates, 2) !=
+            Registration::DuplicateClassname ||
+        batch_registry.size() != 0 || batch_registry.is_sealed())
+        return fail("duplicate startup definitions partially changed the registry") ? 0 : 1;
+
+    const Definition invalid[] = {
+        {"invalid_batch", nullptr, &spawn_entity, &context}
+    };
+    if (batch_registry.register_classes(invalid, 1) !=
+            Registration::InvalidDefinition ||
+        batch_registry.size() != 0 || batch_registry.is_sealed())
+        return fail("invalid startup definition changed the registry") ? 0 : 1;
+
+    if (batch_registry.register_classes(nullptr, 1) !=
+            Registration::NullDefinitions ||
+        batch_registry.size() != 0)
+        return fail("null startup definition array was accepted") ? 0 : 1;
+
+    const Definition too_many[] = {
+        {"batch_one", &construct_entity, &spawn_entity, &context},
+        {"batch_two", &construct_entity, &spawn_entity, &context},
+        {"batch_three", &construct_entity, &spawn_entity, &context}
+    };
+    if (batch_registry.register_classes(too_many, 3) !=
+            Registration::CapacityExceeded ||
+        batch_registry.size() != 0 || batch_registry.is_sealed())
+        return fail("capacity failure left a partial startup registry") ? 0 : 1;
+
+    const Definition valid_batch[] = {
+        {"batch_one", &construct_entity, &spawn_entity, &context},
+        {"batch_two", &construct_entity, &spawn_entity, &context}
+    };
+    if (batch_registry.register_classes(valid_batch, 2) !=
+            Registration::Registered ||
+        batch_registry.size() != 2 || !batch_registry.is_sealed() ||
+        batch_registry.register_class("late_entity", &construct_entity,
+                                      &spawn_entity, &context) ||
+        batch_registry.register_classes(valid_batch, 2) !=
+            Registration::AlreadySealed)
+        return fail("successful startup registration was not sealed") ? 0 : 1;
+
+    batch_registry.clear();
+    if (batch_registry.size() != 0 || batch_registry.is_sealed() ||
+        !batch_registry.register_class("after_clear", &construct_entity,
+                                       &spawn_entity, &context))
+        return fail("clear did not reset registry contents and sealed state") ? 0 : 1;
+
+    std::cout << "Entity class registry passed: bounded single registration, atomic startup batches, "
+                 "duplicate/invalid/capacity rejection, sealed tables, construct-before-spawn "
+                 "dispatch, failure isolation, unknown classes and stale handles.\n";
     return 0;
 }
