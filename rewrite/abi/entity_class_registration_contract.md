@@ -78,3 +78,41 @@ definition is owned by the module and installed during the probe's GameInit.
 The test no longer exports a class-registration function to the host. This
 does not constitute a live Xash map-load test or a production gameplay class
 table.
+
+
+## Think, Use, Touch and Blocked event callbacks (Pass B.15)
+
+A class definition may additionally provide four optional, non-throwing event
+callbacks:
+
+- `think`: receives the event entity handle and the shared class context.
+- `use`, `touch`, and `blocked`: receive the event entity handle, the
+  other participating entity handle, and the shared class context.
+
+An absent event callback is an explicit unsupported capability. Dispatch
+returns `CallbackNotRegistered` and never calls a null function pointer.
+A null engine-supplied `other` pointer is represented by an empty handle and
+is permitted by the pair-event interface. A non-null but freed/stale
+other-entity handle is rejected with `InvalidOtherEntity`.
+
+The module runtime exposes `dispatch_think()`, `dispatch_use()`,
+`dispatch_touch()`, and `dispatch_blocked()`. It checks engine binding,
+class initialization, entity liveness and generation before resolving the
+registered classname. The server v140 ABI adapter declares and fills the
+corresponding `DLL_FUNCTIONS` slots: Think 2, Use 3, Touch 4 and Blocked 5.
+The callback signatures are independently declared in `server_api.hpp`.
+
+Callbacks may synchronously remove the event entity or the other entity. The
+dispatcher copies the callback pointer and context before entering user code
+and does not dereference either edict or the registry entry after the callback
+returns. This rule is intentional: the engine owns edict storage and a
+successful removal changes its live/free generation state during the callback.
+Callbacks must not throw exceptions across the C ABI; the registered callback
+types are `noexcept`.
+
+The event-dispatch unit test covers all four event kinds, callback argument
+routing, optional callbacks, null other pointers, pre-initialization dispatch,
+unknown/missing classname service, invalid and stale handles, and synchronous
+removal of either participant. The loader smoke test additionally invokes the
+actual v140 callback-table slots and verifies that valid events reach the
+module-owned class handlers.
