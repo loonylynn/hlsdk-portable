@@ -26,6 +26,10 @@ collector copies all three incoming strings into fixed-size storage; it never
 retains pointers into the engine's temporary parser buffers. Every property
 lookup also checks the edict's current free flag and serial number, preventing
 a saved handle from reading data after the engine frees or reuses that slot.
+When a lookup or capacity query observes that a stored record's edict has
+advanced to a new serial, the obsolete record is retired. A new entity using
+that edict address can therefore reclaim the slot. A stale caller handle is
+rejected without clearing properties already captured for the newer serial.
 
 The collector is a bounded fixed-array component. Runtime template parameters
 select pending entity capacity, properties per entity, and maximum classname,
@@ -68,7 +72,9 @@ clears the entire store.
 
 entity_keyvalue_store_test.cpp covers copied strings, ordered duplicate keys,
 latest-value lookup, per-entity and total-entity capacity, overlong/empty/null
-input, class mismatch, free/stale handles, and explicit cleanup.
+input, class mismatch, free/stale handles, stale-slot reclamation after edict
+reuse, isolation of a new serial generation from an old handle, and explicit
+cleanup.
 
 entity_runtime_test.cpp covers rejection before GameInit class setup,
 fHandled behavior, property visibility during Spawn, and cleanup after Spawn.
