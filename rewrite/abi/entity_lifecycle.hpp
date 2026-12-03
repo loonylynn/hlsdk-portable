@@ -20,6 +20,7 @@ using SzFromIndexFunction = const char* (*)(EngineStringHandle);
 using AllocStringFunction = EngineStringHandle (*)(const char*);
 using IndexOfEdictFunction = int (*)(const EdictE4C85F3*);
 using PEntityOfEntIndexFunction = EdictE4C85F3* (*)(int);
+using FindEntityByStringFunction = EdictE4C85F3* (*)(EdictE4C85F3*, const char*, const char*);
 
 static_assert(sizeof(void*) == 4, "Entity lifecycle bridge is pinned to i386.");
 static_assert(sizeof(long) == 4, "Xash private-data allocation uses 32-bit long.");
@@ -106,6 +107,42 @@ public:
             XashEngineSlotE4C85F3::FreeEntPrivateData);
         if (!fn) return false;
         fn(handle.edict);
+        return true;
+    }
+
+    bool allocate_string(const char* value, EngineStringHandle& output) const noexcept {
+        output = 0;
+        if (!value || value[0] == '\0') return false;
+        const auto fn = get<AllocStringFunction>(XashEngineSlotE4C85F3::AllocString);
+        if (!fn) return false;
+        const EngineStringHandle allocated = fn(value);
+        if (allocated == 0) return false;
+        output = allocated;
+        return true;
+    }
+
+    bool can_find_entity_by_string() const noexcept {
+        return get<FindEntityByStringFunction>(
+            XashEngineSlotE4C85F3::FindEntityByString) != nullptr;
+    }
+
+    bool find_entity_by_string(
+        EntityHandleE4C85F3 search_after, const char* field,
+        const char* value, EntityHandleE4C85F3& output,
+        bool& found) const noexcept {
+        output = {};
+        found = false;
+        if (!field || field[0] == '\0' || !value || value[0] == '\0')
+            return false;
+        if (search_after && !resolve(search_after)) return false;
+        const auto fn = get<FindEntityByStringFunction>(
+            XashEngineSlotE4C85F3::FindEntityByString);
+        if (!fn) return false;
+        EdictE4C85F3* edict = fn(search_after.edict, field, value);
+        if (!edict) return true;
+        output = capture(edict);
+        if (!output) return false;
+        found = true;
         return true;
     }
 
