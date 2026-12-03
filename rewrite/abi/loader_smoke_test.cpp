@@ -1,5 +1,6 @@
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
+#include "abi/new_dll_api.hpp"
 #include "abi/xash_engine_slots_e4c85f3.hpp"
 
 #include <array>
@@ -17,6 +18,7 @@ namespace {
 using GiveFnptrsToDllFn = void (*)(const void*, void*);
 using GetEntityAPIFn = int (*)(void*, int);
 using GetEntityAPI2Fn = int (*)(void*, int*);
+using GetNewDLLFunctionsFn = int (*)(abi::GoldSrcNewServerCallbacksV1*, int*);
 using GameInitFunction = void (*)();
 
 struct ServerCallbackTableV140 {
@@ -94,6 +96,29 @@ bool all_callback_slots_null(const ServerCallbackTableV140& table) {
     return true;
 }
 
+
+bool all_new_callback_slots_after_on_free_are_null(
+    const abi::GoldSrcNewServerCallbacksV1& table) {
+    for (std::size_t i = 1; i < abi::kGoldSrcNewCallbackCount; ++i) {
+        if (table.slots[i] != nullptr) {
+            std::cerr << "Unexpected NEW_DLL_FUNCTIONS callback slot " << i << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+bool all_new_callback_slots_null(
+    const abi::GoldSrcNewServerCallbacksV1& table) {
+    for (std::size_t i = 0; i < abi::kGoldSrcNewCallbackCount; ++i) {
+        if (table.slots[i] != nullptr) {
+            std::cerr << "NEW_DLL_FUNCTIONS callback slot " << i << " was not cleared\n";
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -111,11 +136,13 @@ int main(int argc, char** argv) {
     void* give_symbol = nullptr;
     void* legacy_symbol = nullptr;
     void* api2_symbol = nullptr;
+    void* new_api_symbol = nullptr;
 
     bool ok = true;
     ok = check_symbol(module, "GiveFnptrsToDll", &give_symbol) && ok;
     ok = check_symbol(module, "GetEntityAPI", &legacy_symbol) && ok;
     ok = check_symbol(module, "GetEntityAPI2", &api2_symbol) && ok;
+    ok = check_symbol(module, "GetNewDLLFunctions", &new_api_symbol) && ok;
 
     if (!ok) {
         dlclose(module);
@@ -125,6 +152,7 @@ int main(int argc, char** argv) {
     const auto give = reinterpret_cast<GiveFnptrsToDllFn>(give_symbol);
     const auto get_legacy = reinterpret_cast<GetEntityAPIFn>(legacy_symbol);
     const auto get_api2 = reinterpret_cast<GetEntityAPI2Fn>(api2_symbol);
+    const auto get_new_api = reinterpret_cast<GetNewDLLFunctionsFn>(new_api_symbol);
 
     abi::XashEngineFunctionsE4C85F3 engine_functions{};
     engine_functions.slots[static_cast<std::size_t>(
@@ -206,6 +234,60 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::cout << "OK GetEntityAPI rejects unsupported versions\n";
+
+
+    abi::GoldSrcNewServerCallbacksV1 new_callbacks{};
+    std::memset(&new_callbacks, 0xA5, sizeof(new_callbacks));
+    int new_version = abi::kNewDllFunctionsVersionV1;
+    if (get_new_api(&new_callbacks, &new_version) != 1 ||
+        new_version != abi::kNewDllFunctionsVersionV1 ||
+        new_callbacks.slots[0] == nullptr ||
+        !all_new_callback_slots_after_on_free_are_null(new_callbacks)) {
+        std::cerr << "GetNewDLLFunctions did not return the v1 OnFree callback table\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK GetNewDLLFunctions negotiated version 1 and returned only OnFreeEntPrivateData\n";
+
+    int private_payload = 0;
+    abi::EdictE4C85F3 probe_edict{};
+    probe_edict.free = 0;
+    probe_edict.pvPrivateData = &private_payload;
+    const auto on_free = reinterpret_cast<abi::OnFreeEntPrivateDataCallback>(
+        new_callbacks.slots[0]);
+    const int print_calls_before_on_free = g_print_calls;
+    on_free(&probe_edict);
+    if (g_print_calls != print_calls_before_on_free + 1 ||
+        g_last_print != "Clean-room ABI probe: OnFreeEntPrivateData called") {
+        std::cerr << "OnFreeEntPrivateData did not receive the synthetic private-data record\n";
+        dlclose(module);
+        return 1;
+    }
+    const int print_calls_before_null = g_print_calls;
+    on_free(nullptr);
+    if (g_print_calls != print_calls_before_null) {
+        std::cerr << "OnFreeEntPrivateData did not reject a null entity pointer\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK OnFreeEntPrivateData callback dispatches only for a non-null private-data record\n";
+
+    std::memset(&new_callbacks, 0xA5, sizeof(new_callbacks));
+    new_version = 999;
+    if (get_new_api(&new_callbacks, &new_version) != 0 ||
+        new_version != abi::kNewDllFunctionsVersionV1 ||
+        !all_new_callback_slots_null(new_callbacks)) {
+        std::cerr << "GetNewDLLFunctions did not report supported version 1 safely on mismatch\n";
+        dlclose(module);
+        return 1;
+    }
+    if (get_new_api(&new_callbacks, nullptr) != 0 ||
+        get_new_api(nullptr, &new_version) != 0) {
+        std::cerr << "GetNewDLLFunctions did not reject null arguments\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK GetNewDLLFunctions reports version mismatch and rejects null arguments\n";
 
     if (dlclose(module) != 0) {
         std::cerr << "dlclose failed: " << dlerror() << '\n';
