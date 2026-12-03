@@ -52,6 +52,29 @@ target_include_directories(hlsdk_rewrite_loader_smoke_test PRIVATE
 )
 target_link_libraries(hlsdk_rewrite_loader_smoke_test PRIVATE ${CMAKE_DL_LIBS})
 
+add_library(hlsdk_rewrite_shared_data_probe OBJECT
+    abi/shared_data_layout_probe.cpp
+)
+target_compile_features(hlsdk_rewrite_shared_data_probe PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_shared_data_probe PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_shared_data_probe PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CXX_EXTENSIONS OFF
+)
+
+add_executable(hlsdk_rewrite_shared_data_test
+    abi/shared_data_layout_test.cpp
+)
+target_compile_features(hlsdk_rewrite_shared_data_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_shared_data_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_shared_data_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(
