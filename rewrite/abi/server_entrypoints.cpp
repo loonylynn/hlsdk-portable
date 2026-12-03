@@ -2,6 +2,9 @@
 #include "abi/layout_contract.hpp"
 #include "abi/new_dll_api.hpp"
 #include "abi/private_object_registry.hpp"
+#include "abi/entity_class_registry.hpp"
+#include "abi/entity_lifecycle.hpp"
+#include "abi/server_api.hpp"
 
 #include <cstddef>
 #include <cstring>
@@ -24,6 +27,8 @@ void* g_global_variables = nullptr;
 // Test fixture only: a long-lived registry instance owned by this module.
 // The production capacity must be derived from the engine's negotiated limits.
 hlsdk_rewrite::abi::PrivateObjectRegistryE4C85F3<4096> g_private_objects{};
+// Test fixture registry; production capacity must be derived from engine limits.
+hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64> g_entity_classes{};
 
 // This callback exists only to test the module -> callback -> engine adapter
 // path. It is not a gameplay implementation.
@@ -63,7 +68,10 @@ void initialize_callback_table(void* function_table) noexcept {
 
     auto* table = static_cast<ServerCallbackTableV140*>(function_table);
     std::memset(table, 0, sizeof(*table));
-    table->slots[0] = reinterpret_cast<ServerCallback>(&ProbeGameInit);
+    table->slots[kGameInitCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<GameInitCallbackV140>(&ProbeGameInit));
+    table->slots[kDispatchSpawnCallbackSlotV140] =
+        reinterpret_cast<ServerCallback>(static_cast<DispatchSpawnCallbackV140>(&ProbeDispatchSpawn));
 }
 
 } // namespace
@@ -149,4 +157,17 @@ int HLSDK_ABI_RegisterPrivateObjectForTest(
     const EntityHandleE4C85F3 handle{edict, edict->serialnumber};
     return g_private_objects.register_object(
         handle, edict->pvPrivateData, object, destructor) ? 1 : 0;
+}
+
+
+// Test-only classname registration seam. Production classes will register
+// internally during module initialization rather than exporting this function.
+extern "C" HLSDK_ABI_EXPORT
+int HLSDK_ABI_RegisterEntityClassForTest(
+    const char* classname,
+    hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback construct,
+    hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback spawn,
+    void* context) noexcept {
+    return hlsdk_rewrite::abi::g_entity_classes.register_class(
+        classname, construct, spawn, context) ? 1 : 0;
 }
