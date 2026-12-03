@@ -87,11 +87,28 @@ int main() {
         return fail("valid class-specific schema with defaults was rejected") ? 0 : 1;
 
     const char* default_wait = nullptr;
+    int default_spawnflags = -1;
+    float default_speed = -1.0f;
+    bool default_starts_open = true;
+    float default_origin[3] = {9.0f, 9.0f, 9.0f};
     if (!reader.raw_or_default("wait", "3", default_wait) ||
         std::strcmp(default_wait, "3") != 0 ||
         !reader.raw_or_default("speed", "100", default_wait) ||
-        std::strcmp(default_wait, "125.5") != 0)
-        return fail("missing/default and present property retrieval failed") ? 0 : 1;
+        std::strcmp(default_wait, "125.5") != 0 ||
+        decltype(reader)::parse_integer_text("0", default_spawnflags) !=
+            abi::EntityPropertyParseResultE4C85F3::Parsed ||
+        default_spawnflags != 0 ||
+        decltype(reader)::parse_float_text("100", default_speed) !=
+            abi::EntityPropertyParseResultE4C85F3::Parsed ||
+        std::fabs(default_speed - 100.0f) > 0.001f ||
+        decltype(reader)::parse_boolean_text("false", default_starts_open) !=
+            abi::EntityPropertyParseResultE4C85F3::Parsed ||
+        default_starts_open ||
+        decltype(reader)::parse_vector3_text("0 0 0", default_origin) !=
+            abi::EntityPropertyParseResultE4C85F3::Parsed ||
+        default_origin[0] != 0.0f || default_origin[1] != 0.0f ||
+        default_origin[2] != 0.0f)
+        return fail("missing/default retrieval or textual default conversion failed") ? 0 : 1;
 
     const abi::EntityPropertyRuleE4C85F3 missing_required[] = {
         {"missing_required", abi::EntityPropertyTypeE4C85F3::String, true, nullptr}
