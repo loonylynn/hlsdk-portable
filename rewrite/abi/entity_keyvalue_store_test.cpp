@@ -1,6 +1,7 @@
 #include "abi/entity_keyvalue_store.hpp"
 
 #include <cstddef>
+#include <cstring>
 #include <iostream>
 
 namespace abi = hlsdk_rewrite::abi;
@@ -132,9 +133,11 @@ int main() {
             abi::EntityKeyValueCaptureResultE4C85F3::Captured)
         return fail("edict retirement did not release its property slot") ? 0 : 1;
 
-    if (!store.clear(second_handle) || store.contains(second_handle) ||
-        store.clear_all(), store.active_entity_count() != 0)
-        return fail("property store clear operations failed") ? 0 : 1;
+    if (!store.clear(second_handle) || store.contains(second_handle))
+        return fail("single-entity property clear failed") ? 0 : 1;
+    store.clear_all();
+    if (store.active_entity_count() != 0)
+        return fail("clear-all did not release every property slot") ? 0 : 1;
 
     std::cout << "Entity KeyValue store passed: bounded capture, last-value-wins duplicate keys, "
                  "class consistency, malformed/oversized input rejection, per-entity and entity "
