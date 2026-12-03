@@ -308,6 +308,11 @@ int HLSDK_ABI_GetEntityEventCounters(int* output, int count) noexcept {
 }
 
 // Test-only registration seam. Production gameplay code will use an internal
+// typed construction/registration path; this export exists solely so the
+// dlopen smoke test can register a synthetic object and exercise the real
+// NEW_DLL_FUNCTIONS callback through the module boundary.
+extern "C" HLSDK_ABI_EXPORT
+int HLSDK_ABI_RegisterPrivateObjectForTest(
     hlsdk_rewrite::abi::EdictE4C85F3* edict,
     void* object,
     hlsdk_rewrite::abi::PrivateObjectRegistryE4C85F3<4096>::Destructor destructor) noexcept {
