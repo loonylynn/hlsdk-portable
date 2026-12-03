@@ -12,13 +12,20 @@ abi::EdictE4C85F3 g_edict{};
 abi::EdictE4C85F3* g_created = nullptr;
 void* g_private = reinterpret_cast<void*>(0x1234);
 int g_remove_calls = 0, g_alloc_calls = 0, g_get_calls = 0, g_free_calls = 0;
+bool g_reject_removal = false;
 int g_index_calls = 0, g_lookup_calls = 0, g_last_index = -1;
 long g_last_size = 0;
 abi::EngineStringHandle g_last_string_handle = 0;
 std::string g_last_classname;
 
 abi::EdictE4C85F3* fake_create() { return g_created; }
-void fake_remove(abi::EdictE4C85F3* e) { if (e == &g_edict) ++g_remove_calls; e->free = 1; }
+void fake_remove(abi::EdictE4C85F3* e) {
+    if (e != &g_edict) return;
+    ++g_remove_calls;
+    if (g_reject_removal) return;
+    e->free = 1;
+    ++e->serialnumber;
+}
 abi::EngineStringHandle fake_alloc_string(const char* s) {
     g_last_classname = s ? s : ""; return 42;
 }
@@ -114,9 +121,15 @@ int main() {
     g_edict.free = 0;
 
     auto removal_handle = api.capture(&g_edict);
+    g_reject_removal = true;
+    if (api.remove_entity(removal_handle) || removal_handle.edict != &g_edict ||
+        !api.resolve(removal_handle))
+        return fail("rejected engine removal incorrectly discarded a live handle") ? 0 : 1;
+
+    g_reject_removal = false;
     if (!api.remove_entity(removal_handle) || removal_handle.edict != nullptr ||
-        g_remove_calls != 1 || api.resolve(current))
-        return fail("entity removal did not dispatch once and invalidate local handle") ? 0 : 1;
+        g_remove_calls != 2 || api.resolve(current))
+        return fail("successful entity removal did not invalidate the slot and local handle") ? 0 : 1;
 
     if (api.create_named_entity(nullptr) || api.create_named_entity("") ||
         api.entity_by_index(-1))
