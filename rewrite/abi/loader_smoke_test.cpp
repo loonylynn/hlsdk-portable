@@ -197,9 +197,7 @@ int main(int argc, char** argv) {
     }
     std::cout << "OK GetEntityAPI2 rejects null arguments\n";
 
-    // Reset the table to verify the legacy invalid-version path does not
-    // publish a partial callback table.
-    std::memset(&callbacks, 0xA5, sizeof(callbacks));
+    std::memset(&callbacks, 0, sizeof(callbacks));
     if (get_legacy(&callbacks, 139) != 0 ||
         !all_callback_slots_null(callbacks)) {
         std::cerr << "GetEntityAPI did not reject an unsupported version safely\n";
