@@ -246,3 +246,22 @@ if(BUILD_TESTING)
         COMMAND hlsdk_rewrite_entity_keyvalue_store_test
     )
 endif()
+
+# Typed, class-schema-driven map property access and validation tests.
+add_executable(hlsdk_rewrite_entity_properties_test
+    abi/entity_properties_test.cpp
+)
+target_compile_features(hlsdk_rewrite_entity_properties_test PRIVATE cxx_std_17)
+target_include_directories(hlsdk_rewrite_entity_properties_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+set_target_properties(hlsdk_rewrite_entity_properties_test PROPERTIES
+    CXX_EXTENSIONS OFF
+)
+
+if(BUILD_TESTING)
+    add_test(
+        NAME hlsdk_rewrite_entity_properties
+        COMMAND hlsdk_rewrite_entity_properties_test
+    )
+endif()
