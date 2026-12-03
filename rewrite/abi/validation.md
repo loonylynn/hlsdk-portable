@@ -297,3 +297,25 @@ The new CTest target is `hlsdk_rewrite_entity_class_registry`. The registry
 does not allocate engine entities or private data and is not yet wired to the
 module's real `DispatchSpawn` entrypoint. The callback context is non-owning;
 production code must ensure it outlives all registrations.
+
+
+## Pass B.9 — server Spawn callback integration
+
+The server ABI fixture now declares the first two `DLL_FUNCTIONS` v140
+positions in `abi/server_api.hpp`: GameInit at slot 0 and Spawn/DispatchSpawn
+at slot 1. The fixture fills slot 1 with a typed adapter that captures the
+engine entity pointer and serial, then delegates to the fixed-capacity
+classname registry. Its test-only registration export allows the loader host
+to register synthetic callbacks without adding gameplay code to the module.
+
+The loader smoke test invokes slot 1 through the function table returned by
+`GetEntityAPI2`. It verifies classname resolution through the engine string
+service, construct-before-spawn ordering, callback context propagation,
+unknown-class rejection, construction-failure isolation, and rejection of a
+freed edict. The same table is also checked through legacy `GetEntityAPI`.
+
+This is still a probe-module integration test. The registry capacity and
+test-only registration export are not production settings; real class
+registration and callbacks must be internal to the eventual game module.
+Only the first two server callback signatures have been declared here. Other
+server callback slots remain null and untyped.
