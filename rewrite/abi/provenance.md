@@ -117,3 +117,15 @@ service. It is not a production destructor and does not authorize placement
 construction of C++ objects in private data. A later runtime must add an
 explicit destructor/ownership registry, test it against this callback, and
 leave the actual memory release to the engine.
+
+
+## Private-object destructor registry
+
+File: `private_object_registry.hpp`
+
+This is original rewrite-side C++ infrastructure. It uses the independently
+declared entity record and handle from `shared_data_layout.hpp` and
+`entity_lifecycle.hpp`, and the callback ordering documented from the
+pinned Xash `engine/server/sv_game.c` implementation. It imports no Valve
+SDK or Xash engine implementation code. The registry is a fixed-capacity
+array, does not allocate, and does not release engine-owned private data.
