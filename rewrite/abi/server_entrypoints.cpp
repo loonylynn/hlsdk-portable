@@ -1,6 +1,7 @@
 #include "abi/engine_api.hpp"
 #include "abi/layout_contract.hpp"
 #include "abi/new_dll_api.hpp"
+#include "abi/private_object_registry.hpp"
 
 #include <cstddef>
 #include <cstring>
@@ -19,6 +20,10 @@ static_assert(sizeof(ServerCallbackTableV140) == 50u * sizeof(ServerCallback),
 
 const hlsdk_rewrite::abi::XashEngineFunctionsE4C85F3* g_engine_functions = nullptr;
 void* g_global_variables = nullptr;
+
+// Test fixture only: a long-lived registry instance owned by this module.
+// The production capacity must be derived from the engine's negotiated limits.
+hlsdk_rewrite::abi::PrivateObjectRegistryE4C85F3<4096> g_private_objects{};
 
 // This callback exists only to test the module -> callback -> engine adapter
 // path. It is not a gameplay implementation.
@@ -46,10 +51,9 @@ void ProbeGameInit() noexcept {
 
 void ProbeOnFreeEntPrivateData(
     hlsdk_rewrite::abi::EdictE4C85F3* edict) noexcept {
-    // Instrumentation for this isolated ABI fixture, not a production destructor.
-    if (!edict || !edict->pvPrivateData) return;
-    const EngineApi engine(g_engine_functions);
-    engine.server_print("Clean-room ABI probe: OnFreeEntPrivateData called");
+    // This now exercises the same registry dispatch required by the future
+    // module adapter. The registry never frees engine-owned private memory.
+    (void)g_private_objects.on_free_ent_private_data(edict);
 }
 
 void initialize_callback_table(void* function_table) noexcept {
@@ -125,4 +129,24 @@ int GetNewDLLFunctions(
             static_cast<OnFreeEntPrivateDataCallback>(
                 &ProbeOnFreeEntPrivateData));
     return 1;
+}
+
+
+// Test-only registration seam. Production gameplay code will use an internal
+// typed construction/registration path; this export exists solely so the
+// dlopen smoke test can register a synthetic object and exercise the real
+// NEW_DLL_FUNCTIONS callback through the module boundary.
+extern "C" HLSDK_ABI_EXPORT
+int HLSDK_ABI_RegisterPrivateObjectForTest(
+    hlsdk_rewrite::abi::EdictE4C85F3* edict,
+    void* object,
+    hlsdk_rewrite::abi::PrivateObjectRegistryE4C85F3<4096>::Destructor destructor) noexcept {
+    using namespace hlsdk_rewrite::abi;
+    if (!edict || edict->free != 0 || !edict->pvPrivateData ||
+        edict->pvPrivateData != object || !destructor)
+        return 0;
+
+    const EntityHandleE4C85F3 handle{edict, edict->serialnumber};
+    return g_private_objects.register_object(
+        handle, edict->pvPrivateData, object, destructor) ? 1 : 0;
 }
