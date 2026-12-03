@@ -1,4 +1,5 @@
 #include "abi/layout_contract.hpp"
+#include "abi/xash_engine_slots_e4c85f3.hpp"
 
 #include <array>
 #include <cstddef>
@@ -15,10 +16,43 @@ namespace {
 using GiveFnptrsToDllFn = void (*)(const void*, void*);
 using GetEntityAPIFn = int (*)(void*, int);
 using GetEntityAPI2Fn = int (*)(void*, int*);
+using GameInitFunction = void (*)();
 
 struct ServerCallbackTableV140 {
     abi::GenericFunction slots[abi::kGoldSrcServerCallbackCount];
 };
+
+std::string g_last_print;
+int g_print_calls = 0;
+int g_time_calls = 0;
+int g_precache_calls = 0;
+
+void fake_server_print(const char* message) {
+    ++g_print_calls;
+    g_last_print = message ? message : "";
+}
+
+float fake_engine_time(void) {
+    ++g_time_calls;
+    return 123.5f;
+}
+
+int fake_precache_model(const char* model_path) {
+    ++g_precache_calls;
+    return (model_path && std::string(model_path) == "models/test.mdl") ? 37 : -1;
+}
+
+abi::GenericFunction as_generic(abi::ServerPrintFunction function) {
+    return reinterpret_cast<abi::GenericFunction>(function);
+}
+
+abi::GenericFunction as_generic(abi::EngineTimeFunction function) {
+    return reinterpret_cast<abi::GenericFunction>(function);
+}
+
+abi::GenericFunction as_generic(abi::PrecacheModelFunction function) {
+    return reinterpret_cast<abi::GenericFunction>(function);
+}
 
 bool check_symbol(void* handle, const char* name, void** output) {
     dlerror();
@@ -38,7 +72,18 @@ bool check_symbol(void* handle, const char* name, void** output) {
     return true;
 }
 
-bool all_slots_null(const ServerCallbackTableV140& table) {
+bool all_callback_slots_after_game_init_are_null(
+    const ServerCallbackTableV140& table) {
+    for (std::size_t i = 1; i < abi::kGoldSrcServerCallbackCount; ++i) {
+        if (table.slots[i] != nullptr) {
+            std::cerr << "Unexpected non-null callback slot " << i << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+bool all_callback_slots_null(const ServerCallbackTableV140& table) {
     for (std::size_t i = 0; i < abi::kGoldSrcServerCallbackCount; ++i) {
         if (table.slots[i] != nullptr) {
             std::cerr << "Callback slot " << i << " was not cleared\n";
@@ -80,10 +125,20 @@ int main(int argc, char** argv) {
     const auto get_legacy = reinterpret_cast<GetEntityAPIFn>(legacy_symbol);
     const auto get_api2 = reinterpret_cast<GetEntityAPI2Fn>(api2_symbol);
 
-    std::array<abi::GenericFunction, abi::kXashEngineFunctionCount> engine_functions{};
+    abi::XashEngineFunctionsE4C85F3 engine_functions{};
+    engine_functions.slots[static_cast<std::size_t>(
+        abi::XashEngineSlotE4C85F3::ServerPrint)] =
+        as_generic(&fake_server_print);
+    engine_functions.slots[static_cast<std::size_t>(
+        abi::XashEngineSlotE4C85F3::Time)] =
+        as_generic(&fake_engine_time);
+    engine_functions.slots[static_cast<std::size_t>(
+        abi::XashEngineSlotE4C85F3::PrecacheModel)] =
+        as_generic(&fake_precache_model);
+
     int dummy_global_variables = 0;
-    give(engine_functions.data(), &dummy_global_variables);
-    std::cout << "OK GiveFnptrsToDll accepted opaque engine/global pointers\n";
+    give(&engine_functions, &dummy_global_variables);
+    std::cout << "OK GiveFnptrsToDll retained the synthetic engine/global pointers\n";
 
     ServerCallbackTableV140 callbacks{};
     std::memset(&callbacks, 0xA5, sizeof(callbacks));
@@ -94,19 +149,37 @@ int main(int argc, char** argv) {
         dlclose(module);
         return 1;
     }
-    if (!all_slots_null(callbacks)) {
+
+    if (!callbacks.slots[0] ||
+        !all_callback_slots_after_game_init_are_null(callbacks)) {
+        std::cerr << "GetEntityAPI2 did not return only the GameInit probe callback\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK GetEntityAPI2 accepted version 140 and initialized all 50 slots\n";
+
+    const auto game_init =
+        reinterpret_cast<GameInitFunction>(callbacks.slots[0]);
+    game_init();
+
+    if (g_print_calls != 2 ||
+        g_last_print != "Clean-room ABI probe: engine bridge OK" ||
+        g_time_calls != 1 ||
+        g_precache_calls != 1) {
+        std::cerr << "GameInit did not dispatch all three typed engine services correctly\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK GameInit invoked ServerPrint, Time and PrecacheModel through the typed adapter\n";
 
     std::memset(&callbacks, 0xA5, sizeof(callbacks));
-    if (get_legacy(&callbacks, 140) != 1 || !all_slots_null(callbacks)) {
-        std::cerr << "GetEntityAPI failed its version-140 smoke test\n";
+    if (get_legacy(&callbacks, 140) != 1 ||
+        callbacks.slots[0] == nullptr ||
+        !all_callback_slots_after_game_init_are_null(callbacks)) {
+        std::cerr << "GetEntityAPI failed its version-140 callback-table smoke test\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK GetEntityAPI accepted version 140 and initialized all 50 slots\n";
+    std::cout << "OK GetEntityAPI accepted version 140 and returned the GameInit probe callback\n";
 
     version = 999;
     if (get_api2(&callbacks, &version) != 0 || version != 140) {
@@ -124,12 +197,23 @@ int main(int argc, char** argv) {
     }
     std::cout << "OK GetEntityAPI2 rejects null arguments\n";
 
+    // Reset the table to verify the legacy invalid-version path does not
+    // publish a partial callback table.
+    std::memset(&callbacks, 0xA5, sizeof(callbacks));
+    if (get_legacy(&callbacks, 139) != 0 ||
+        !all_callback_slots_null(callbacks)) {
+        std::cerr << "GetEntityAPI did not reject an unsupported version safely\n";
+        dlclose(module);
+        return 1;
+    }
+    std::cout << "OK GetEntityAPI rejects unsupported versions\n";
+
     if (dlclose(module) != 0) {
         std::cerr << "dlclose failed: " << dlerror() << '\n';
         return 1;
     }
 
-    std::cout << "Server module entry-point smoke test passed. "
-                 "This does not verify in-engine gameplay or callback signatures.\n";
+    std::cout << "Server module entry-point and typed engine bridge smoke test passed. "
+                 "This does not verify live-engine gameplay or all callback signatures.\n";
     return 0;
 }
