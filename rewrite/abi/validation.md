@@ -164,3 +164,35 @@ Expected tests:
 
 Do not install either probe module in the game directory. This stage only
 tests the adapter against a synthetic engine function table.
+
+
+## Pass B.3 — shared-data layout probe (i386)
+
+The rewrite now defines its own data-only records in
+`abi/shared_data_layout.hpp` for the pinned Xash3D revision:
+
+- `GlobalVarsE4C85F3`: 31 fields, 172 bytes, alignment 4.
+- `EntityVarsE4C85F3`: 123 fields, 676 bytes, alignment 4.
+- `EdictE4C85F3`: 9 top-level fields, 804 bytes, alignment 4.
+- The entity leaf-number union reserves 96 bytes; the area link is 8 bytes.
+
+`abi/shared_data_layout_probe.cpp` asserts every global-variable and
+entity-variable field offset, every top-level edict offset, and the expected
+sizes, alignments and plain-record properties. The runtime test uses synthetic
+records only. No real engine memory is accessed.
+
+After pulling, run the same i386 CMake build and CTest commands. Expected test
+names are:
+
+- `hlsdk_rewrite_server_module_entrypoints`
+- `hlsdk_rewrite_engine_api_dispatch`
+- `hlsdk_rewrite_shared_data_layout`
+
+**Important verification boundary:** these assertions prove internal
+consistency with the independently recorded layout values; they do not by
+themselves compare the declarations with the compiler's layout of the pinned
+engine headers. Before any live-engine access, compile a disposable audit-only
+translation unit against the exact Xash3D commit and compare all listed
+`sizeof`/`offsetof` results. Keep that reference-header audit outside
+`rewrite/`; the replacement build must remain independent of the restricted
+headers.
