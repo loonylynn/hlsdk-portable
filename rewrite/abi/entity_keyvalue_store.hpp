@@ -12,6 +12,7 @@ namespace hlsdk_rewrite::abi {
 enum class EntityKeyValueCaptureResultE4C85F3 {
     Captured,
     UpdatedDuplicate,
+    ClassesNotInitialized,
     InvalidEntity,
     InvalidInput,
     InvalidClassname,
