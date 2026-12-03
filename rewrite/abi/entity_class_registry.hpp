@@ -41,6 +41,7 @@ using EntityPairCallbackE4C85F3 =
 
 enum class EntityEventDispatchResultE4C85F3 {
     Dispatched,
+    ClassesNotInitialized,
     InvalidEntity,
     InvalidOtherEntity,
     MissingClassnameService,
