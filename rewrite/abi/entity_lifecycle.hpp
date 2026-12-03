@@ -40,6 +40,12 @@ public:
 
     bool valid() const noexcept { return functions_ != nullptr; }
 
+    // The module receives the engine table after loading. Binding updates this
+    // non-owning view without moving the lifecycle object referenced by factories.
+    void bind(const XashEngineFunctionsE4C85F3* functions) noexcept {
+        functions_ = functions;
+    }
+
     EntityHandleE4C85F3 create_entity() const noexcept {
         const auto fn = get<CreateEntityFunction>(XashEngineSlotE4C85F3::CreateEntity);
         return capture(fn ? fn() : nullptr);
