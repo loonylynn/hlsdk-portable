@@ -7,7 +7,7 @@
 namespace abi = hlsdk_rewrite::abi;
 
 namespace {
-using Runtime = abi::EntityRuntimeE4C85F3<8, 8>;
+using Runtime = abi::EntityRuntimeE4C85F3<8, 2>;
 
 abi::EdictE4C85F3 g_edict{};
 alignas(std::max_align_t) unsigned char g_private_block[128]{};
@@ -93,14 +93,26 @@ int main() {
     Runtime runtime;
     g_runtime = &runtime;
     Counters counters{};
-    // Create the typed factory before the engine table is bound. Its references
-    // must remain valid when GiveFnptrsToDll-style binding happens afterward.
+    // This context remains alive through runtime shutdown. The runtime copies
+    // the descriptor metadata but deliberately does not own callback contexts.
     ClassContext context(runtime, counters);
+    const Runtime::ClassDefinition definitions[] = {
+        {"runtime_test_entity", &construct_entity, &spawn_entity, &context}
+    };
+    const Runtime::ClassDefinition duplicate_definitions[] = {
+        {"duplicate_entity", &construct_entity, &spawn_entity, &context},
+        {"duplicate_entity", &construct_entity, &spawn_entity, &context}
+    };
 
     if (runtime.initialized() ||
         runtime.dispatch_spawn(&g_edict) !=
             abi::EntityDispatchResultE4C85F3::MissingClassnameService)
         return fail("runtime accepted dispatch before receiving the engine table") ? 0 : 1;
+
+    if (runtime.initialize_classes(definitions, 1) !=
+            abi::EntityRuntimeClassInitResultE4C85F3::EngineNotBound ||
+        runtime.classes().size() != 0 || runtime.classes_initialized())
+        return fail("runtime accepted class initialization before engine binding") ? 0 : 1;
 
     abi::XashEngineFunctionsE4C85F3 functions{};
     functions.slots[static_cast<std::size_t>(
@@ -119,9 +131,25 @@ int main() {
     g_edict.serialnumber = 512;
     g_edict.v.classname = 42;
 
-    if (!runtime.register_class("runtime_test_entity",
-                                &construct_entity, &spawn_entity, &context))
-        return fail("runtime failed to register the typed entity callbacks") ? 0 : 1;
+    if (runtime.dispatch_spawn(&g_edict) !=
+            abi::EntityDispatchResultE4C85F3::ClassesNotInitialized)
+        return fail("runtime dispatched entities before class initialization") ? 0 : 1;
+
+    if (runtime.initialize_classes(duplicate_definitions, 2) !=
+            abi::EntityRuntimeClassInitResultE4C85F3::DuplicateClassname ||
+        runtime.classes().size() != 0 || runtime.classes().is_sealed())
+        return fail("failed class initialization left a partial registry behind") ? 0 : 1;
+
+    if (runtime.initialize_classes(definitions, 1) !=
+            abi::EntityRuntimeClassInitResultE4C85F3::Initialized ||
+        !runtime.classes_initialized() || !runtime.classes().is_sealed() ||
+        runtime.classes().size() != 1)
+        return fail("runtime failed to atomically initialize its class definition set") ? 0 : 1;
+
+    if (runtime.initialize_classes(definitions, 1) !=
+            abi::EntityRuntimeClassInitResultE4C85F3::AlreadyInitialized ||
+        runtime.classes().size() != 1)
+        return fail("runtime accepted a second class initialization pass") ? 0 : 1;
 
     if (runtime.dispatch_spawn(&g_edict) !=
         abi::EntityDispatchResultE4C85F3::Dispatched)
@@ -137,7 +165,7 @@ int main() {
 
     // Shutdown must refuse to discard a live destructor registration.
     if (runtime.shutdown() || !runtime.initialized() ||
-        runtime.classes().size() != 1)
+        runtime.classes().size() != 1 || !runtime.classes_initialized())
         return fail("runtime shut down while an engine-owned C++ object was still live") ? 0 : 1;
 
     // The engine callback routes through this exact runtime-owned registry.
@@ -148,6 +176,7 @@ int main() {
         return fail("runtime OnFree path did not destroy and retire the root exactly once") ? 0 : 1;
 
     if (!runtime.shutdown() || runtime.initialized() ||
+        runtime.classes_initialized() || runtime.classes().is_sealed() ||
         runtime.classes().size() != 0 || runtime.live_object_count() != 0)
         return fail("runtime did not shut down cleanly after all engine objects were released") ? 0 : 1;
 
@@ -156,7 +185,8 @@ int main() {
         return fail("runtime repeated OnFree path invoked a second destructor") ? 0 : 1;
 
     g_runtime = nullptr;
-    std::cout << "Entity runtime passed: stable engine binding, guarded shutdown, owned registries, "
-                 "typed factory, Spawn dispatch and OnFree destruction.\n";
+    std::cout << "Entity runtime passed: startup-order guard, atomic one-shot class initialization, "
+                 "sealed registration table, stable engine binding, typed factory, Spawn dispatch "
+                 "and OnFree destruction.\n";
     return 0;
 }
