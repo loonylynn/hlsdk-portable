@@ -7,6 +7,16 @@
 
 namespace hlsdk_rewrite::abi {
 
+enum class EntityRuntimeClassInitResultE4C85F3 {
+    Initialized,
+    EngineNotBound,
+    AlreadyInitialized,
+    NullDefinitions,
+    InvalidDefinition,
+    DuplicateClassname,
+    CapacityExceeded
+};
+
 // Module-owned composition root for engine-facing entity services. The engine
 // owns edicts/private-data blocks; this runtime owns the registries and
 // coordinates their callbacks while the module remains loaded.
@@ -16,7 +26,7 @@ public:
     using PrivateRegistry = PrivateObjectRegistryE4C85F3<PrivateCapacity>;
     using ClassRegistry = EntityClassRegistryE4C85F3<ClassCapacity>;
     using ClassDefinition = typename ClassRegistry::Definition;
-    using ClassRegistrationResult = typename ClassRegistry::RegistrationResult;
+    using ClassRegistrationResult = EntityRuntimeClassInitResultE4C85F3;
 
     EntityRuntimeE4C85F3() noexcept : lifecycle_(nullptr) {}
 
@@ -39,15 +49,27 @@ public:
     ClassRegistrationResult initialize_classes(
         const ClassDefinition* definitions, std::size_t count) noexcept {
         if (!lifecycle_.valid())
-            return ClassRegistrationResult::NullDefinitions;
+            return ClassRegistrationResult::EngineNotBound;
         if (classes_initialized_)
-            return ClassRegistrationResult::AlreadySealed;
+            return ClassRegistrationResult::AlreadyInitialized;
 
-        const ClassRegistrationResult result =
-            classes_.register_classes(definitions, count);
-        if (result == ClassRegistrationResult::Registered)
+        const auto result = classes_.register_classes(definitions, count);
+        switch (result) {
+        case EntityClassRegistrationResultE4C85F3::Registered:
             classes_initialized_ = true;
-        return result;
+            return ClassRegistrationResult::Initialized;
+        case EntityClassRegistrationResultE4C85F3::AlreadySealed:
+            return ClassRegistrationResult::AlreadyInitialized;
+        case EntityClassRegistrationResultE4C85F3::NullDefinitions:
+            return ClassRegistrationResult::NullDefinitions;
+        case EntityClassRegistrationResultE4C85F3::InvalidDefinition:
+            return ClassRegistrationResult::InvalidDefinition;
+        case EntityClassRegistrationResultE4C85F3::DuplicateClassname:
+            return ClassRegistrationResult::DuplicateClassname;
+        case EntityClassRegistrationResultE4C85F3::CapacityExceeded:
+            return ClassRegistrationResult::CapacityExceeded;
+        }
+        return ClassRegistrationResult::InvalidDefinition;
     }
 
     EntityLifecycleE4C85F3& lifecycle() noexcept { return lifecycle_; }
