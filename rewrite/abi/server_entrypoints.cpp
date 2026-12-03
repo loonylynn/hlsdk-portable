@@ -38,7 +38,9 @@ using EntityClassDefinition =
 int g_probe_entity_context = 0xB12;
 bool ProbeEntityConstruct(
     hlsdk_rewrite::abi::EntityHandleE4C85F3 handle, void* context) noexcept {
-    return handle.edict != nullptr && context == &g_probe_entity_context &&
+    return handle.edict != nullptr && handle.edict->free == 0 &&
+        handle.edict->serialnumber == handle.serial &&
+        context == &g_probe_entity_context &&
         *static_cast<int*>(context) == 0xB12;
 }
 
