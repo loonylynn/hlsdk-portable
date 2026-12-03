@@ -1,0 +1,143 @@
+#include "abi/entity_keyvalue_store.hpp"
+
+#include <cstddef>
+#include <iostream>
+
+namespace abi = hlsdk_rewrite::abi;
+
+namespace {
+bool fail(const char* message) {
+    std::cerr << "FAIL: " << message << '\n';
+    return false;
+}
+} // namespace
+
+int main() {
+    abi::XashEngineFunctionsE4C85F3 functions{};
+    abi::EntityLifecycleE4C85F3 lifecycle(&functions);
+    abi::EntityKeyValueStoreE4C85F3<2, 2, 32, 16, 16> store;
+
+    abi::EdictE4C85F3 first{};
+    abi::EdictE4C85F3 second{};
+    abi::EdictE4C85F3 third{};
+    first.free = second.free = third.free = 0;
+    first.serialnumber = 11;
+    second.serialnumber = 12;
+    third.serialnumber = 13;
+    const abi::EntityHandleE4C85F3 first_handle{&first, 11};
+    const abi::EntityHandleE4C85F3 second_handle{&second, 12};
+    const abi::EntityHandleE4C85F3 third_handle{&third, 13};
+
+    abi::KeyValueDataE4C85F3 data{
+        const_cast<char*>("test_entity"),
+        const_cast<char*>("health"),
+        const_cast<char*>("100"),
+        0
+    };
+
+    if (store.capture(first_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
+        store.active_entity_count() != 1 ||
+        store.property_count(first_handle) != 1 ||
+        std::strcmp(store.classname(first_handle), "test_entity") != 0)
+        return fail("initial entity classname/property capture failed") ? 0 : 1;
+
+    data.szValue = const_cast<char*>("200");
+    if (store.capture(first_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::UpdatedDuplicate ||
+        store.property_count(first_handle) != 1)
+        return fail("duplicate property did not update in place") ? 0 : 1;
+
+    const char* value = nullptr;
+    if (!store.get(first_handle, "health", value) ||
+        !value || std::strcmp(value, "200") != 0)
+        return fail("duplicate key did not preserve the latest value") ? 0 : 1;
+
+    data.szKeyName = const_cast<char*>("targetname");
+    data.szValue = const_cast<char*>("door_a");
+    if (store.capture(first_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
+        store.property_count(first_handle) != 2)
+        return fail("second distinct property was not captured") ? 0 : 1;
+
+    data.szKeyName = const_cast<char*>("third_key");
+    data.szValue = const_cast<char*>("overflow");
+    if (store.capture(first_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::PropertyCapacityExceeded ||
+        store.property_count(first_handle) != 2)
+        return fail("per-entity property capacity was not enforced atomically") ? 0 : 1;
+
+    data.szClassName = const_cast<char*>("another_class");
+    data.szKeyName = const_cast<char*>("key");
+    data.szValue = const_cast<char*>("value");
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::ClassnameMismatch)
+        return fail("one edict accepted multiple map classnames") ? 0 : 1;
+    data.szClassName = const_cast<char*>("test_entity");
+
+    data.szClassName = const_cast<char*>("this_classname_is_far_too_long_for_this_buffer");
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::ClassnameTooLong)
+        return fail("overlong classname was accepted") ? 0 : 1;
+    data.szClassName = const_cast<char*>("test_entity");
+
+    data.szKeyName = const_cast<char*>("a_key_name_that_is_too_long");
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::KeyTooLong)
+        return fail("overlong key was accepted") ? 0 : 1;
+
+    data.szKeyName = const_cast<char*>("key");
+    data.szValue = const_cast<char*>("a_value_that_is_too_long");
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::ValueTooLong)
+        return fail("overlong value was accepted") ? 0 : 1;
+
+    data.szValue = const_cast<char*>("value");
+    data.szKeyName = const_cast<char*>("");
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::InvalidKey)
+        return fail("empty key was accepted") ? 0 : 1;
+
+    data.szKeyName = const_cast<char*>("key");
+    data.szClassName = const_cast<char*>("");
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::InvalidClassname)
+        return fail("empty classname was accepted") ? 0 : 1;
+    data.szClassName = const_cast<char*>("test_entity");
+
+    data.szValue = nullptr;
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::InvalidInput)
+        return fail("null property text pointer was accepted") ? 0 : 1;
+    data.szValue = const_cast<char*>("value");
+
+    first.free = 1;
+    if (store.capture(first_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::InvalidEntity)
+        return fail("freed edict accepted keyvalue input") ? 0 : 1;
+    first.free = 0;
+
+    if (store.capture(second_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::Captured ||
+        store.active_entity_count() != 2)
+        return fail("second entity property capture failed") ? 0 : 1;
+
+    if (store.capture(third_handle, data, lifecycle) !=
+        abi::EntityKeyValueCaptureResultE4C85F3::EntityCapacityExceeded)
+        return fail("entity slot capacity was not enforced") ? 0 : 1;
+
+    if (!store.clear_edict(&first) || store.contains(first_handle) ||
+        store.active_entity_count() != 1 ||
+        store.capture(third_handle, data, lifecycle) !=
+            abi::EntityKeyValueCaptureResultE4C85F3::Captured)
+        return fail("edict retirement did not release its property slot") ? 0 : 1;
+
+    if (!store.clear(second_handle) || store.contains(second_handle) ||
+        store.clear_all(), store.active_entity_count() != 0)
+        return fail("property store clear operations failed") ? 0 : 1;
+
+    std::cout << "Entity KeyValue store passed: bounded capture, last-value-wins duplicate keys, "
+                 "class consistency, malformed/oversized input rejection, per-entity and entity "
+                 "capacity, stale-edict checks and cleanup.\n";
+    return 0;
+}
