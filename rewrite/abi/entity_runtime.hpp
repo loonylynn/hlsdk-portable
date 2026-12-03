@@ -32,6 +32,9 @@ template <std::size_t PrivateCapacity, std::size_t ClassCapacity,
           std::size_t TargetRelationshipCapacity = KeyValueEntityCapacity,
           std::size_t MaxTargetMatches = 128>
 class EntityRuntimeE4C85F3 final {
+    static_assert(MaxTargetMatches > 0,
+                  "Target match snapshot capacity must be non-zero.");
+
 public:
     using PrivateRegistry = PrivateObjectRegistryE4C85F3<PrivateCapacity>;
     using ClassRegistry = EntityClassRegistryE4C85F3<ClassCapacity>;
@@ -256,15 +259,25 @@ public:
         EntityHandleE4C85F3 target_matches[MaxTargetMatches]{};
         std::size_t kill_count = 0;
         std::size_t target_count = 0;
-        if (killtarget_name && killtarget_name[0] != '\0' &&
-            !collect_targetname_matches(killtarget_name, kill_matches, kill_count)) {
-            report.status = TargetFireStatus::TargetMatchCapacityExceeded;
-            return report;
+        if (killtarget_name && killtarget_name[0] != '\0') {
+            const TargetCollectionResult collection =
+                collect_targetname_matches(killtarget_name, kill_matches, kill_count);
+            if (collection != TargetCollectionResult::Success) {
+                report.status = collection == TargetCollectionResult::CapacityExceeded
+                    ? TargetFireStatus::TargetMatchCapacityExceeded
+                    : TargetFireStatus::EntitySearchFailed;
+                return report;
+            }
         }
-        if (target_name && target_name[0] != '\0' &&
-            !collect_targetname_matches(target_name, target_matches, target_count)) {
-            report.status = TargetFireStatus::TargetMatchCapacityExceeded;
-            return report;
+        if (target_name && target_name[0] != '\0') {
+            const TargetCollectionResult collection =
+                collect_targetname_matches(target_name, target_matches, target_count);
+            if (collection != TargetCollectionResult::Success) {
+                report.status = collection == TargetCollectionResult::CapacityExceeded
+                    ? TargetFireStatus::TargetMatchCapacityExceeded
+                    : TargetFireStatus::EntitySearchFailed;
+                return report;
+            }
         }
 
         // Snapshot both sets before mutating the world. killtarget is applied
@@ -297,7 +310,13 @@ public:
     }
 
 private:
-    bool collect_targetname_matches(
+    enum class TargetCollectionResult {
+        Success,
+        SearchFailed,
+        CapacityExceeded
+    };
+
+    TargetCollectionResult collect_targetname_matches(
         const char* targetname,
         EntityHandleE4C85F3 (&output)[MaxTargetMatches],
         std::size_t& count) const noexcept {
@@ -308,10 +327,12 @@ private:
             bool has_match = false;
             if (!lifecycle_.find_entity_by_string(
                     cursor, "targetname", targetname, found, has_match))
-                return false;
-            if (!has_match) return true;
-            if (cursor.edict == found.edict || count >= MaxTargetMatches)
-                return false;
+                return TargetCollectionResult::SearchFailed;
+            if (!has_match) return TargetCollectionResult::Success;
+            if (cursor.edict == found.edict)
+                return TargetCollectionResult::SearchFailed;
+            if (count >= MaxTargetMatches)
+                return TargetCollectionResult::CapacityExceeded;
             output[count++] = found;
             cursor = found;
         }
