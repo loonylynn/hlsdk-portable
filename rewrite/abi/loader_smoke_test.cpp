@@ -279,13 +279,13 @@ int main(int argc, char** argv) {
 
     if (register_private_object(&probe_edict, &synthetic_object,
                                 &destroy_synthetic_private_object) != 1) {
-        std::cerr << "Test fixture could not register its synthetic private object\\n";
+        std::cerr << "Test fixture could not register its synthetic private object\n";
         dlclose(module);
         return 1;
     }
     if (register_private_object(&probe_edict, &synthetic_object,
                                 &destroy_synthetic_private_object) != 0) {
-        std::cerr << "Test fixture accepted duplicate private-object registration\\n";
+        std::cerr << "Test fixture accepted duplicate private-object registration\n";
         dlclose(module);
         return 1;
     }
@@ -295,7 +295,7 @@ int main(int argc, char** argv) {
     probe_edict.pvPrivateData = &unrelated_block;
     on_free(&probe_edict);
     if (g_private_object_destructor_calls != 0) {
-        std::cerr << "OnFreeEntPrivateData destroyed an object after its block changed\\n";
+        std::cerr << "OnFreeEntPrivateData destroyed an object after its block changed\n";
         dlclose(module);
         return 1;
     }
@@ -303,7 +303,7 @@ int main(int argc, char** argv) {
     ++probe_edict.serialnumber;
     on_free(&probe_edict);
     if (g_private_object_destructor_calls != 0) {
-        std::cerr << "OnFreeEntPrivateData destroyed an object with a stale serial\\n";
+        std::cerr << "OnFreeEntPrivateData destroyed an object with a stale serial\n";
         dlclose(module);
         return 1;
     }
@@ -312,13 +312,13 @@ int main(int argc, char** argv) {
     on_free(&probe_edict);
     if (g_private_object_destructor_calls != 1 ||
         g_private_object_destroyed_value != 8675309) {
-        std::cerr << "OnFreeEntPrivateData did not invoke the registered destructor\\n";
+        std::cerr << "OnFreeEntPrivateData did not invoke the registered destructor\n";
         dlclose(module);
         return 1;
     }
     on_free(&probe_edict);
     if (g_private_object_destructor_calls != 1) {
-        std::cerr << "OnFreeEntPrivateData invoked the destructor more than once\\n";
+        std::cerr << "OnFreeEntPrivateData invoked the destructor more than once\n";
         dlclose(module);
         return 1;
     }
@@ -327,11 +327,11 @@ int main(int argc, char** argv) {
     abi::EdictE4C85F3 empty_private_data_edict{};
     on_free(&empty_private_data_edict);
     if (g_private_object_destructor_calls != 1) {
-        std::cerr << "OnFreeEntPrivateData mishandled null entity/private-data inputs\\n";
+        std::cerr << "OnFreeEntPrivateData mishandled null entity/private-data inputs\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK OnFreeEntPrivateData routes through the module-owned registry and destroys once\\n";
+    std::cout << "OK OnFreeEntPrivateData routes through the module-owned registry and destroys once\n";
 
     std::memset(&new_callbacks, 0xA5, sizeof(new_callbacks));
     new_version = 999;
