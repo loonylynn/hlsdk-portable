@@ -504,3 +504,38 @@ handlers, including null-other acceptance and invalid-other rejection.
 The CTest suite now contains twelve cases. These are synthetic engine tests;
 they do not constitute live Xash gameplay validation or implement individual
 Half-Life entity behavior.
+
+
+## Pass B.16 — entity target relationships and killtarget dispatch
+
+The runtime now supports bounded target firing using the pinned Xash
+`FindEntityByString` engine service. The engine owns the standard
+`entvars.target` and `entvars.targetname` string handles. The replacement
+uses those fields directly rather than maintaining a duplicate targetname
+index.
+
+Because `killtarget` is map metadata rather than an `entvars` member, the
+runtime converts its captured KeyValue text to an engine string handle during
+Spawn and retains that handle in a fixed-capacity, edict/serial-keyed registry.
+The temporary KeyValue record is still cleared after Spawn.
+
+Target firing snapshots both the killtarget and targetname match sets before
+changing the entity list. It removes killtarget matches first, then dispatches
+the target-use callback to each still-live target. The new callback receives
+separate target, activator and caller handles plus use type and value. Callback
+and context are copied before entry; each subsequent target handle is checked
+again, so a callback may synchronously remove itself, the caller, the
+activator, or another target without invalidating the remaining snapshot.
+
+The new `hlsdk_rewrite_entity_targets` test uses a fake engine table to verify
+map killtarget capture and cleanup, multiple targetname matches, killtarget
+removal-before-use, correct activator/caller/use arguments, stale source
+rejection, and synchronous self/other removal during target dispatch.
+
+The suite now contains thirteen CTest cases. These are fake-engine tests, not
+live map-loading tests. The initial implementation is deliberately bounded:
+the default runtime relationship capacity follows the pending KeyValue entity
+capacity, and each target/killtarget search snapshots at most 128 matches.
+Those are fixture defaults, not final production map limits. Delayed targets,
+threaded dispatch, save/restore of target metadata, and a recursion/cycle
+policy are not implemented by this pass.
