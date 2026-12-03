@@ -1,0 +1,235 @@
+#pragma once
+
+#include "abi/entity_lifecycle.hpp"
+#include "abi/server_api.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+namespace hlsdk_rewrite::abi {
+
+enum class EntityKeyValueCaptureResultE4C85F3 {
+    Captured,
+    UpdatedDuplicate,
+    InvalidEntity,
+    InvalidInput,
+    InvalidClassname,
+    InvalidKey,
+    ClassnameTooLong,
+    KeyTooLong,
+    ValueTooLong,
+    ClassnameMismatch,
+    EntityCapacityExceeded,
+    PropertyCapacityExceeded
+};
+
+// Bounded, allocation-free map property collector. The engine retains
+// ownership of the edict; this store only keeps copied text until Spawn has
+// consumed it or the runtime is shut down.
+template <std::size_t EntityCapacity, std::size_t PropertiesPerEntity,
+          std::size_t MaxClassnameLength = 64,
+          std::size_t MaxKeyLength = 64,
+          std::size_t MaxValueLength = 256>
+class EntityKeyValueStoreE4C85F3 final {
+    static_assert(EntityCapacity > 0, "KeyValue entity capacity must be non-zero.");
+    static_assert(PropertiesPerEntity > 0,
+                  "Each entity must have at least one property slot.");
+    static_assert(MaxClassnameLength > 1 && MaxKeyLength > 1 &&
+                  MaxValueLength > 0,
+                  "String buffers must have room for the required text.");
+
+public:
+    using CaptureResult = EntityKeyValueCaptureResultE4C85F3;
+
+    CaptureResult capture(EntityHandleE4C85F3 handle,
+                          const KeyValueDataE4C85F3& data,
+                          const EntityLifecycleE4C85F3& lifecycle) noexcept {
+        if (!lifecycle.resolve(handle)) return CaptureResult::InvalidEntity;
+        if (!data.szClassName || !data.szKeyName || !data.szValue)
+            return CaptureResult::InvalidInput;
+
+        char classname[MaxClassnameLength]{};
+        char key[MaxKeyLength]{};
+        char value[MaxValueLength]{};
+
+        if (!copy_bounded(classname, data.szClassName, MaxClassnameLength))
+            return data.szClassName[0] == '\0'
+                ? CaptureResult::InvalidClassname
+                : CaptureResult::ClassnameTooLong;
+        if (classname[0] == '\0') return CaptureResult::InvalidClassname;
+
+        if (!copy_bounded(key, data.szKeyName, MaxKeyLength))
+            return data.szKeyName[0] == '\0'
+                ? CaptureResult::InvalidKey
+                : CaptureResult::KeyTooLong;
+        if (key[0] == '\0') return CaptureResult::InvalidKey;
+
+        if (!copy_bounded(value, data.szValue, MaxValueLength))
+            return CaptureResult::ValueTooLong;
+
+        Slot* slot = find(handle);
+        if (slot && std::strcmp(slot->classname, classname) != 0)
+            return CaptureResult::ClassnameMismatch;
+
+        if (!slot) {
+            slot = first_available();
+            if (!slot) return CaptureResult::EntityCapacityExceeded;
+        }
+
+        if (slot->active) {
+            for (std::size_t i = 0; i < slot->property_count; ++i) {
+                Property& property = slot->properties[i];
+                if (std::strcmp(property.key, key) == 0) {
+                    // GoldSrc-style map parsing can supply the same key more
+                    // than once. Preserve deterministic last-value-wins
+                    // semantics without consuming another property slot.
+                    copy_text(property.value, value);
+                    return CaptureResult::UpdatedDuplicate;
+                }
+            }
+            if (slot->property_count >= PropertiesPerEntity)
+                return CaptureResult::PropertyCapacityExceeded;
+        }
+
+        if (!slot->active) {
+            slot->edict = handle.edict;
+            slot->serial = handle.serial;
+            copy_text(slot->classname, classname);
+            slot->property_count = 0;
+            slot->active = true;
+        }
+
+        Property& property = slot->properties[slot->property_count++];
+        copy_text(property.key, key);
+        copy_text(property.value, value);
+        return CaptureResult::Captured;
+    }
+
+    bool get(EntityHandleE4C85F3 handle, const char* key,
+             const char*& value) const noexcept {
+        value = nullptr;
+        if (!key || key[0] == '\0') return false;
+        const Slot* slot = find(handle);
+        if (!slot) return false;
+        for (std::size_t i = 0; i < slot->property_count; ++i) {
+            const Property& property = slot->properties[i];
+            if (std::strcmp(property.key, key) == 0) {
+                value = property.value;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    const char* classname(EntityHandleE4C85F3 handle) const noexcept {
+        const Slot* slot = find(handle);
+        return slot ? slot->classname : nullptr;
+    }
+
+    std::size_t property_count(EntityHandleE4C85F3 handle) const noexcept {
+        const Slot* slot = find(handle);
+        return slot ? slot->property_count : 0;
+    }
+
+    bool contains(EntityHandleE4C85F3 handle) const noexcept {
+        return find(handle) != nullptr;
+    }
+
+    bool clear(EntityHandleE4C85F3 handle) noexcept {
+        Slot* slot = find(handle);
+        if (!slot) return false;
+        *slot = {};
+        return true;
+    }
+
+    // Called on entity retirement even if that edict never acquired private
+    // data, so pending map properties cannot outlive an engine edict slot.
+    bool clear_edict(const EdictE4C85F3* edict) noexcept {
+        if (!edict) return false;
+        for (auto& slot : slots_) {
+            if (slot.active && slot.edict == edict) {
+                slot = {};
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void clear_all() noexcept {
+        for (auto& slot : slots_) slot = {};
+    }
+
+    std::size_t active_entity_count() const noexcept {
+        std::size_t count = 0;
+        for (const auto& slot : slots_) {
+            if (slot.active) ++count;
+        }
+        return count;
+    }
+
+private:
+    struct Property {
+        char key[MaxKeyLength]{};
+        char value[MaxValueLength]{};
+    };
+
+    struct Slot {
+        EdictE4C85F3* edict = nullptr;
+        std::int32_t serial = 0;
+        char classname[MaxClassnameLength]{};
+        Property properties[PropertiesPerEntity]{};
+        std::size_t property_count = 0;
+        bool active = false;
+    };
+
+    static bool copy_bounded(char* destination, const char* source,
+                             std::size_t capacity) noexcept {
+        if (!destination || !source || capacity == 0) return false;
+        std::size_t length = 0;
+        while (length < capacity && source[length] != '\0') ++length;
+        if (length >= capacity) return false;
+        std::memcpy(destination, source, length);
+        destination[length] = '\0';
+        return true;
+    }
+
+    template <std::size_t N>
+    static void copy_text(char (&destination)[N], const char* source) noexcept {
+        std::size_t length = 0;
+        while (length + 1 < N && source[length] != '\0') ++length;
+        std::memcpy(destination, source, length);
+        destination[length] = '\0';
+    }
+
+    Slot* first_available() noexcept {
+        for (auto& slot : slots_) {
+            if (!slot.active) return &slot;
+        }
+        return nullptr;
+    }
+
+    Slot* find(EntityHandleE4C85F3 handle) noexcept {
+        if (!handle.edict) return nullptr;
+        for (auto& slot : slots_) {
+            if (slot.active && slot.edict == handle.edict &&
+                slot.serial == handle.serial)
+                return &slot;
+        }
+        return nullptr;
+    }
+
+    const Slot* find(EntityHandleE4C85F3 handle) const noexcept {
+        if (!handle.edict) return nullptr;
+        for (const auto& slot : slots_) {
+            if (slot.active && slot.edict == handle.edict &&
+                slot.serial == handle.serial)
+                return &slot;
+        }
+        return nullptr;
+    }
+
+    Slot slots_[EntityCapacity]{};
+};
+
+} // namespace hlsdk_rewrite::abi
