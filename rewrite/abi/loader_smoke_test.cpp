@@ -263,7 +263,7 @@ int main(int argc, char** argv) {
     int entity_context = 2468;
     if (register_entity_class("test_spawn_entity", &fake_entity_construct,
                               &fake_entity_spawn, &entity_context) != 1) {
-        std::cerr << "Test fixture could not register a classname callback pair\\n";
+        std::cerr << "Test fixture could not register a classname callback pair\n";
         dlclose(module);
         return 1;
     }
@@ -276,32 +276,32 @@ int main(int argc, char** argv) {
     if (dispatch_spawn(&spawn_edict) != 1 ||
         g_spawn_construct_calls != 1 || g_spawn_calls != 1 ||
         g_spawn_context_seen != 2468) {
-        std::cerr << "DispatchSpawn did not route classname -> construct -> spawn\\n";
+        std::cerr << "DispatchSpawn did not route classname -> construct -> spawn\n";
         dlclose(module);
         return 1;
     }
     g_spawn_classname = "unregistered_class";
     if (dispatch_spawn(&spawn_edict) != 0 ||
         g_spawn_construct_calls != 1 || g_spawn_calls != 1) {
-        std::cerr << "DispatchSpawn did not safely reject an unknown classname\\n";
+        std::cerr << "DispatchSpawn did not safely reject an unknown classname\n";
         dlclose(module);
         return 1;
     }
     g_spawn_classname = "test_spawn_entity";
     g_spawn_construct_ok = false;
     if (dispatch_spawn(&spawn_edict) != 0 || g_spawn_calls != 1) {
-        std::cerr << "DispatchSpawn invoked Spawn after construction failure\\n";
+        std::cerr << "DispatchSpawn invoked Spawn after construction failure\n";
         dlclose(module);
         return 1;
     }
     g_spawn_construct_ok = true;
     spawn_edict.free = 1;
     if (dispatch_spawn(&spawn_edict) != 0 || g_spawn_construct_calls != 2) {
-        std::cerr << "DispatchSpawn allowed a freed edict to reach class callbacks\\n";
+        std::cerr << "DispatchSpawn allowed a freed edict to reach class callbacks\n";
         dlclose(module);
         return 1;
     }
-    std::cout << "OK DLL_FUNCTIONS DispatchSpawn resolves classname and dispatches construct then spawn; unknown/freed entities fail closed\\n";
+    std::cout << "OK DLL_FUNCTIONS DispatchSpawn resolves classname and dispatches construct then spawn; unknown/freed entities fail closed\n";
 
     std::memset(&callbacks, 0xA5, sizeof(callbacks));
     if (get_legacy(&callbacks, 140) != 1 ||
