@@ -63,7 +63,7 @@ int main() {
     if (registry.register_class(g_classname, &construct_entity, &spawn_entity, &context) ||
         registry.register_class("", &construct_entity, &spawn_entity, &context) ||
         registry.register_class("missing_callback", nullptr, &spawn_entity, &context) ||
-        registry.register_class("too_long_classname_for_this_registry", &construct_entity,
+        registry.register_class("too_long_classname_for_this_registry_because_it_exceeds_sixty_four_characters_total", &construct_entity,
                                 &spawn_entity, &context))
         return fail("registry accepted duplicate or invalid class metadata") ? 0 : 1;
 
