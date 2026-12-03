@@ -133,3 +133,38 @@ the test module into the active game directory.
 - Client module ABI changes.
 
 Those systems come only after the service bridge and lifecycle tests pass.
+
+
+## Private C++ object destructor registry
+
+The isolated implementation in `abi/private_object_registry.hpp` associates
+one root C++ object with an engine-owned private-data block using the triple
+(entity-slot pointer, serial number, private-data pointer). It uses fixed
+caller-selected capacity and performs no heap allocation.
+
+Registration is accepted only while the handle resolves to a live entity and
+the edict's current `pvPrivateData` is exactly the supplied block. Duplicate
+registrations for an entity, block, or object are rejected. A registration
+contains a non-throwing destructor function pointer.
+
+The `OnFreeEntPrivateData` adapter calls
+`PrivateObjectRegistryE4C85F3::on_free_ent_private_data`. The registry
+matches the entity pointer, current serial number, and still-attached private
+block. It retires the registration before invoking the destructor, preventing
+a repeated or re-entrant callback from destroying the same object twice.
+It deliberately does not reject `edict->free`: Xash may call
+`SV_FreePrivateData` while reinitializing a slot that was already marked
+free. The serial and private-block identity remain the relevant checks.
+
+`destroy_now` supports explicit early destruction. It also retires the
+registration before calling the destructor, so the later engine callback is
+a no-op for that object. It does not release or modify the private-data block.
+
+The registry does not construct objects, allocate private data, free private
+data, or own entity slots. Object construction must happen only after a
+successful engine allocation and before registration. The caller must ensure
+that the registered object is a live object whose destructor is valid and
+that all subobjects are destroyed by its root destructor. A future module
+entrypoint must own the registry for the entire interval in which the engine
+can invoke callbacks and must route its actual `OnFreeEntPrivateData`
+function through that registry.
