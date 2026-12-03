@@ -185,7 +185,8 @@ int main() {
 
     const auto source = runtime.lifecycle().capture(&g_edicts[1]);
     const auto activator = runtime.lifecycle().capture(&g_edicts[6]);
-    if (runtime.key_values().get(source, "killtarget", *reinterpret_cast<const char**>(&g_strings[0])))
+    const char* stale_killtarget_text = nullptr;
+    if (runtime.key_values().get(source, "killtarget", stale_killtarget_text))
         return fail("temporary killtarget text survived Spawn cleanup") ? 0 : 1;
 
     const auto first = runtime.fire_targets(
