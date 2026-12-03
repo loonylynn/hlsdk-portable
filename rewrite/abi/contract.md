@@ -130,3 +130,13 @@ registry invokes a registered non-throwing destructor once, retires the
 record before calling user code, and never frees engine memory. A later
 production module entrypoint must own and route the callback through a
 long-lived registry instance before C++ objects are placed in private data.
+
+
+## Typed entity-root construction
+
+The independently authored `abi/entity_object_factory.hpp` provides a
+narrow, type-specific placement-construction helper. It uses engine allocation
+and release callbacks, validates the live entity handle and exact private-data
+association, and registers a non-throwing root destructor. It never owns the
+engine block or edict. This primitive is not yet a full entity class registry,
+map spawn system, or gameplay runtime.
