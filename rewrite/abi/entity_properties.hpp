@@ -147,6 +147,66 @@ public:
         return EntityPropertyParseResultE4C85F3::Parsed;
     }
 
+    // Text-level parsers are also available to class callbacks when they
+    // convert a schema's textual default into their own typed state.
+    static EntityPropertyParseResultE4C85F3 parse_integer_text(
+        const char* text, int& output) noexcept {
+        if (!text || !*text)
+            return EntityPropertyParseResultE4C85F3::InvalidInteger;
+        errno = 0;
+        char* end = nullptr;
+        const long parsed = std::strtol(text, &end, 10);
+        if (end == text || errno == ERANGE ||
+            parsed < std::numeric_limits<int>::min() ||
+            parsed > std::numeric_limits<int>::max() || !only_space(end))
+            return EntityPropertyParseResultE4C85F3::InvalidInteger;
+        output = static_cast<int>(parsed);
+        return EntityPropertyParseResultE4C85F3::Parsed;
+    }
+
+    static EntityPropertyParseResultE4C85F3 parse_float_text(
+        const char* text, float& output) noexcept {
+        if (!text) return EntityPropertyParseResultE4C85F3::InvalidFloat;
+        float parsed = 0.0f;
+        if (!parse_float_token(text, parsed))
+            return EntityPropertyParseResultE4C85F3::InvalidFloat;
+        output = parsed;
+        return EntityPropertyParseResultE4C85F3::Parsed;
+    }
+
+    static EntityPropertyParseResultE4C85F3 parse_boolean_text(
+        const char* text, bool& output) noexcept {
+        if (equals_ascii_case(text, "1") || equals_ascii_case(text, "true")) {
+            output = true;
+            return EntityPropertyParseResultE4C85F3::Parsed;
+        }
+        if (equals_ascii_case(text, "0") || equals_ascii_case(text, "false")) {
+            output = false;
+            return EntityPropertyParseResultE4C85F3::Parsed;
+        }
+        return EntityPropertyParseResultE4C85F3::InvalidBoolean;
+    }
+
+    static EntityPropertyParseResultE4C85F3 parse_vector3_text(
+        const char* text, float (&output)[3]) noexcept {
+        if (!text) return EntityPropertyParseResultE4C85F3::InvalidVector;
+        float parsed[3]{};
+        const char* cursor = skip_space(text);
+        for (int i = 0; i < 3; ++i) {
+            if (!parse_float_token(cursor, parsed[i], &cursor))
+                return EntityPropertyParseResultE4C85F3::InvalidVector;
+            if (i != 2) {
+                if (*cursor == '\0' || !is_space(*cursor))
+                    return EntityPropertyParseResultE4C85F3::InvalidVector;
+                cursor = skip_space(cursor);
+            }
+        }
+        if (!only_space(cursor))
+            return EntityPropertyParseResultE4C85F3::InvalidVector;
+        for (int i = 0; i < 3; ++i) output[i] = parsed[i];
+        return EntityPropertyParseResultE4C85F3::Parsed;
+    }
+
     static EntityPropertyParseResultE4C85F3 validate_value(
         EntityPropertyTypeE4C85F3 type, const char* text) noexcept {
         if (!text) return EntityPropertyParseResultE4C85F3::InvalidInput;
