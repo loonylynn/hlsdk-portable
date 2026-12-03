@@ -255,3 +255,31 @@ duplicate registration rejection, block and serial mismatch rejection,
 exactly-once destructor dispatch, and harmless null/unmatched callbacks.
 This validates the fixture's module-owned registry lifetime and callback route,
 not live Xash loading or production registry capacity.
+
+
+## Pass B.7 — typed C++ entity-root construction
+
+`abi/entity_object_factory.hpp` adds a type-specific construction/access
+helper over the engine lifecycle bridge and private-object registry. Its fake
+engine test verifies:
+
+- Allocation uses the engine service and requests exactly `sizeof(T)`.
+- Construction occurs only when the edict has no existing private-data block
+  and the engine release service is available.
+- The root object is placement-constructed at the beginning of the engine
+  block and can be retrieved only through a live matching handle and registry
+  entry.
+- Explicit release destroys the object once before the engine frees the block.
+- An engine-driven private-data release reaches the registry callback and
+  destroys the root once.
+- Stale handles, foreign private data, and missing release services are
+  rejected without allocating a replacement block.
+
+The initial helper requires `noexcept` constructors/destructors and supports
+types aligned no more strictly than `std::max_align_t`. It does not create
+entity slots, own engine memory, or implement classname registration/map
+spawn dispatch.
+
+Reconfigure, build and run all isolated tests after pulling the change. The
+new expected test is `hlsdk_rewrite_entity_object_factory`. Do not install
+the test module or any artifact into the active game directory.
