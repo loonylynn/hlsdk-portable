@@ -479,3 +479,28 @@ The suite now contains eleven CTest cases. These tests validate the generic
 parser/schema mechanism only; they do not establish authoritative schemas or
 default values for every Half-Life classname, nor do they validate live Xash
 map loading.
+
+
+## Pass B.15 — entity Think, Use, Touch and Blocked dispatch
+
+The class registry now stores optional non-throwing Think, Use, Touch and
+Blocked callbacks alongside construct/Spawn handlers. The runtime routes the
+four server events by live entity/serial handle and registered classname.
+Pair callbacks receive both handles; a null `other` pointer is represented by
+an empty handle, while a non-null freed or stale other entity fails closed.
+
+The dispatch layer copies its callback and context before invoking user code.
+It does not access the entity, other participant or class registry entry after
+the callback returns, so a callback may synchronously remove either edict.
+Callbacks have `noexcept` function types and must not throw across the module
+ABI.
+
+The unit test covers event dispatch, absent callbacks, pre-initialization,
+invalid/stale participant handles, callback arguments, and synchronous
+self/other removal. The dlopen loader test verifies that the actual v140
+`DLL_FUNCTIONS` slots 2–5 are populated and call through to the module-owned
+handlers, including null-other acceptance and invalid-other rejection.
+
+The CTest suite now contains twelve cases. These are synthetic engine tests;
+they do not constitute live Xash gameplay validation or implement individual
+Half-Life entity behavior.
