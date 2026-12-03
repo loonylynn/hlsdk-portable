@@ -222,7 +222,12 @@ private:
     }
 
     Slot* find(EntityHandleE4C85F3 handle) noexcept {
-        if (!handle.edict) return nullptr;
+        // Stored identity is useful only if every lookup also validates the
+        // edict's current identity. It may have been freed or reused since the
+        // caller captured this handle.
+        if (!handle.edict || handle.edict->free != 0 ||
+            handle.edict->serialnumber != handle.serial)
+            return nullptr;
         for (auto& slot : slots_) {
             if (slot.active && slot.edict == handle.edict &&
                 slot.serial == handle.serial)
@@ -232,7 +237,9 @@ private:
     }
 
     const Slot* find(EntityHandleE4C85F3 handle) const noexcept {
-        if (!handle.edict) return nullptr;
+        if (!handle.edict || handle.edict->free != 0 ||
+            handle.edict->serialnumber != handle.serial)
+            return nullptr;
         for (const auto& slot : slots_) {
             if (slot.active && slot.edict == handle.edict &&
                 slot.serial == handle.serial)
