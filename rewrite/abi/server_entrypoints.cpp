@@ -168,6 +168,6 @@ int HLSDK_ABI_RegisterEntityClassForTest(
     hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback construct,
     hlsdk_rewrite::abi::EntityClassRegistryE4C85F3<64>::Callback spawn,
     void* context) noexcept {
-    return hlsdk_rewrite::abi::g_entity_classes.register_class(
+    return g_entity_classes.register_class(
         classname, construct, spawn, context) ? 1 : 0;
 }
