@@ -72,8 +72,20 @@ reference files. Its sizes and offsets are recorded in
 for the 31-field global record and 123-field entity-variable record, plus the
 nine top-level entity-slot members.
 
-This first pass calculates the expected layout from the pinned declarations
-and the Linux i386 data model. It is not yet a compiler-generated comparison
-against the reference engine headers. A separate audit-only translation unit
-must be compiled against the exact local Xash3D commit before live engine use.
-That comparison is a verification step, not a dependency of the rewrite.
+The independently authored layout declarations were compared successfully
+against the compiler-generated Xash3D layouts from the user's local checkout
+at commit `7fdbf25a2dcc2ab31b2530347a907976912f803c`. The original audit
+baseline was `e4c85f34cbfabaecefe7b8564015621b4decd001`; the relevant
+reference headers have identical Git blob IDs at both commits, including
+`engine/eiface.h`, `engine/progdefs.h`, `engine/edict.h`,
+`common/const.h`, `common/xash3d_types.h`, and `common/port.h`.
+
+The audit-only translation unit was generated outside the repository and
+compiled for Linux i386 with `-m32 -std=c++17 -fsyntax-only`. Its 167
+field-offset checks and record size/alignment assertions passed. The
+restricted reference headers remain external audit inputs, not rewrite
+dependencies.
+
+This confirms the audited data-layout surface only. It does not validate
+every callable engine function signature, runtime semantics, entity lifecycle
+behavior, or the complete live-engine ABI.
