@@ -305,3 +305,11 @@ separate requirement.
 Class callback contexts remain non-owning and must outlive their registered
 classes. The 4096-object and 64-class capacities in the probe module are
 test-fixture values, not finalized production limits.
+On the pinned Xash3D revision `7fdbf25a2dcc2ab31b2530347a907976912f803c`,
+the unload path in `SV_UnloadProgs` calls `SV_DeactivateServer` before
+`pfnGameShutdown`. `SV_DeactivateServer` calls `SV_FreeEdicts`, which
+iterates live edicts and calls `SV_FreeEdict`; that path calls
+`SV_FreePrivateData`, which invokes `pfnOnFreeEntPrivateData` before releasing
+the private block. This source ordering supports the runtime's expectation
+that registered objects have received OnFree before GameShutdown on this
+pinned engine revision. It must be re-audited if the engine revision changes.
