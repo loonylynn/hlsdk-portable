@@ -539,3 +539,20 @@ capacity, and each target/killtarget search snapshots at most 128 matches.
 Those are fixture defaults, not final production map limits. Delayed targets,
 threaded dispatch, save/restore of target metadata, and a recursion/cycle
 policy are not implemented by this pass.
+
+
+### B.16 local i386 verification
+
+The user pulled commit `3bf93dd0383cb293ea7058e1626c922fa961f01e`,
+reconfigured the existing `/tmp/hlsdk-rewrite-abi-i386` build, completed
+the full verbose build successfully, and ran CTest on the local Debian i386
+toolchain. All thirteen registered tests passed, including
+`hlsdk_rewrite_entity_targets`:
+
+```text
+100% tests passed, 0 tests failed out of 13
+Total Test time (real) = 0.11 sec
+```
+
+This confirms the isolated synthetic test suite on the user's machine. It
+does not constitute a live Xash map-load or gameplay test.
