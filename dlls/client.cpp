@@ -1266,10 +1266,6 @@ int AddToFullPack( struct entity_state_s *state, int e, edict_t *ent, edict_t *h
 	state->skin = ent->v.skin;
 	state->effects = ent->v.effects;
 
-	// Carry an explicit shadow-caster opt-in to the renderer for NPCs.
-	// Use FL_MONSTER here rather than inferring NPC identity from movement.
-	if( !player && ( ent->v.flags & FL_MONSTER ))
-		state->effects |= EF_SHADOWCASTER;
 
 	// This non-player entity is being moved by the game .dll and not the physics simulation system
 	//  make sure that we interpolate it's position on the client if it moves
