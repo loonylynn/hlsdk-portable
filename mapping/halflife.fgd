@@ -2856,3 +2856,69 @@
 	maximum_runs(integer) : "Maximum Runs (0 for unlimited)"
 ]
 
+// -----------------------------------------------------------------------------
+// Game Instructor (single-player GoldSrc adaptation)
+// -----------------------------------------------------------------------------
+
+@PointClass base(Targetname) size(-8 -8 -8, 8 8 8) color(255 190 70) = env_instructor_hint : "Display a contextual Source-style instructor hint. Activate with the entity's Use function (On, Off, Set or Toggle)."
+[
+	hint_target(target_destination) : "Target to follow (blank = activator/player)"
+	hint_caption(string) : "Hint caption"
+	hint_activator_caption(string) : "Caption override when shown to the activator"
+	hint_binding(string) : "Input binding label"
+	hint_replace_key(string) : "Replace other hints with the same key"
+	hint_icon_onscreen(string) : "On-screen icon sprite name"
+	hint_icon_offscreen(string) : "Off-screen icon sprite name"
+	hint_timeout(float) : "Lifetime in seconds (0 = no timeout)" : 0
+	hint_range(float) : "Maximum display distance (0 = unlimited)" : 0
+	hint_icon_offset(float) : "Vertical target offset" : 0
+	hint_color(string) : "Caption RGB color (R,G,B)" : "255,255,255"
+	hint_pulseoption(choices) : "Icon pulse animation" : 0 =
+	[
+		0 : "None"
+		1 : "Slow"
+		2 : "Fast"
+		3 : "Urgent"
+	]
+	hint_alphaoption(choices) : "Icon alpha animation" : 0 =
+	[
+		0 : "None"
+		1 : "Slow"
+		2 : "Fast"
+		3 : "Urgent"
+	]
+	hint_shakeoption(choices) : "Icon shake animation" : 0 =
+	[
+		0 : "None"
+		1 : "Narrow"
+		2 : "Wide"
+	]
+	hint_static(choices) : "Draw at a fixed HUD position" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	hint_nooffscreen(choices) : "Hide the off-screen arrow" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	hint_forcecaption(choices) : "Show caption even when the target is occluded" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	hint_allow_nodraw_target(choices) : "Allow a target with EF_NODRAW" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	hint_local_player_only(choices) : "Compatibility flag (this port is single-player)" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+]
+
+@PointClass base(Targetname) size(-4 -4 -4, 4 4 4) color(100 210 150) = info_target_instructor_hint : "Named point target for env_instructor_hint. Set its targetname and reference it from hint_target."
+[]
