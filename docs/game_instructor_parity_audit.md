@@ -36,7 +36,7 @@ The audited code emits these event names to the local client:
 
 - `player_spawn`, `player_death`, `player_jump`, and `player_use`.
 - `item_pickup`, `weapon_pickup`, and `weapon_fire`.
-- `use_primaryattack`, `use_secondaryattack`, `use_reload`, and the current `instructor_primaryattack) pickup-side event.
+- `use_primaryattack`, `use_secondaryattack`, `use_reload`, and the current `instructor_primaryattack` pickup-side event.
 
 The current event payload is deliberately compact: local-player identity plus entity index/classname/targetname, one named field, a string, an integer, and a float. This is enough for the included example scripts, but it is not a drop-in replacement for Source's arbitrary named `IGameEvent` fields.
 
