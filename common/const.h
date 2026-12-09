@@ -116,7 +116,7 @@
 #define EF_FIBERCAMERA			1024	// fiber camera
 
 
-#define EF_SHADOWCASTER	(1U<<23)	// Explicitly allow this entity to cast world shadows
+
 #define EF_NOREFLECT		(1<<24)	// Entity won't reflecting in mirrors
 #define EF_REFLECTONLY		(1<<25)	// Entity will be drawing only in mirrors
 #define EF_NOWATERCSG		(1<<26)	// Do not remove sides for func_water entity
