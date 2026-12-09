@@ -1266,6 +1266,12 @@ int AddToFullPack( struct entity_state_s *state, int e, edict_t *ent, edict_t *h
 	state->skin = ent->v.skin;
 	state->effects = ent->v.effects;
 
+// Explicitly mark monster entities for the Studio-only shadow depth pass.
+// The renderer additionally requires a Studio model, so brush entities
+// and world geometry can never become shadow casters through this flag.
+if( !player && ( ent->v.flags & FL_MONSTER ))
+	state->effects |= EF_SHADOWCASTER;
+
 
 	// This non-player entity is being moved by the game .dll and not the physics simulation system
 	//  make sure that we interpolate it's position on the client if it moves
