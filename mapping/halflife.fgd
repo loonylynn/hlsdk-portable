@@ -2841,7 +2841,7 @@
 	classname_filter(string) : "Filter Entities by Classname"
 	status_filter(choices) : "Filter Entities by Status" : 1 =
 	[
-		0 : "No Filter (default)"
+		0 : "No Filter"
 		1 : "Only Living Entities"
 		2 : "Only Dead Entities"
 	]
