@@ -279,6 +279,18 @@ IMPLEMENT_SAVERESTORE( CTriggerCompare, CPointEntity )
 class CTriggerEntityIterator : public CPointEntity
 {
 public:
+	// Keep runtime defaults aligned with mapping/halflife.fgd, even when a map
+	// omits default-valued keyvalues from its entity data.
+	CTriggerEntityIterator()
+		: m_nameFilter(0),
+		  m_classnameFilter(0),
+		  m_statusFilter(1),
+		  m_triggerState(2),
+		  m_triggerAfterRun(0),
+		  m_maxRuns(0)
+	{
+	}
+
 	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value ) override;
 	void KeyValue( KeyValueData *pkvd ) override;
 
