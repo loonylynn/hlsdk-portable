@@ -281,6 +281,8 @@ public:
 class CBasePlayerWeapon : public CBasePlayerItem
 {
 public:
+
+	CBasePlayerWeapon( void );
 	virtual int		Save( CSave &save );
 	virtual int		Restore( CRestore &restore );
 
@@ -334,6 +336,18 @@ public:
 	virtual CBasePlayerItem *GetWeaponPtr( void ) { return (CBasePlayerItem *)this; };
 	float GetNextAttackDelay( float delay );
 
+	// Shared weapon overheating state. Profiles are selected per weapon ID.
+	BOOL UsesWeaponHeat( void ) const;
+	float GetWeaponHeat( void ) const;
+	BOOL IsWeaponOverheated( void ) const;
+	BOOL AddWeaponHeat( float flAmount );
+	void UpdateWeaponHeat( void );
+	void RestorePredictedWeaponHeat( float flHeat, int iOverheated );
+	float GetWeaponHeatPerShot( void ) const;
+	float GetWeaponHeatPerSecond( void ) const;
+	float GetWeaponHeatCoolingRate( void ) const;
+	float GetWeaponHeatResumeThreshold( void ) const;
+
 	float m_flPumpTime;
 	int		m_fInSpecialReload;									// Are we in the middle of a reload for the shotguns
 	float	m_flNextPrimaryAttack;								// soonest time ItemPostFrame will call PrimaryAttack
@@ -351,6 +365,10 @@ public:
 	// hle time creep vars
 	float	m_flPrevPrimaryAttack;
 	float	m_flLastFireTime;
+
+	float m_flWeaponHeat;
+	float m_flWeaponHeatLastUpdate;
+	int m_bWeaponOverheated;
 };
 
 class CBasePlayerAmmo : public CBaseEntity
