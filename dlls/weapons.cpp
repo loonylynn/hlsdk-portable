@@ -770,9 +770,9 @@ void CBasePlayerWeapon::UpdateWeaponHeat( void )
 		return;
 	}
 
-	float flElapsed = flCurrentTime - m_flWeaponHeatLastUpdate;
-	if( flElapsed > 10.0f )
-		flElapsed = 10.0f;
+	// Holstered weapons cool while inactive; apply the full elapsed interval
+	// when they are selected again rather than truncating it to a few seconds.
+	const float flElapsed = flCurrentTime - m_flWeaponHeatLastUpdate;
 
 	if( flElapsed > 0.0f && m_flWeaponHeat > 0.0f )
 	{
