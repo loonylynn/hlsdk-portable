@@ -962,13 +962,20 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pCurrent->m_flTimeWeaponIdle = pfrom->m_flTimeWeaponIdle;
 		pCurrent->pev->fuser1 = pfrom->fuser1;
 		pCurrent->pev->fuser4 = pfrom->fuser4;
-		pCurrent->m_flStartThrow = pfrom->fuser2;
-		pCurrent->m_flReleaseThrow = pfrom->fuser3;
+		if( pCurrent->UsesWeaponHeat() )
+		{
+			pCurrent->RestorePredictedWeaponHeat( pfrom->fuser2, pfrom->iuser4 );
+		}
+		else
+		{
+			pCurrent->m_flStartThrow = pfrom->fuser2;
+			pCurrent->m_flReleaseThrow = pfrom->fuser3;
+			if( pCurrent == &g_TeleportGrenade )
+				g_TeleportGrenade.m_iProjectileActive = pfrom->iuser4;
+		}
 		pCurrent->m_chargeReady = pfrom->iuser1;
 		pCurrent->m_fInAttack = pfrom->iuser2;
 		pCurrent->m_fireState = pfrom->iuser3;
-		if( pCurrent == &g_TeleportGrenade )
-			g_TeleportGrenade.m_iProjectileActive = pfrom->iuser4;
 
 		pCurrent->m_iSecondaryAmmoType = (int)from->client.vuser3[2];
 		pCurrent->m_iPrimaryAmmoType = (int)from->client.vuser4[0];
@@ -1132,13 +1139,23 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pto->m_flTimeWeaponIdle = pCurrent->m_flTimeWeaponIdle;
 		pto->fuser1 = pCurrent->pev->fuser1;
 		pto->fuser4 = pCurrent->pev->fuser4;
-		pto->fuser2 = pCurrent->m_flStartThrow;
 		pto->fuser3 = pCurrent->m_flReleaseThrow;
 		pto->iuser1 = pCurrent->m_chargeReady;
 		pto->iuser2 = pCurrent->m_fInAttack;
 		pto->iuser3 = pCurrent->m_fireState;
-		if( pCurrent == &g_TeleportGrenade )
-			pto->iuser4 = g_TeleportGrenade.m_iProjectileActive;
+		if( pCurrent->UsesWeaponHeat() )
+		{
+			pto->fuser2 = pCurrent->GetWeaponHeat();
+			pto->iuser4 = pCurrent->IsWeaponOverheated() ? 1 : 0;
+		}
+		else
+		{
+			pto->fuser2 = pCurrent->m_flStartThrow;
+			if( pCurrent == &g_TeleportGrenade )
+				pto->iuser4 = g_TeleportGrenade.m_iProjectileActive;
+			else
+				pto->iuser4 = 0;
+		}
 
 		// Decrement weapon counters, server does this at same time ( during post think, after doing everything else )
 		pto->m_flNextReload -= cmd->msec / 1000.0f;
