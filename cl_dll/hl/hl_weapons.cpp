@@ -26,6 +26,7 @@
 
 #include "usercmd.h"
 #include "entity_state.h"
+#include "cl_entity.h"
 #include "demo_api.h"
 #include "pm_defs.h"
 #include "event_api.h"
