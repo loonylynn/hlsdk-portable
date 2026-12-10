@@ -349,7 +349,8 @@ void CFrameworkWeapon::PrimaryAttack(void)
 #endif
 		context.predicting = UseDecrement() ? true : false;
 
-		behavior->PrimaryAttack(context);
+		if (behavior->PrimaryAttack(context))
+			AddWeaponHeat( GetWeaponHeatPerShot() );
 		SyncLegacyStateFromRuntime();
 		return;
 	}
@@ -369,6 +370,7 @@ void CFrameworkWeapon::PrimaryAttack(void)
 	m_pPlayer->pev->effects |= EF_MUZZLEFLASH;
 	m_pPlayer->SetAnimation(PLAYER_ATTACK1);
 	SendWeaponAnim(definition->GetFireAnimation(), UseDecrement() ? 1 : 0);
+	AddWeaponHeat( GetWeaponHeatPerShot() );
 	if (definition->GetFireSound()) EMIT_SOUND(ENT(m_pPlayer->pev), CHAN_WEAPON, definition->GetFireSound(), 1.0, ATTN_NORM);
 	m_flNextPrimaryAttack = UTIL_WeaponTimeBase() + definition->GetFireRate();
 	m_flTimeWeaponIdle = UTIL_WeaponTimeBase() + 1.0f;
