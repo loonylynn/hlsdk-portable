@@ -42,5 +42,11 @@
       "reload": 5,
       "idle": 0
     }
+  },
+  "overheating": {
+    "heat_per_shot": 9,
+    "heat_per_second": 0,
+    "cooling_rate": 20,
+    "restart_threshold": 30
   }
 }
