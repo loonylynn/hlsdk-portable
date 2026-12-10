@@ -631,7 +631,7 @@ struct weapon_heat_profile_t
 
 static const weapon_heat_profile_t g_weaponHeatProfiles[] =
 {
-	{ WEAPON_MP5, 7.0f, 0.0f, 20.0f, 30.0f }
+	{ WEAPON_MP5, 3.0f, 0.0f, 20.0f, 30.0f }
 };
 
 static const weapon_heat_profile_t *GetWeaponHeatProfile( int iWeaponId )
