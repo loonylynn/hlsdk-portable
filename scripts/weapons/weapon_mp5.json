@@ -25,5 +25,11 @@
     "view": "models/v_9mmAR.mdl",
     "world": "models/w_9mmAR.mdl",
     "player": "models/p_9mmAR.mdl"
+  },
+  "overheating": {
+    "heat_per_shot": 7,
+    "heat_per_second": 0,
+    "cooling_rate": 20,
+    "restart_threshold": 30
   }
 }
