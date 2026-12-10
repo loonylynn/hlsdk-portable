@@ -145,6 +145,8 @@ void CHgun::PrimaryAttack()
 	m_flRechargeTime = gpGlobals->time + flRechargeTimePause;
 #endif
 	m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]--;
+	AddWeaponHeat( GetWeaponHeatPerShot() );
+	AddWeaponHeat( GetWeaponHeatPerShot() );
 	
 	m_pPlayer->m_iWeaponVolume = QUIET_GUN_VOLUME;
 	m_pPlayer->m_iWeaponFlash = DIM_GUN_FLASH;

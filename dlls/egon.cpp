@@ -222,6 +222,14 @@ void CEgon::Attack( void )
 		case FIRE_CHARGE:
 		{
 			Fire( vecSrc, vecAiming );
+
+			// Frame-rate-independent beam heat; terminate the beam at the limit.
+			if( AddWeaponHeat( GetWeaponHeatPerSecond() * gpGlobals->frametime ) )
+			{
+				EndAttack();
+				break;
+			}
+
 			m_pPlayer->m_iWeaponVolume = EGON_PRIMARY_VOLUME;
 
 			if( pev->fuser1 <= UTIL_WeaponTimeBase() )

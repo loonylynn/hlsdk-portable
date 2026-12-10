@@ -23,6 +23,7 @@
 
 #include "usercmd.h"
 #include "entity_state.h"
+#include "cl_entity.h"
 #include "demo_api.h"
 #include "pm_defs.h"
 #include "event_api.h"
@@ -776,13 +777,20 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pCurrent->m_flTimeWeaponIdle = pfrom->m_flTimeWeaponIdle;
 		pCurrent->pev->fuser1 = pfrom->fuser1;
 		pCurrent->pev->fuser4 = pfrom->fuser4;
-		pCurrent->m_flStartThrow = pfrom->fuser2;
-		pCurrent->m_flReleaseThrow = pfrom->fuser3;
+		if( pCurrent->UsesWeaponHeat() && pfrom->m_iId == i )
+		{
+			pCurrent->RestorePredictedWeaponHeat( pfrom->fuser2, pfrom->iuser4 );
+		}
+		else
+		{
+			pCurrent->m_flStartThrow = pfrom->fuser2;
+			pCurrent->m_flReleaseThrow = pfrom->fuser3;
+			if( pCurrent == &g_TeleportGrenade )
+				g_TeleportGrenade.m_iProjectileActive = pfrom->iuser4;
+		}
 		pCurrent->m_chargeReady = pfrom->iuser1;
 		pCurrent->m_fInAttack = pfrom->iuser2;
 		pCurrent->m_fireState = pfrom->iuser3;
-		if( pCurrent == &g_TeleportGrenade )
-			g_TeleportGrenade.m_iProjectileActive = pfrom->iuser4;
 
 		pCurrent->m_iSecondaryAmmoType = (int)from->client.vuser3[2];
 		pCurrent->m_iPrimaryAmmoType = (int)from->client.vuser4[0];
@@ -996,13 +1004,24 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pto->m_flTimeWeaponIdle = pCurrent->m_flTimeWeaponIdle;
 		pto->fuser1 = pCurrent->pev->fuser1;
 		pto->fuser4 = pCurrent->pev->fuser4;
-		pto->fuser2 = pCurrent->m_flStartThrow;
 		pto->fuser3 = pCurrent->m_flReleaseThrow;
 		pto->iuser1 = pCurrent->m_chargeReady;
 		pto->iuser2 = pCurrent->m_fInAttack;
 		pto->iuser3 = pCurrent->m_fireState;
-		if( pCurrent == &g_TeleportGrenade )
-			pto->iuser4 = g_TeleportGrenade.m_iProjectileActive;
+		if( pCurrent->UsesWeaponHeat() )
+		{
+			pto->m_iId = i;
+			pto->fuser2 = pCurrent->GetWeaponHeat();
+			pto->iuser4 = pCurrent->IsWeaponOverheated() ? 1 : 0;
+		}
+		else
+		{
+			pto->fuser2 = pCurrent->m_flStartThrow;
+			if( pCurrent == &g_TeleportGrenade )
+				pto->iuser4 = g_TeleportGrenade.m_iProjectileActive;
+			else
+				pto->iuser4 = 0;
+		}
 
 		// Decrement weapon counters, server does this at same time ( during post think, after doing everything else )
 		pto->m_flNextReload -= cmd->msec / 1000.0f;
@@ -1103,6 +1122,52 @@ extern int g_iAuxButtons;
 extern unsigned int g_iAuxWeaponsFrom;
 extern unsigned int g_iAuxWeaponsPost;
 
+/*
+=====================
+HUD_UpdateViewModelHeat
+
+Pass the active weapon's heat to the renderer through the first-person model.
+=====================
+*/
+static void HUD_UpdateViewModelHeat( const local_state_s *state )
+{
+	struct cl_entity_s *viewModel;
+	CBasePlayerWeapon *weapon;
+	int weaponId;
+
+	viewModel = gEngfuncs.GetViewModel();
+	if( !viewModel )
+		return;
+
+	viewModel->curstate.iuser1 = 0;
+	viewModel->curstate.fuser1 = 0.0f;
+	viewModel->curstate.fuser2 = 0.0f;
+
+	if( !state )
+		return;
+
+	weaponId = state->client.m_iId;
+	if( weaponId <= 0 || weaponId >= MAX_WEAPONS )
+		return;
+
+	HUD_InitClientWeapons();
+	weapon = g_pWpns[weaponId];
+	if( !weapon || !weapon->UsesWeaponHeat() )
+		return;
+
+	if( state->weapondata[weaponId].m_iId == weaponId )
+	{
+		weapon->RestorePredictedWeaponHeat(
+			state->weapondata[weaponId].fuser2,
+			state->weapondata[weaponId].iuser4 );
+	}
+
+	// Renderer contract: 0x4854 ("HT"), heat=fuser1, resume threshold=fuser2.
+	viewModel->curstate.iuser1 = 0x4854;
+	viewModel->curstate.fuser1 = weapon->GetWeaponHeat() * 0.01f;
+	viewModel->curstate.fuser2 = weapon->GetWeaponHeatResumeThreshold() * 0.01f;
+}
+
 void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed )
 {
 	g_runfuncs = runfuncs;
@@ -1145,6 +1210,9 @@ void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s
 		to->client.velocity = to->client.velocity - forward * g_flApplyVel * 5; 
 		g_irunninggausspred = false;
 	}
+
+	// Publish predicted or server-authoritative weapon heat to the viewmodel.
+	HUD_UpdateViewModelHeat( to );
 
 	// All games can use FOV state
 	g_lastFOV = to->client.fov;

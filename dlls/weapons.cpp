@@ -419,6 +419,9 @@ TYPEDESCRIPTION	CBasePlayerWeapon::m_SaveData[] =
 	DEFINE_FIELD( CBasePlayerWeapon, m_iSecondaryAmmoType, FIELD_INTEGER ),
 	DEFINE_FIELD( CBasePlayerWeapon, m_iClip, FIELD_INTEGER ),
 	DEFINE_FIELD( CBasePlayerWeapon, m_iDefaultAmmo, FIELD_INTEGER ),
+	DEFINE_FIELD( CBasePlayerWeapon, m_flWeaponHeat, FIELD_FLOAT ),
+	DEFINE_FIELD( CBasePlayerWeapon, m_flWeaponHeatLastUpdate, FIELD_TIME ),
+	DEFINE_FIELD( CBasePlayerWeapon, m_bWeaponOverheated, FIELD_INTEGER ),
 	//DEFINE_FIELD( CBasePlayerWeapon, m_iClientClip, FIELD_INTEGER ), reset to zero on load so hud gets updated correctly
 	//DEFINE_FIELD( CBasePlayerWeapon, m_iClientWeaponState, FIELD_INTEGER ), reset to zero on load so hud gets updated correctly
 };
@@ -617,8 +620,156 @@ BOOL CanAttack( float attack_time, float curtime, BOOL isPredicted )
 	}
 }
 
+struct weapon_heat_profile_t
+{
+	int iWeaponId;
+	float flHeatPerShot;
+	float flHeatPerSecond;
+	float flCoolingRate;
+	float flRestartThreshold;
+};
+
+static const weapon_heat_profile_t g_weaponHeatProfiles[] =
+{
+	{ WEAPON_GLOCK,      8.0f,  0.0f, 20.0f, 30.0f },
+	{ WEAPON_PYTHON,    28.0f,  0.0f, 12.0f, 30.0f },
+	{ WEAPON_MP5,        7.0f,  0.0f, 20.0f, 30.0f },
+	{ WEAPON_SHOTGUN,   28.0f,  0.0f, 10.0f, 30.0f },
+	{ WEAPON_GAUSS,     16.0f,  0.0f, 20.0f, 30.0f },
+	{ WEAPON_EGON,       0.0f, 42.0f, 18.0f, 30.0f },
+	{ WEAPON_HORNETGUN, 18.0f,  0.0f, 10.0f, 30.0f }
+};
+
+static const weapon_heat_profile_t *GetWeaponHeatProfile( int iWeaponId )
+{
+	int i;
+	for( i = 0; i < (int)( sizeof( g_weaponHeatProfiles ) / sizeof( g_weaponHeatProfiles[0] ) ); i++ )
+	{
+		if( g_weaponHeatProfiles[i].iWeaponId == iWeaponId )
+			return &g_weaponHeatProfiles[i];
+	}
+	return NULL;
+}
+
+CBasePlayerWeapon::CBasePlayerWeapon( void )
+	: m_flWeaponHeat( 0.0f ),
+	  m_flWeaponHeatLastUpdate( 0.0f ),
+	  m_bWeaponOverheated( FALSE )
+{
+}
+
+BOOL CBasePlayerWeapon::UsesWeaponHeat( void ) const
+{
+	const weapon_heat_profile_t *pProfile = GetWeaponHeatProfile( m_iId );
+	return pProfile && ( pProfile->flHeatPerShot > 0.0f || pProfile->flHeatPerSecond > 0.0f );
+}
+
+float CBasePlayerWeapon::GetWeaponHeatPerShot( void ) const
+{
+	const weapon_heat_profile_t *pProfile = GetWeaponHeatProfile( m_iId );
+	return pProfile ? pProfile->flHeatPerShot : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatPerSecond( void ) const
+{
+	const weapon_heat_profile_t *pProfile = GetWeaponHeatProfile( m_iId );
+	return pProfile ? pProfile->flHeatPerSecond : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatCoolingRate( void ) const
+{
+	const weapon_heat_profile_t *pProfile = GetWeaponHeatProfile( m_iId );
+	return pProfile ? pProfile->flCoolingRate : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatResumeThreshold( void ) const
+{
+	const weapon_heat_profile_t *pProfile = GetWeaponHeatProfile( m_iId );
+	return pProfile ? pProfile->flRestartThreshold : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeat( void ) const
+{
+	return m_flWeaponHeat;
+}
+
+BOOL CBasePlayerWeapon::IsWeaponOverheated( void ) const
+{
+	return m_bWeaponOverheated ? TRUE : FALSE;
+}
+
+void CBasePlayerWeapon::UpdateWeaponHeat( void )
+{
+	const weapon_heat_profile_t *pProfile = GetWeaponHeatProfile( m_iId );
+	float flCurrentTime;
+	float flElapsed;
+
+	if( !pProfile || !gpGlobals )
+		return;
+
+	flCurrentTime = gpGlobals->time;
+	if( m_flWeaponHeatLastUpdate <= 0.0f || flCurrentTime < m_flWeaponHeatLastUpdate )
+	{
+		m_flWeaponHeatLastUpdate = flCurrentTime;
+		return;
+	}
+
+	flElapsed = flCurrentTime - m_flWeaponHeatLastUpdate;
+	if( flElapsed > 0.0f && m_flWeaponHeat > 0.0f )
+	{
+		m_flWeaponHeat -= pProfile->flCoolingRate * flElapsed;
+		if( m_flWeaponHeat < 0.0f )
+			m_flWeaponHeat = 0.0f;
+	}
+
+	m_flWeaponHeatLastUpdate = flCurrentTime;
+	if( m_bWeaponOverheated && m_flWeaponHeat <= pProfile->flRestartThreshold )
+		m_bWeaponOverheated = FALSE;
+}
+
+BOOL CBasePlayerWeapon::AddWeaponHeat( float flAmount )
+{
+	if( !UsesWeaponHeat() || flAmount <= 0.0f || !gpGlobals )
+		return FALSE;
+
+	UpdateWeaponHeat();
+	if( m_bWeaponOverheated )
+		return FALSE;
+
+	m_flWeaponHeat += flAmount;
+	if( m_flWeaponHeat > 100.0f )
+		m_flWeaponHeat = 100.0f;
+
+	m_flWeaponHeatLastUpdate = gpGlobals->time;
+	if( m_flWeaponHeat >= 100.0f )
+	{
+		m_bWeaponOverheated = TRUE;
+		ResetEmptySound();
+		PlayEmptySound();
+		return TRUE;
+	}
+	return FALSE;
+}
+
+void CBasePlayerWeapon::RestorePredictedWeaponHeat( float flHeat, int iOverheated )
+{
+	if( !UsesWeaponHeat() )
+		return;
+	if( flHeat < 0.0f )
+		flHeat = 0.0f;
+	else if( flHeat > 100.0f )
+		flHeat = 100.0f;
+	m_flWeaponHeat = flHeat;
+	m_bWeaponOverheated = iOverheated ? TRUE : FALSE;
+	m_flWeaponHeatLastUpdate = gpGlobals ? gpGlobals->time : 0.0f;
+}
+
 void CBasePlayerWeapon::ItemPostFrame( void )
 {
+	UpdateWeaponHeat();
+	if( IsWeaponOverheated() )
+		m_fFireOnEmpty = FALSE;
+
 	if( ( m_fInReload ) && ( m_pPlayer->m_flNextAttack <= UTIL_WeaponTimeBase() ) )
 	{
 		// complete the reload. 
@@ -638,7 +789,7 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 		m_flLastFireTime = 0.0f;
 	}
 
-	if( ( m_pPlayer->pev->button & IN_ATTACK2 ) && CanAttack( m_flNextSecondaryAttack, gpGlobals->time, UseDecrement() ) )
+	if( ( m_pPlayer->pev->button & IN_ATTACK2 ) && !IsWeaponOverheated() && CanAttack( m_flNextSecondaryAttack, gpGlobals->time, UseDecrement() ) )
 	{
 		bool bHasAmmo = false;
 		if( pszAmmo2() )
@@ -665,7 +816,7 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 			m_pPlayer->FireInstructorEvent( "weapon_fire", this, "mode", "secondary", m_iId, 0.0f );
 		m_pPlayer->pev->button &= ~IN_ATTACK2;
 	}
-	else if( ( m_pPlayer->pev->button & IN_ATTACK ) && CanAttack( m_flNextPrimaryAttack, gpGlobals->time, UseDecrement() ) )
+	else if( ( m_pPlayer->pev->button & IN_ATTACK ) && !IsWeaponOverheated() && CanAttack( m_flNextPrimaryAttack, gpGlobals->time, UseDecrement() ) )
 	{
 		bool bHasAmmo = !pszAmmo1();
 		if( pszAmmo1() )
