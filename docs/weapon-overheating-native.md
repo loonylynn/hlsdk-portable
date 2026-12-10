@@ -6,7 +6,7 @@ This implementation adds overheating only to the MP5's primary firearm.
 
 - Heat is stored per MP5 instance on `CBasePlayerWeapon`, clamped to 0–100.
 - The profile is a compile-time entry keyed only to the stock `WEAPON_MP5` ID.
-- Each successful MP5 primary shot adds 7 heat.
+- Each successful MP5 primary shot adds 3 heat.
 - The MP5 cools at 20 heat units per second.
 - At 100 heat, MP5 primary fire is locked out. It resumes when heat cools to 30.
 - The MP5's secondary teleport-grenade launch does not add heat and remains unchanged.
