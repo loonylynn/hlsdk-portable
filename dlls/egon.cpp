@@ -217,6 +217,13 @@ void CEgon::Attack( void )
 			Fire( vecSrc, vecAiming );
 			m_pPlayer->m_iWeaponVolume = EGON_PRIMARY_VOLUME;
 
+			// Continuous beam use heats the emitter over time, not per frame count.
+			if( AddWeaponHeat( GetWeaponHeatPerSecond() * gpGlobals->frametime ) )
+			{
+				EndAttack();
+				break;
+			}
+
 			if( pev->fuser1 <= UTIL_WeaponTimeBase() )
 			{
 				PLAYBACK_EVENT_FULL( flags, m_pPlayer->edict(), m_usEgonFire, 0.0f, g_vecZero, g_vecZero, 0.0f, 0.0f, 0, m_fireMode, 0, 0 );
