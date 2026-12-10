@@ -338,41 +338,30 @@ BOOL CBasePlayerWeapon::UsesWeaponHeat( void ) const
 
 float CBasePlayerWeapon::GetWeaponHeatPerShot( void ) const
 {
-	switch( m_iId )
-	{
-	case WEAPON_GLOCK: return 3.0f;
-	case WEAPON_PYTHON: return 18.0f;
-	case WEAPON_MP5: return 7.0f;
-	case WEAPON_SHOTGUN: return 14.0f;
-	case WEAPON_GAUSS: return 16.0f;
-	case WEAPON_HORNETGUN: return 8.0f;
-	default: return 0.0f;
-	}
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatPerShot() : 0.0f;
 }
 
 float CBasePlayerWeapon::GetWeaponHeatPerSecond( void ) const
 {
-	return m_iId == WEAPON_EGON ? 42.0f : 0.0f;
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatPerSecond() : 0.0f;
 }
 
 float CBasePlayerWeapon::GetWeaponHeatCoolingRate( void ) const
 {
-	switch( m_iId )
-	{
-	case WEAPON_GLOCK: return 20.0f;
-	case WEAPON_PYTHON: return 18.0f;
-	case WEAPON_MP5: return 20.0f;
-	case WEAPON_SHOTGUN: return 18.0f;
-	case WEAPON_GAUSS: return 20.0f;
-	case WEAPON_EGON: return 18.0f;
-	case WEAPON_HORNETGUN: return 18.0f;
-	default: return 0.0f;
-	}
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatCoolingRate() : 0.0f;
 }
 
 float CBasePlayerWeapon::GetWeaponHeatResumeThreshold( void ) const
 {
-	return 30.0f;
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatResumeThreshold() : 0.0f;
 }
 
 float CBasePlayerWeapon::GetWeaponHeat( void ) const
