@@ -370,6 +370,11 @@ void CGauss::StartFire( void )
 	m_pPlayer->m_flPlayAftershock = gpGlobals->time + UTIL_SharedRandomFloat( m_pPlayer->random_seed, 0.3f, 0.8f );
 
 	Fire( vecSrc, vecAiming, flDamage );
+
+	// Charged secondary shots produce more heat than the fixed primary shot.
+	const float flChargeScale = m_fPrimaryFire ? 1.0f :
+		Q_max( 0.25f, Q_min( 1.0f, flDamage / 200.0f ) );
+	AddWeaponHeat( GetWeaponHeatPerShot() * flChargeScale );
 }
 
 void CGauss::Fire( Vector vecOrigSrc, Vector vecDir, float flDamage )
