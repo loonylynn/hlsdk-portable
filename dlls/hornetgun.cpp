@@ -146,7 +146,6 @@ void CHgun::PrimaryAttack()
 #endif
 	m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]--;
 	AddWeaponHeat( GetWeaponHeatPerShot() );
-	AddWeaponHeat( GetWeaponHeatPerShot() );
 	
 	m_pPlayer->m_iWeaponVolume = QUIET_GUN_VOLUME;
 	m_pPlayer->m_iWeaponFlash = DIM_GUN_FLASH;
@@ -247,6 +246,7 @@ void CHgun::SecondaryAttack( void )
 	PLAYBACK_EVENT_FULL( flags, m_pPlayer->edict(), m_usHornetFire, 0.0f, g_vecZero, g_vecZero, 0.0f, 0.0f, 0, 0, 0, 0 );
 
 	m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]--;
+	AddWeaponHeat( GetWeaponHeatPerShot() );
 	m_pPlayer->m_iWeaponVolume = NORMAL_GUN_VOLUME;
 	m_pPlayer->m_iWeaponFlash = DIM_GUN_FLASH;
 

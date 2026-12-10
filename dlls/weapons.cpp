@@ -653,7 +653,7 @@ static const weapon_heat_profile_t *GetWeaponHeatProfile( int iWeaponId )
 
 CBasePlayerWeapon::CBasePlayerWeapon( void )
 	: m_flWeaponHeat( 0.0f ),
-	  m_flWeaponHeatLastUpdate( 0.0f ),
+	  m_flWeaponHeatLastUpdate( -1.0f ),
 	  m_bWeaponOverheated( FALSE )
 {
 }
@@ -708,7 +708,7 @@ void CBasePlayerWeapon::UpdateWeaponHeat( void )
 		return;
 
 	flCurrentTime = gpGlobals->time;
-	if( m_flWeaponHeatLastUpdate <= 0.0f || flCurrentTime < m_flWeaponHeatLastUpdate )
+	if( m_flWeaponHeatLastUpdate < 0.0f || flCurrentTime < m_flWeaponHeatLastUpdate )
 	{
 		m_flWeaponHeatLastUpdate = flCurrentTime;
 		return;
@@ -761,7 +761,7 @@ void CBasePlayerWeapon::RestorePredictedWeaponHeat( float flHeat, int iOverheate
 		flHeat = 100.0f;
 	m_flWeaponHeat = flHeat;
 	m_bWeaponOverheated = iOverheated ? TRUE : FALSE;
-	m_flWeaponHeatLastUpdate = gpGlobals ? gpGlobals->time : 0.0f;
+	m_flWeaponHeatLastUpdate = gpGlobals ? gpGlobals->time : -1.0f;
 }
 
 void CBasePlayerWeapon::ItemPostFrame( void )
