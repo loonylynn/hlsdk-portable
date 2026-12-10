@@ -1246,6 +1246,59 @@ extern int g_iHL2AuxButtons;
 extern unsigned int g_iHL2AuxWeaponsFrom;
 extern unsigned int g_iHL2AuxWeaponsPost;
 
+/*
+=====================
+HUD_UpdateViewModelHeat
+
+Pass active-weapon heat to the renderer through the viewmodel's user fields.
+The renderer consumes this only while drawing the local first-person model.
+=====================
+*/
+static void HUD_UpdateViewModelHeat( const local_state_s *state )
+{
+	struct cl_entity_s *viewModel;
+	CBasePlayerWeapon *weapon;
+	int weaponId;
+
+	viewModel = gEngfuncs.GetViewModel();
+	if( !viewModel )
+		return;
+
+	// Clear previous data first so switching to an unheated weapon cannot
+	// leave a stale overlay on the new viewmodel.
+	viewModel->curstate.iuser1 = 0;
+	viewModel->curstate.fuser1 = 0.0f;
+	viewModel->curstate.fuser2 = 0.0f;
+
+	if( !state )
+		return;
+
+	weaponId = state->client.m_iId;
+	if( weaponId <= 0 || weaponId >= MAX_WEAPONS )
+		return;
+
+	// Also initialize the prediction objects when cl_lw is disabled. In
+	// that case the heat data below comes from the server weapon-data packet.
+	HUD_InitClientWeapons();
+
+	weapon = g_pWpns[weaponId];
+	if( !weapon || !weapon->UsesWeaponHeat() )
+		return;
+
+	if( state->weapondata[weaponId].m_iId == weaponId )
+	{
+		weapon->RestorePredictedWeaponHeat(
+			state->weapondata[weaponId].fuser2,
+			state->weapondata[weaponId].iuser4 );
+	}
+
+	// Shared client/renderer contract:
+	// iuser1 = heat marker, fuser1 = heat [0..1], fuser2 = restart threshold [0..1].
+	viewModel->curstate.iuser1 = 0x4854; // "HT"
+	viewModel->curstate.fuser1 = weapon->GetWeaponHeat() * 0.01f;
+	viewModel->curstate.fuser2 = weapon->GetWeaponHeatResumeThreshold() * 0.01f;
+}
+
 void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed )
 {
 	g_runfuncs = runfuncs;
@@ -1288,6 +1341,9 @@ void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s
 		to->client.velocity = to->client.velocity - forward * g_flApplyVel * 5; 
 		g_irunninggausspred = false;
 	}
+
+	// Feed the current predicted/authoritative heat into the engine viewmodel.
+	HUD_UpdateViewModelHeat( to );
 
 	// All games can use FOV state
 	g_lastFOV = to->client.fov;
