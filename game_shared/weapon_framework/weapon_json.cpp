@@ -956,10 +956,33 @@ namespace
 		return true;
 	}
 
+	bool ParseOverheating(const JsonParser &parser, int token, WeaponDefinitionData &data)
+	{
+		static const char *const keys[] = {
+			"heat_per_shot", "heat_per_second", "cooling_rate", "restart_threshold"
+		};
+		int value;
+		if (!ValidateKeys(parser, token, keys, 4) || parser.tokens[token].children != 4)
+			return false;
+		if (!GetRequiredMember(parser, token, "heat_per_shot", value) ||
+			!ReadFloat(parser, value, 0.0f, 100.0f, data.heatPerShot))
+			return false;
+		if (!GetRequiredMember(parser, token, "heat_per_second", value) ||
+			!ReadFloat(parser, value, 0.0f, 1000.0f, data.heatPerSecond))
+			return false;
+		if (!GetRequiredMember(parser, token, "cooling_rate", value) ||
+			!ReadFloat(parser, value, 0.1f, 100.0f, data.heatCoolingRate))
+			return false;
+		if (!GetRequiredMember(parser, token, "restart_threshold", value) ||
+			!ReadFloat(parser, value, 0.0f, 99.9f, data.heatResumeThreshold))
+			return false;
+		return data.heatPerShot > 0.0f || data.heatPerSecond > 0.0f;
+	}
+
 	bool ParseWeapon(const JsonParser &parser, WeaponDefinition &outDefinition)
 	{
 		static const char *const rootKeys[] = {
-			"format_version", "identity", "inventory", "ammo", "models", "behavior"
+			"format_version", "identity", "inventory", "ammo", "models", "behavior", "overheating"
 		};
 		static const char *const identityKeys[] = { "name", "entity_classname", "legacy_id" };
 		static const char *const inventoryKeys[] = { "slot", "position", "weight", "flags" };
@@ -975,6 +998,7 @@ namespace
 		char playerModel[ModelPathCapacity];
 		char fireSound[ModelPathCapacity];
 		int behavior;
+		int overheating;
 		int root = 0;
 		int identity;
 		int inventory;
@@ -984,8 +1008,8 @@ namespace
 		int legacyId = 0;
 		int formatVersion = 0;
 
-		if (!ValidateKeys(parser, root, rootKeys, 6) ||
-			(parser.tokens[root].children != 5 && parser.tokens[root].children != 6))
+		if (!ValidateKeys(parser, root, rootKeys, 7) ||
+			parser.tokens[root].children < 5 || parser.tokens[root].children > 7)
 			return false;
 
 		if (!GetRequiredMember(parser, root, "format_version", token) ||
@@ -1074,6 +1098,10 @@ namespace
 		{
 			return false;
 		}
+
+		overheating = FindMember(parser, root, "overheating");
+		if (overheating >= 0 && !ParseOverheating(parser, overheating, data))
+			return false;
 
 		behavior = FindMember(parser, root, "behavior");
 		fireSound[0] = '\0';
