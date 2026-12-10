@@ -1717,13 +1717,23 @@ int GetWeaponData( struct edict_s *player, struct weapon_data_s *info )
 						item->m_fInSpecialReload	= gun->m_fInSpecialReload;
 						item->fuser1			= Q_max( gun->pev->fuser1, -0.001f );
 						item->fuser4			= gun->pev->fuser4;
-						item->fuser2			= gun->m_flStartThrow;
 						item->fuser3			= gun->m_flReleaseThrow;
 						item->iuser1			= gun->m_chargeReady;
 						item->iuser2			= gun->m_fInAttack;
 						item->iuser3			= gun->m_fireState;
+						if( gun->UsesWeaponHeat() )
+						{
+							item->fuser2 = gun->GetWeaponHeat();
+							item->iuser4 = gun->IsWeaponOverheated() ? 1 : 0;
+						}
+					else
+					{
+						item->fuser2 = gun->m_flStartThrow;
 						if( II.iId == WEAPON_TELEPORT )
 							item->iuser4 = ((CTeleportGrenade *)gun)->m_iProjectileActive;
+						else
+							item->iuser4 = 0;
+						}
 
 						//item->m_flPumpTime		= max( gun->m_flPumpTime, -0.001 );
 					}
