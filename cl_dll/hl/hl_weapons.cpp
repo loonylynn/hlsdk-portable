@@ -951,7 +951,7 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pCurrent->m_flTimeWeaponIdle = pfrom->m_flTimeWeaponIdle;
 		pCurrent->pev->fuser1 = pfrom->fuser1;
 		pCurrent->pev->fuser4 = pfrom->fuser4;
-		if( pCurrent->UsesWeaponHeat() )
+		if( pCurrent->UsesWeaponHeat() && pfrom->m_iId == i )
 		{
 			pCurrent->RestorePredictedWeaponHeat( pfrom->fuser2, pfrom->iuser4 );
 		}
@@ -1134,6 +1134,7 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pto->iuser3 = pCurrent->m_fireState;
 		if( pCurrent->UsesWeaponHeat() )
 		{
+			pto->m_iId = i;
 			pto->fuser2 = pCurrent->GetWeaponHeat();
 			pto->iuser4 = pCurrent->IsWeaponOverheated() ? 1 : 0;
 		}
