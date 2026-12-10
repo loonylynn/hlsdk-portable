@@ -30,9 +30,9 @@
     "player": "models/p_hgun.mdl"
   },
   "overheating": {
-    "heat_per_shot": 8,
+    "heat_per_shot": 18,
     "heat_per_second": 0,
-    "cooling_rate": 18,
+    "cooling_rate": 10,
     "restart_threshold": 30
   }
 }
