@@ -333,6 +333,10 @@ TYPEDESCRIPTION	CBasePlayer::m_playerSaveData[] =
 	DEFINE_ARRAY( CBasePlayer, m_rgiSuitNoRepeat, FIELD_INTEGER, CSUITNOREPEAT ),
 	DEFINE_ARRAY( CBasePlayer, m_rgflSuitNoRepeatTime, FIELD_TIME, CSUITNOREPEAT ),
 	DEFINE_FIELD( CBasePlayer, m_lastDamageAmount, FIELD_INTEGER ),
+	DEFINE_FIELD( CBasePlayer, m_flInjurySeverity, FIELD_FLOAT ),
+	DEFINE_FIELD( CBasePlayer, m_flNextInjuryRecoveryTime, FIELD_TIME ),
+	DEFINE_FIELD( CBasePlayer, m_flBloodLoss, FIELD_FLOAT ),
+	DEFINE_FIELD( CBasePlayer, m_flNextBloodDripTime, FIELD_TIME ),
 
 	DEFINE_ARRAY( CBasePlayer, m_rgpPlayerItems, FIELD_CLASSPTR, MAX_ITEM_TYPES ),
 	DEFINE_FIELD( CBasePlayer, m_pActiveItem, FIELD_CLASSPTR ),
@@ -427,6 +431,8 @@ int gmsgStatusText = 0;
 int gmsgStatusValue = 0;
 int gmsgInstructorHint = 0;
 int gmsgInstructorEvent = 0;
+int gmsgInjuryState = 0;
+int gmsgBloodLossState = 0;
 
 void LinkUserMessages( void )
 {
@@ -475,6 +481,8 @@ void LinkUserMessages( void )
 	gmsgStatusValue = REG_USER_MSG( "StatusValue", 3 );
 	gmsgInstructorHint = REG_USER_MSG( "InstructorHint", -1 );
 	gmsgInstructorEvent = REG_USER_MSG( "InstructorEvent", -1 );
+	gmsgInjuryState = REG_USER_MSG( "InjuryState", 1 );
+	gmsgBloodLossState = REG_USER_MSG( "BloodLossState", 1 );
 }
 
 LINK_ENTITY_TO_CLASS( player, CBasePlayer )
@@ -732,6 +740,33 @@ int CBasePlayer::TakeDamage( entvars_t *pevInflictor, entvars_t *pevAttacker, fl
 	// this cast to INT is critical!!! If a player ends up with 0.5 health, the engine will get that
 	// as an int (zero) and think the player is dead! (this will incite a clientside screentilt, etc)
 	fTookDamage = CBaseMonster::TakeDamage( pevInflictor, pevAttacker, flDamage >= 0.0f ? floor(flDamage) : ceil(flDamage), bitsDamageType );
+
+	// Physical injury is separate from health and armor. Only actual health
+	// loss from traumatic damage contributes; armor absorption does not.
+	const int bitsPhysicalTrauma = DMG_BULLET | DMG_SLASH | DMG_CLUB |
+		DMG_BLAST | DMG_FALL | DMG_CRUSH | DMG_SONIC | DMG_BURN;
+
+	if( fTookDamage && ( bitsDamageType & bitsPhysicalTrauma ) )
+	{
+		float flHealthDamage = flHealthPrev - pev->health;
+
+		if( flHealthDamage > 0.0f )
+		{
+			float flInjuryGain = ( flHealthDamage /
+				Q_max( 1.0f, pev->max_health ) ) * 3.0f;
+
+			// Falls and crushing impacts tend to produce more lasting trauma.
+			if( bitsDamageType & ( DMG_FALL | DMG_CRUSH ) )
+				flInjuryGain *= 1.25f;
+
+			m_flInjurySeverity = Q_min( 3.0f,
+				Q_max( 0.0f, m_flInjurySeverity ) + flInjuryGain );
+
+			// Further damage postpones recovery.
+			m_flNextInjuryRecoveryTime = gpGlobals->time + 12.0f;
+		}
+	}
+
 
 	// reset damage time countdown for each type of time based damage player just sustained
 	{
@@ -3126,6 +3161,125 @@ void CBasePlayer::UpdateStatusBar()
 #define CLIMB_SHAKE_FREQUENCY		22	// how many frames in between screen shakes when climbing
 #define	MAX_CLIMB_SPEED			200	// fastest vertical climbing speed possible
 #define	CLIMB_SPEED_DEC			15	// climbing deceleration rate
+void CBasePlayer::UpdatePhysicalInjury( void )
+{
+	m_flInjurySeverity = Q_min( 3.0f, Q_max( 0.0f, m_flInjurySeverity ) );
+
+	if( IsAlive() && m_flInjurySeverity > 0.0f &&
+		gpGlobals->frametime > 0.0f )
+	{
+		if( pev->max_health > 0.0f &&
+			pev->health >= pev->max_health - 0.01f )
+		{
+			// Reaching full health represents successful treatment.
+			// Gradually recover the injury instead of snapping the limp off.
+			m_flInjurySeverity = Q_max( 0.0f,
+				m_flInjurySeverity - gpGlobals->frametime * 0.60f );
+		}
+		else if( gpGlobals->time >= m_flNextInjuryRecoveryTime )
+		{
+			// Keep the original slow natural recovery below full health.
+			m_flInjurySeverity = Q_max( 0.0f,
+				m_flInjurySeverity - gpGlobals->frametime * 0.015f );
+		}
+	}
+
+	// Send a compact 0-255 representation only when its value changes.
+	const int iInjurySeverityByte = (int)(
+		m_flInjurySeverity * ( 255.0f / 3.0f ) + 0.5f );
+
+	if( gmsgInjuryState > 0 &&
+		iInjurySeverityByte != m_iClientInjurySeverity )
+	{
+		MESSAGE_BEGIN( MSG_ONE, gmsgInjuryState, NULL, pev );
+			WRITE_BYTE( iInjurySeverityByte );
+		MESSAGE_END();
+
+		m_iClientInjurySeverity = iInjurySeverityByte;
+	}
+}
+
+
+void CBasePlayer::UpdateBloodLoss( void )
+{
+	m_flBloodLoss = Q_min( 100.0f, Q_max( 0.0f, m_flBloodLoss ) );
+
+	if( IsAlive() && gpGlobals->frametime > 0.0f )
+	{
+		const float flInjurySeverity = Q_min( 3.0f,
+			Q_max( 0.0f, m_flInjurySeverity ) );
+
+		// SCP:CB-style bleeding: blood loss accumulates over time
+		// once physical injury becomes significant.
+		if( flInjurySeverity > 1.0f )
+		{
+			m_flBloodLoss +=
+				( Q_min( 3.5f, flInjurySeverity ) / 300.0f ) *
+				70.0f * gpGlobals->frametime;
+
+			m_flBloodLoss = Q_min( 100.0f, m_flBloodLoss );
+		}
+		// Blood loss recovers slowly only after full health and
+		// near-complete physical-injury recovery.
+		else if( m_flBloodLoss > 0.0f &&
+			pev->max_health > 0.0f &&
+			pev->health >= pev->max_health - 0.01f &&
+			flInjurySeverity <= 0.05f )
+		{
+			m_flBloodLoss = Q_max( 0.0f,
+				m_flBloodLoss - gpGlobals->frametime * 0.20f );
+		}
+
+		// Leave periodic red blood decals on the floor while the
+		// player is bleeding. Reuse the same helper as human NPCs.
+		if( m_flBloodLoss > 0.1f &&
+		        flInjurySeverity > 0.05f &&
+		        ( pev->flags & FL_ONGROUND ) &&
+		        pev->waterlevel < 3 &&
+		        gpGlobals->time >= m_flNextBloodDripTime )
+		{
+			const float flDripSeverity =
+				Q_max( 0.25f, Q_min( 3.0f, flInjurySeverity ) );
+
+			const float flBaseInterval = 2.85f / flDripSeverity;
+
+			m_flNextBloodDripTime = gpGlobals->time +
+				RANDOM_FLOAT( flBaseInterval * 0.80f,
+					flBaseInterval * 1.20f );
+
+			Vector vecTraceStart = pev->origin +
+				Vector( RANDOM_FLOAT( -6.0f, 6.0f ),
+					RANDOM_FLOAT( -6.0f, 6.0f ), 8.0f );
+
+			Vector vecTraceEnd = vecTraceStart - Vector( 0, 0, 64 );
+			TraceResult bloodTrace;
+
+			UTIL_TraceLine( vecTraceStart, vecTraceEnd,
+				ignore_monsters, edict(), &bloodTrace );
+
+			if( bloodTrace.flFraction < 1.0f &&
+				!bloodTrace.fStartSolid )
+			{
+				UTIL_BloodDecalTrace( &bloodTrace, BLOOD_COLOR_RED );
+			}
+		}
+	}
+
+	// Send a compact 0-255 representation only when it changes.
+	const int iBloodLossByte = (int)(
+		m_flBloodLoss * ( 255.0f / 100.0f ) + 0.5f );
+
+	if( gmsgBloodLossState > 0 &&
+		iBloodLossByte != m_iClientBloodLoss )
+	{
+		MESSAGE_BEGIN( MSG_ONE, gmsgBloodLossState, NULL, pev );
+			WRITE_BYTE( iBloodLossByte );
+		MESSAGE_END();
+
+		m_iClientBloodLoss = iBloodLossByte;
+	}
+}
+
 void CBasePlayer::UpdateMovementSpeed( void )
 {
 	// WEAPON_SUIT is bit 31; use an unsigned shift so the mask is
@@ -3133,17 +3287,19 @@ void CBasePlayer::UpdateMovementSpeed( void )
 	const BOOL bHasSuit = ( ( ( unsigned int )pev->weapons &
 		WEAPON_SUIT_MASK ) != 0 );
 	float flMaxSpeed;
+	const float flInjurySpeedScale = 1.0f -
+		( Q_min( 3.0f, Q_max( 0.0f, m_flInjurySeverity ) ) * 0.15f );
 
 	// The iuser/fuser/vuser fields below are transferred by GoldSrc/Xash3D
 	// to both server and client playermove state. vuser1 carries view-punch
 	// spring velocity; vuser2 carries Source duck-jump timers; vuser3/vuser4
 	// carry movement-speed and suit-power prediction settings.
 	if( bHasSuit )
-		pev->iuser4 |= HL2_PM_HAS_SUIT;
+		pev->iuser4 |= PM_STATE_HAS_SUIT;
 	else
 	{
-		pev->iuser4 &= ~( HL2_PM_HAS_SUIT | HL2_PM_SPRINTING |
-			HL2_PM_DEVICE_SPRINT | HL2_PM_WALKING );
+		pev->iuser4 &= ~( PM_STATE_HAS_SUIT | PM_STATE_SPRINTING |
+			PM_STATE_DEVICE_SPRINT | PM_STATE_WALKING );
 		pev->fuser2 = 0.0f;
 	}
 
@@ -3153,9 +3309,9 @@ void CBasePlayer::UpdateMovementSpeed( void )
 		pev->fuser4 = 100.0f;
 
 	// Predicted movement settings: walk, normal, sprint.
-	pev->vuser3.x = Q_max( 1.0f, hl2_walkspeed.value );
-	pev->vuser3.y = Q_max( 1.0f, hl2_normspeed.value );
-	pev->vuser3.z = Q_max( 1.0f, hl2_sprintspeed.value );
+	pev->vuser3.x = Q_max( 1.0f, hl2_walkspeed.value ) * flInjurySpeedScale;
+	pev->vuser3.y = Q_max( 1.0f, hl2_normspeed.value ) * flInjurySpeedScale;
+	pev->vuser3.z = Q_max( 1.0f, hl2_sprintspeed.value ) * flInjurySpeedScale;
 
 	// Predicted auxiliary-power settings: drain, recharge, sprint start threshold.
 	pev->vuser4.x = Q_max( 0.0f, hl2_suitpower_drain.value );
@@ -3193,6 +3349,8 @@ void CBasePlayer::PreThink( void )
 		return;         // intermission or finale
 	}
 
+	UpdatePhysicalInjury();
+	UpdateBloodLoss();
 	UpdateMovementSpeed();
 
 	UTIL_MakeVectors( pev->v_angle );             // is this still used?
@@ -4235,6 +4393,9 @@ ReturnSpot:
 
 void CBasePlayer::Spawn( void )
 {
+	m_bFreeAimActive = FALSE;
+	m_flFreeAimYaw = 0.0f;
+	m_flFreeAimPitch = 0.0f;
 	m_flStartCharge = gpGlobals->time;
 	pev->classname = MAKE_STRING( "player" );
 	pev->health = 100;
@@ -4243,6 +4404,10 @@ void CBasePlayer::Spawn( void )
 	pev->solid = SOLID_SLIDEBOX;
 	pev->movetype = MOVETYPE_WALK;
 	pev->max_health = pev->health;
+
+	m_flBloodLoss = 0.0f;
+	m_flNextBloodDripTime = gpGlobals->time;
+	m_iClientBloodLoss = -1;
 	pev->flags &= FL_PROXY;	// keep proxy flag sey by engine
 	pev->flags |= FL_CLIENT;
 	pev->air_finished = gpGlobals->time + 12;
@@ -4258,18 +4423,21 @@ void CBasePlayer::Spawn( void )
 	m_bitsDamageTypeMod = 0;
 	m_iBleedingTicksRemaining = 0;
 	m_flBleedingNextDamageTime = 0;
+	m_flInjurySeverity = 0.0f;
+	m_flNextInjuryRecoveryTime = 0.0f;
+	m_iClientInjurySeverity = -1;
 	m_fApplyingTimedDamage = FALSE;
 	m_afPhysicsFlags = 0;
 	m_fLongJump = FALSE;// no longjump module. 
-	pev->iuser4 &= ~( HL2_PM_HAS_SUIT | HL2_PM_SPRINTING |
-		HL2_PM_DEVICE_SPRINT | HL2_PM_WALKING |
-		HL2_PM_DUCK_ORIGIN_SHIFTED | HL2_PM_DUCK_AIR_OFFSET |
-		HL2_PM_IN_DUCK_JUMP );
+	pev->iuser4 &= ~( PM_STATE_HAS_SUIT | PM_STATE_SPRINTING |
+		PM_STATE_DEVICE_SPRINT | PM_STATE_WALKING |
+		PM_STATE_DUCK_ORIGIN_SHIFTED | PM_STATE_DUCK_AIR_OFFSET |
+		PM_STATE_IN_DUCK_JUMP | PM_STATE_MOVEMENT_LOCKED );
 	pev->fuser1 = 0.0f; // time all auxiliary suit devices were last turned off
 	pev->fuser2 = 0.0f; // combined auxiliary suit device power load
 	pev->fuser4 = 100.0f; // auxiliary suit power, separate from armor battery
-	pev->vuser1 = Vector( 0.0f, 0.0f, 0.0f ); // HL2 view-punch spring velocity
-	pev->vuser2 = Vector( 0.0f, 0.0f, 0.0f ); // HL2 duck-jump timers: duck recovery, jump
+	pev->vuser1 = Vector( 0.0f, 0.0f, 0.0f ); // View-punch spring velocity
+	pev->vuser2 = Vector( 0.0f, 0.0f, 0.0f ); // Duck-jump timers: duck recovery, jump
 	pev->vuser3 = Vector( 150.0f, 190.0f, 320.0f );
 	pev->vuser4 = Vector( 12.5f, 12.5f, 10.0f );
 
@@ -4425,6 +4593,10 @@ int CBasePlayer::Restore( CRestore &restore )
 
 	int status = restore.ReadFields( "PLAYER", this, m_playerSaveData, ARRAYSIZE( m_playerSaveData ) );
 
+	// Force the restored condition to be resent to the client.
+	m_flInjurySeverity = Q_min( 3.0f, Q_max( 0.0f, m_flInjurySeverity ) );
+	m_iClientInjurySeverity = -1;
+
 	SAVERESTOREDATA *pSaveData = (SAVERESTOREDATA *)gpGlobals->pSaveData;
 	// landmark isn't present.
 	if( !pSaveData->fUseLandmark )
@@ -4443,6 +4615,7 @@ int CBasePlayer::Restore( CRestore &restore )
 
 	// Copied from spawn() for now
 	m_bloodColor = BLOOD_COLOR_RED;
+	m_iClientBloodLoss = -1;
 
 	g_ulModelIndexPlayer = pev->modelindex;
 
@@ -5157,6 +5330,10 @@ int CBasePlayer::AddPlayerItem( CBasePlayerItem *pItem )
 			SwitchWeapon( pItem );
 		}
 
+		FireInstructorEvent( "item_pickup", pItem, "item",
+			STRING( pItem->pev->classname ), pItem->m_iId, 0.0f );
+		FireInstructorEvent( "weapon_pickup", pItem, "weapon",
+			STRING( pItem->pev->classname ), pItem->m_iId, 0.0f );
 		FireInstructorEvent( "instructor_primaryattack", pItem, "weapon",
 			STRING( pItem->pev->classname ), pItem->m_iId, 0.0f );
 		return TRUE;
@@ -5700,6 +5877,24 @@ void CBasePlayer::EnableControl( BOOL fControl )
 //=========================================================
 Vector CBasePlayer::GetAutoaimVector( float flDelta )
 {
+	// Manual free-aim replaces the legacy auto-aim vector while active.
+	// The command payload is validated by CmdStart (and by client prediction).
+	if( m_bFreeAimActive && m_pActiveItem &&
+		( m_pActiveItem->iFlags() & ITEM_FLAG_FREE_AIM ) )
+	{
+		ResetAutoaim();
+#ifdef CLIENT_DLL
+		UTIL_MakeVectors( pev->v_angle + pev->punchangle +
+			Vector( m_flFreeAimPitch, m_flFreeAimYaw, 0.0f ) );
+#else
+		// Server PMove already includes punchangle in pev->v_angle.
+		UTIL_MakeVectors( pev->v_angle +
+			Vector( m_flFreeAimPitch, m_flFreeAimYaw, 0.0f ) );
+#endif
+		m_fOnTarget = FALSE;
+		return gpGlobals->v_forward;
+	}
+
 	if( g_iSkillLevel == SKILL_HARD )
 	{
 		UTIL_MakeVectors( pev->v_angle + pev->punchangle );

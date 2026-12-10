@@ -16,7 +16,7 @@
 #if !defined(R_STUDIOINT_H)
 #define R_STUDIOINT_H
 
-#define STUDIO_INTERFACE_VERSION 2
+#define STUDIO_INTERFACE_VERSION 3
 
 typedef struct engine_studio_api_s
 {

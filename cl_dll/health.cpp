@@ -26,6 +26,7 @@
 #include "hud_vgui.h"
 #include "const.h"
 #include "cl_util.h"
+#include "hud_digital.h"
 #include "cl_entity.h"
 #include "parsemsg.h"
 #include "../engine/keydefs.h"
@@ -41,28 +42,28 @@ DECLARE_MESSAGE( m_Health, Damage )
 
 // Auxiliary power HUD sheet: frame and fill are cropped from one 80x64 sprite.
 static HSPRITE g_hAuxHudSprite = 0;
-// Fades the AUX meter in/out using HL2's 0.4-second suit-power animation.
+// Fades the AUX meter with a 0.4-second visibility transition.
 static float g_flAuxHudVisibility = 0.0f;
 static const wrect_t g_rcAuxHudFrame = { 9, 72, 7, 24 };
 static const wrect_t g_rcAuxHudFill = { 13, 66, 43, 52 };
 
 // Latest client-predicted aux reserve, updated by HUD_PlayerMove.
-float g_flHL2AuxPower = -1.0f;
+float g_flAuxPower = -1.0f;
 // Reserve and PM settings copied from the post-prediction local_state_t result.
-float g_flHL2AuxPowerPostRun = -1.0f;
-float g_flHL2AuxPowerFrom = -1.0f;
-float g_flHL2AuxDrainRate = -1.0f;
-float g_flHL2AuxRechargeRate = -1.0f;
-float g_flHL2AuxStartMinimum = -1.0f;
-int g_iHL2AuxFlagsFrom = 0;
-int g_iHL2AuxFlagsPost = 0;
-int g_iHL2AuxButtons = 0;
-int g_iHL2AuxPMFlagsIn = -1;
-int g_iHL2AuxPMFlagsOut = -1;
-float g_flHL2AuxPMPowerIn = -1.0f;
-float g_flHL2AuxPMPowerOut = -1.0f;
-unsigned int g_iHL2AuxWeaponsFrom = 0;
-unsigned int g_iHL2AuxWeaponsPost = 0;
+float g_flAuxPowerPostRun = -1.0f;
+float g_flAuxPowerFrom = -1.0f;
+float g_flAuxDrainRate = -1.0f;
+float g_flAuxRechargeRate = -1.0f;
+float g_flAuxStartMinimum = -1.0f;
+int g_iAuxFlagsFrom = 0;
+int g_iAuxFlagsPost = 0;
+int g_iAuxButtons = 0;
+int g_iAuxPMFlagsIn = -1;
+int g_iAuxPMFlagsOut = -1;
+float g_flAuxPMPowerIn = -1.0f;
+float g_flAuxPMPowerOut = -1.0f;
+unsigned int g_iAuxWeaponsFrom = 0;
+unsigned int g_iAuxWeaponsPost = 0;
 
 static void AuxPower_EditCommand( void );
 static void AuxPower_CommitCommand( void );
@@ -185,6 +186,7 @@ int CHudHealth::Init( void )
 	gEngfuncs.pfnAddCommand( "hud_auxpower_report", AuxPower_ReportCommand );
 	m_iHealth = 100;
 	m_fFade = 0;
+	m_flDigitalFlashRemaining = 0.0f;
 	g_flAuxHudVisibility = 0.0f;
 	m_iFlags = 0;
 	m_bitsDamage = 0;
@@ -201,6 +203,7 @@ int CHudHealth::Init( void )
 void CHudHealth::Reset( void )
 {
 	g_flAuxHudVisibility = 0.0f;
+	m_flDigitalFlashRemaining = 0.0f;
 
 	// make sure the pain compass is cleared when the player respawns
 	m_fAttackFront = m_fAttackRear = m_fAttackRight = m_fAttackLeft = 0;
@@ -219,6 +222,20 @@ int CHudHealth::VidInit( void )
 
 	m_HUD_dmg_bio = gHUD.GetSpriteIndex( "dmg_bio" ) + 1;
 	m_HUD_cross = gHUD.GetSpriteIndex( "cross" );
+
+	// Cache the reference HUD's three-slot inactive digit resources.
+	m_HUD_DigitsBG1 = gHUD.GetSpriteIndex( "number_dull1" );
+	m_HUD_DigitsBG2 = gHUD.GetSpriteIndex( "number_dull2" );
+	m_hDigitsBG1 = ( m_HUD_DigitsBG1 >= 0 ) ? gHUD.GetSprite( m_HUD_DigitsBG1 ) : 0;
+	m_hDigitsBG2 = ( m_HUD_DigitsBG2 >= 0 ) ? gHUD.GetSprite( m_HUD_DigitsBG2 ) : 0;
+	m_prcDigitsBG1 = ( m_HUD_DigitsBG1 >= 0 ) ? &gHUD.GetSpriteRect( m_HUD_DigitsBG1 ) : NULL;
+	m_prcDigitsBG2 = ( m_HUD_DigitsBG2 >= 0 ) ? &gHUD.GetSpriteRect( m_HUD_DigitsBG2 ) : NULL;
+	m_HUD_DigitsSmBG1 = gHUD.GetSpriteIndex( "number_sm_dull1" );
+	m_HUD_DigitsSmBG2 = gHUD.GetSpriteIndex( "number_sm_dull2" );
+	m_hDigitsSmBG1 = ( m_HUD_DigitsSmBG1 >= 0 ) ? gHUD.GetSprite( m_HUD_DigitsSmBG1 ) : 0;
+	m_hDigitsSmBG2 = ( m_HUD_DigitsSmBG2 >= 0 ) ? gHUD.GetSprite( m_HUD_DigitsSmBG2 ) : 0;
+	m_prcDigitsSmBG1 = ( m_HUD_DigitsSmBG1 >= 0 ) ? &gHUD.GetSpriteRect( m_HUD_DigitsSmBG1 ) : NULL;
+	m_prcDigitsSmBG2 = ( m_HUD_DigitsSmBG2 >= 0 ) ? &gHUD.GetSpriteRect( m_HUD_DigitsSmBG2 ) : NULL;
 
 	// This is a standalone sprite sheet, not an entry in hud.txt.
 	g_hAuxHudSprite = SPR_Load( "sprites/auxhud.spr" );
@@ -241,6 +258,7 @@ int CHudHealth::MsgFunc_Health( const char *pszName, int iSize, void *pbuf )
 	if( x != m_iHealth )
 	{
 		m_fFade = FADE_TIME;
+		m_flDigitalFlashRemaining = HUD_DIGITAL_FADE_DURATION;
 		m_iHealth = x;
 	}
 
@@ -280,33 +298,13 @@ int CHudHealth::MsgFunc_Damage( const char *pszName, int iSize, void *pbuf )
 	return 1;
 }
 
-// Returns back a color from the
-// Green <-> Yellow <-> Red ramp
+// Health is white normally and turns red in the low-health warning range.
 void CHudHealth::GetPainColor( int &r, int &g, int &b )
 {
-#if 0
-	int iHealth = m_iHealth;
-
-	if( iHealth > 25 )
-		iHealth -= 25;
-	else if( iHealth < 0 )
-		iHealth = 0;
-
-	g = iHealth * 255 / 100;
-	r = 255 - g;
-	b = 0;
-#else
-	if( m_iHealth > 25 )
-	{
-		UnpackRGB( r, g, b, RGB_YELLOWISH );
-	}
+	if( m_iHealth <= HUD_DIGITAL_HEALTH_WARNING_THRESHOLD )
+		HUD_DigitalSetRed( r, g, b );
 	else
-	{
-		r = 250;
-		g = 0;
-		b = 0;
-	}
-#endif
+		HUD_DigitalSetWhite( r, g, b );
 }
 
 // AUX. POWER HUD layout/editor state. Coordinates are offsets from the health
@@ -548,16 +546,16 @@ static void AuxPower_PrintReport( void )
 	gEngfuncs.Con_Printf( "hud_auxpower_snap %d\n",
 		( CVAR_GET_FLOAT( "hud_auxpower_snap" ) != 0.0f ) ? 1 : 0 );
 	gEngfuncs.Con_Printf( "auxpower from %.2f | post-run %.2f | predicted %.2f | entity-state %.2f\n",
-		g_flHL2AuxPowerFrom, g_flHL2AuxPowerPostRun, g_flHL2AuxPower, flNetworkPower );
+		g_flAuxPowerFrom, g_flAuxPowerPostRun, g_flAuxPower, flNetworkPower );
 	gEngfuncs.Con_Printf( "PM flags from 0x%08x -> 0x%08x | buttons 0x%08x\n",
-		g_iHL2AuxFlagsFrom, g_iHL2AuxFlagsPost, g_iHL2AuxButtons );
+		g_iAuxFlagsFrom, g_iAuxFlagsPost, g_iAuxButtons );
 	gEngfuncs.Con_Printf( "client HUD_PlayerMove iuser4 0x%08x -> 0x%08x | fuser4 %.2f -> %.2f\n",
-		(unsigned int)g_iHL2AuxPMFlagsIn, (unsigned int)g_iHL2AuxPMFlagsOut,
-		g_flHL2AuxPMPowerIn, g_flHL2AuxPMPowerOut );
+		(unsigned int)g_iAuxPMFlagsIn, (unsigned int)g_iAuxPMFlagsOut,
+		g_flAuxPMPowerIn, g_flAuxPMPowerOut );
 	gEngfuncs.Con_Printf( "suit bit 0x80000000: client weapondata from 0x%08x -> 0x%08x | HUD bits 0x%08x\n",
-		g_iHL2AuxWeaponsFrom, g_iHL2AuxWeaponsPost, (unsigned int)gHUD.m_iWeaponBits );
+		g_iAuxWeaponsFrom, g_iAuxWeaponsPost, (unsigned int)gHUD.m_iWeaponBits );
 	gEngfuncs.Con_Printf( "PM power rates: drain %.2f | recharge %.2f | sprint minimum %.2f\n",
-		g_flHL2AuxDrainRate, g_flHL2AuxRechargeRate, g_flHL2AuxStartMinimum );
+		g_flAuxDrainRate, g_flAuxRechargeRate, g_flAuxStartMinimum );
 	gEngfuncs.Con_Printf( "// anchor: health HUD cross/number; X/Y are HUD-space offsets\n" );
 	gEngfuncs.Con_Printf( "// battery bounds: %d x %d screen pixels; scale: 1.0\n",
 		width, height );
@@ -671,13 +669,13 @@ static void AuxPower_DrawGrid( void )
 		FillRGBA( 0, y, ScreenWidth, 1, 220, 220, 220, 28 );
 
 	// Stronger center guides make screen alignment easier to judge.
-	FillRGBA( ScreenWidth / 2, 0, 1, ScreenHeight, 236, 9, 77, 110 );
-	FillRGBA( 0, ScreenHeight / 2, ScreenWidth, 1, 236, 9, 77, 110 );
+	FillRGBA( ScreenWidth / 2, 0, 1, ScreenHeight, 255, 255, 255, 110 );
+	FillRGBA( 0, ScreenHeight / 2, ScreenWidth, 1, 255, 255, 255, 110 );
 }
 
 static void AuxPower_DrawEditorOverlay( int x, int y, int width, int height )
 {
-	int r = 236, g = 9, b = 77;
+	int r = 255, g = 255, b = 255;
 	int grid = AuxPower_GetGrid();
 	int cursorX = g_iAuxPowerCursorX;
 	int cursorY = g_iAuxPowerCursorY;
@@ -723,7 +721,7 @@ static void DrawAuxPowerMeter( float flPower )
 	int iEmptyWidth;
 	int iFillAlpha, iFrameAlpha;
 	wrect_t rcFill;
-	bool bSprinting = ( g_iHL2AuxFlagsPost & HL2_PM_SPRINTING ) != 0;
+	bool bSprinting = ( g_iAuxFlagsPost & PM_STATE_SPRINTING ) != 0;
 
 	// Do not treat an uninitialized prediction value as an empty reserve.
 	if( flPower < 0.0f )
@@ -731,8 +729,8 @@ static void DrawAuxPowerMeter( float flPower )
 	else if( flPower > 100.0f )
 		flPower = 100.0f;
 
-	// HL2 hides the suit-power display at full charge and shows it once
-	// any suit device has consumed power. Its HUD animation fades over 0.4s.
+	// Keep the meter hidden at full charge; show it once a suit device uses power.
+	// Its visibility animation fades over 0.4 seconds.
 	float flVisibilityStep = gHUD.m_flTimeDelta / 0.4f;
 	if( flVisibilityStep < 0.0f )
 		flVisibilityStep = 0.0f;
@@ -753,11 +751,12 @@ static void DrawAuxPowerMeter( float flPower )
 	if( g_flAuxHudVisibility <= 0.0f && !g_bAuxPowerEditorActive )
 		return;
 
-	// Use the HUD accent normally and the stock HUD red as a low-power warning.
-	if( flPower <= 20.0f )
-		UnpackRGB( r, g, b, RGB_REDISH );
+	// AUX POWER shares the HEV meter's 25% low-charge warning threshold.
+	// Both the remaining fill and the frame turn pure red at critical charge.
+	if( flPower <= HUD_DIGITAL_SUIT_WARNING_THRESHOLD )
+		HUD_DigitalSetRed( r, g, b );
 	else
-		UnpackRGB( r, g, b, RGB_YELLOWISH );
+		HUD_DigitalSetWhite( r, g, b );
 
 	// Fade both sprite pieces with the same overall visibility envelope.
 	// Only the fill gets the flashlight-like brightness boost while sprinting.
@@ -940,7 +939,7 @@ int CHudHealth::Draw( float flTime )
 	int a = 0, x, y;
 	int HealthWidth;
 
-	if( ( gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH ) || gEngfuncs.IsSpectateOnly() )
+	if( ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_HEALTH | HIDEHUD_ALL ) ) || gEngfuncs.IsSpectateOnly() )
 	{
 		HUD_VGuiHealthSetVisible( 0 );
 		return 1;
@@ -949,7 +948,8 @@ int CHudHealth::Draw( float flTime )
 	if( !m_hSprite )
 		m_hSprite = LoadSprite( PAIN_NAME );
 
-	// Has health changed? Flash the health #
+	// Keep the original fade path for the optional VGUI HUD. The sprite HUD
+	// has its own short, independently-tuned digital-display flash.
 	if( m_fFade )
 	{
 		m_fFade -= ( (float)gHUD.m_flTimeDelta * 20.0f );
@@ -959,56 +959,77 @@ int CHudHealth::Draw( float flTime )
 			m_fFade = 0;
 		}
 
-		// Fade the health number back to dim
 		a = MIN_ALPHA + ( m_fFade / FADE_TIME ) * 128;
 	}
 	else
 		a = MIN_ALPHA;
 
-	// If health is getting low, make it bright red
-	if( m_iHealth <= 15 )
+	if( m_iHealth <= HUD_DIGITAL_HEALTH_WARNING_THRESHOLD )
 		a = 255;
 
 	GetPainColor( r, g, b );
 	ScaleColors( r, g, b, a );
 
+	const int digitalAlpha = HUD_DigitalGetFlashAlpha(
+		m_flDigitalFlashRemaining, (float)gHUD.m_flTimeDelta );
+
 	// Only draw health if we have the suit.
 	if( ( (unsigned int)gHUD.m_iWeaponBits & ( 1u << WEAPON_SUIT ) ) != 0 )
 	{
-		HealthWidth = gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).right - gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).left;
-		int CrossWidth = gHUD.GetSpriteRect( m_HUD_cross ).right - gHUD.GetSpriteRect( m_HUD_cross ).left;
+		HealthWidth = gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).right -
+			gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).left;
+		int CrossWidth = gHUD.GetSpriteRect( m_HUD_cross ).right -
+			gHUD.GetSpriteRect( m_HUD_cross ).left;
 
 		y = ScreenHeight - gHUD.m_iFontHeight - gHUD.m_iFontHeight / 2;
-		x = CrossWidth + HealthWidth / 2;
+		const int vguiX = CrossWidth + HealthWidth / 2;
 
-		// Keep the legacy sprite renderer as a fallback. The VGUI label receives
-		// the same health value, RGB fade and number anchor as the original HUD.
+		// Keep the optional VGUI HUD on its original colour/fade path and anchor.
 		if( CVAR_GET_FLOAT( "hud_vgui" ) != 0.0f &&
-			HUD_VGuiHealthUpdate( m_iHealth, r, g, b, x, y + gHUD.m_iHudNumbersYOffset ) )
+			HUD_VGuiHealthUpdate( m_iHealth, r, g, b, vguiX, y + gHUD.m_iHudNumbersYOffset ) )
 		{
 			// VGUI owns the health number while the option is enabled.
 		}
 		else
 		{
 			HUD_VGuiHealthSetVisible( 0 );
+
+			int displayR, displayG, displayB;
+			GetPainColor( displayR, displayG, displayB );
+
+			// Low health stays solid red instead of fading into the background.
+			int displayAlpha = digitalAlpha;
+			if( m_iHealth <= HUD_DIGITAL_HEALTH_WARNING_THRESHOLD )
+			{
+				HUD_DigitalSetRed( displayR, displayG, displayB );
+				displayAlpha = HUD_DIGITAL_FLASH_ALPHA;
+
+				if( m_iHealth <= HUD_DIGITAL_LOW_HEALTH_THRESHOLD )
+					m_flDigitalFlashRemaining = 0.0f;
+			}
+
+			// Match the reference sprite layout: the cross sits directly above
+			// the left edge of the three digit slots, not beside the number.
 			x = CrossWidth / 2;
-			SPR_Set( gHUD.GetSprite( m_HUD_cross ), r, g, b );
-			SPR_DrawAdditive( 0, x, y, &gHUD.GetSpriteRect( m_HUD_cross ) );
 
-			x = CrossWidth + HealthWidth / 2;
-			x = gHUD.DrawHudNumber( x, y + gHUD.m_iHudNumbersYOffset, DHN_3DIGITS | DHN_DRAWZERO, m_iHealth, r, g, b );
-			x += HealthWidth / 2;
+			int crossR = displayR;
+			int crossG = displayG;
+			int crossB = displayB;
+			HUD_DigitalScaleColor( crossR, crossG, crossB, displayAlpha );
 
-			int iHeight = gHUD.m_iFontHeight;
-			int iWidth = HealthWidth / 10;
-			UnpackRGB( r, g, b, RGB_YELLOWISH );
-			FillRGBA( x, y + gHUD.m_iHudNumbersYOffset, iWidth, iHeight, r, g, b, a );
+			SPR_Set( gHUD.GetSprite( m_HUD_cross ), crossR, crossG, crossB );
+			SPR_DrawAdditive( 0, x, y - 10, &gHUD.GetSpriteRect( m_HUD_cross ) );
+
+			HUD_DigitalDrawNumber( x, y + gHUD.m_iHudNumbersYOffset,
+				m_iHealth, displayR, displayG, displayB, displayAlpha,
+				m_HUD_DigitsBG1, m_HUD_DigitsBG2 );
 		}
 
 		// Use the post-prediction local state, which contains the
 		// movement DLL's final fuser4 value for this user command.
-		float flAuxPower = ( g_flHL2AuxPowerPostRun >= 0.0f ) ?
-			g_flHL2AuxPowerPostRun : g_flHL2AuxPower;
+		// The established AUX POWER sprite meter is intentionally unchanged.
+		float flAuxPower = ( g_flAuxPowerPostRun >= 0.0f ) ?
+			g_flAuxPowerPostRun : g_flAuxPower;
 		DrawAuxPowerMeter( flAuxPower );
 	}
 	else
@@ -1161,7 +1182,7 @@ int CHudHealth::DrawDamage( float flTime )
 	if( !m_bitsDamage )
 		return 1;
 
-	UnpackRGB( r, g, b, RGB_YELLOWISH );
+	HUD_DigitalSetWhite( r, g, b );
 
 	a = (int)( fabs( sin( flTime * 2.0f ) ) * 256.0f );
 

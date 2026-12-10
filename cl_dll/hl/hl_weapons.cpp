@@ -858,6 +858,11 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 
 	// Set player variables that weapons code might check/alter
 	player.pev->button = cmd->buttons;
+	// The server applies cmd->viewangles before weapon processing. Mirror
+	// that same view direction in the predicted player entity so free-aim
+	// uses an identical base orientation under cl_lw 1.
+	player.pev->v_angle = Vector( cmd->viewangles[0], cmd->viewangles[1], cmd->viewangles[2] );
+	player.pev->punchangle = Vector( from->client.punchangle[0], from->client.punchangle[1], from->client.punchangle[2] );
 
 	player.pev->velocity = from->client.velocity;
 	player.pev->flags = from->client.flags;
@@ -886,6 +891,51 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 	if( from->client.m_iId )
 	{
 		player.m_pActiveItem = g_pWpns[from->client.m_iId];
+	}
+
+	// Report the command and capability metadata before prediction validation.
+	if( cmd && ( cmd->buttons & IN_ATTACK ) )
+	{
+		const int iPredictedFlags = player.m_pActiveItem ?
+			player.m_pActiveItem->iFlags() : -1;
+
+		gEngfuncs.Con_Printf(
+			"[FA PRED CHECK] tag=%d payload=(%.3f,%.3f,%.3f) weapon=%d flags=0x%X buttons=0x%X\n",
+			cmd->impact_index,
+			cmd->impact_position[0], cmd->impact_position[1],
+			cmd->impact_position[2],
+			player.m_pActiveItem ? player.m_pActiveItem->m_iId : -1,
+			iPredictedFlags, cmd->buttons );
+	}
+
+	// Mirror the validated usercmd free-aim state into client weapon prediction.
+	player.m_bFreeAimActive = FALSE;
+	player.m_flFreeAimYaw = 0.0f;
+	player.m_flFreeAimPitch = 0.0f;
+	if( cmd && cmd->impact_index == FREE_AIM_USERCMD_TAG &&
+		cmd->impact_position[2] >= 0.5f &&
+		cmd->impact_position[0] >= -FREE_AIM_MAX_YAW &&
+		cmd->impact_position[0] <= FREE_AIM_MAX_YAW &&
+		cmd->impact_position[1] >= -FREE_AIM_MAX_PITCH &&
+		cmd->impact_position[1] <= FREE_AIM_MAX_PITCH &&
+		player.m_pActiveItem &&
+		( player.m_pActiveItem->iFlags() & ITEM_FLAG_FREE_AIM ) )
+	{
+		player.m_bFreeAimActive = TRUE;
+		player.m_flFreeAimYaw = cmd->impact_position[0];
+		player.m_flFreeAimPitch = cmd->impact_position[1];
+
+		if( cmd->buttons & IN_ATTACK )
+		{
+			gEngfuncs.Con_Printf(
+				"[FA PRED] tag=%d payload=(%.3f,%.3f,%.3f) active=%d weapon=%d cmd=(%.3f,%.3f) punch=(%.3f,%.3f)\n",
+				cmd->impact_index, cmd->impact_position[0], cmd->impact_position[1],
+				cmd->impact_position[2], player.m_bFreeAimActive,
+				player.m_pActiveItem ? player.m_pActiveItem->m_iId : -1,
+				cmd->viewangles[0], cmd->viewangles[1],
+				player.pev->punchangle.x, player.pev->punchangle.y );
+		}
+
 	}
 
 	if( player.m_pActiveItem->m_iId == WEAPON_RPG )
@@ -1093,16 +1143,16 @@ runfuncs is 1 if this is the first time we've predicted this command.  If so, so
 be ignored
 =====================
 */
-extern float g_flHL2AuxPowerPostRun;
-extern float g_flHL2AuxPowerFrom;
-extern float g_flHL2AuxDrainRate;
-extern float g_flHL2AuxRechargeRate;
-extern float g_flHL2AuxStartMinimum;
-extern int g_iHL2AuxFlagsFrom;
-extern int g_iHL2AuxFlagsPost;
-extern int g_iHL2AuxButtons;
-extern unsigned int g_iHL2AuxWeaponsFrom;
-extern unsigned int g_iHL2AuxWeaponsPost;
+extern float g_flAuxPowerPostRun;
+extern float g_flAuxPowerFrom;
+extern float g_flAuxDrainRate;
+extern float g_flAuxRechargeRate;
+extern float g_flAuxStartMinimum;
+extern int g_iAuxFlagsFrom;
+extern int g_iAuxFlagsPost;
+extern int g_iAuxButtons;
+extern unsigned int g_iAuxWeaponsFrom;
+extern unsigned int g_iAuxWeaponsPost;
 
 void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed )
 {
@@ -1112,21 +1162,21 @@ void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s
 	// settings and button/flag state that determine suit-device activity.
 	if( from )
 	{
-		g_flHL2AuxPowerFrom = from->client.fuser4;
-		g_iHL2AuxFlagsFrom = from->client.iuser4;
-		g_iHL2AuxWeaponsFrom = (unsigned int)from->client.weapons;
+		g_flAuxPowerFrom = from->client.fuser4;
+		g_iAuxFlagsFrom = from->client.iuser4;
+		g_iAuxWeaponsFrom = (unsigned int)from->client.weapons;
 	}
 	if( to )
 	{
-		g_flHL2AuxPowerPostRun = to->client.fuser4;
-		g_iHL2AuxWeaponsPost = (unsigned int)to->client.weapons;
-		g_flHL2AuxDrainRate = to->client.vuser4[0];
-		g_flHL2AuxRechargeRate = to->client.vuser4[1];
-		g_flHL2AuxStartMinimum = to->client.vuser4[2];
-		g_iHL2AuxFlagsPost = to->client.iuser4;
+		g_flAuxPowerPostRun = to->client.fuser4;
+		g_iAuxWeaponsPost = (unsigned int)to->client.weapons;
+		g_flAuxDrainRate = to->client.vuser4[0];
+		g_flAuxRechargeRate = to->client.vuser4[1];
+		g_flAuxStartMinimum = to->client.vuser4[2];
+		g_iAuxFlagsPost = to->client.iuser4;
 	}
 	if( cmd )
-		g_iHL2AuxButtons = cmd->buttons;
+		g_iAuxButtons = cmd->buttons;
 
 #if CLIENT_WEAPONS
 	if( cl_lw && cl_lw->value )

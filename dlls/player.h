@@ -22,7 +22,7 @@
 #define PLAYER_MAX_SAFE_FALL_SPEED	580// approx 20 feet
 #define DAMAGE_FOR_FALL_SPEED		(float) 100 / ( PLAYER_FATAL_FALL_SPEED - PLAYER_MAX_SAFE_FALL_SPEED )// damage per unit per second.
 #define PLAYER_MIN_BOUNCE_SPEED		173
-#define PLAYER_FALL_PUNCH_THRESHHOLD 303.0f // Source HL2 landing-feedback threshold (600 gravity).
+#define PLAYER_FALL_PUNCH_THRESHHOLD 303.0f // Landing-feedback threshold (600 gravity).
 
 //
 // Player PHYSICS FLAGS bits
@@ -141,6 +141,12 @@ public:
 	int					m_rgiSuitNoRepeat[CSUITNOREPEAT];		// suit sentence no repeat list
 	float				m_rgflSuitNoRepeatTime[CSUITNOREPEAT];	// how long to wait before allowing repeat
 	int					m_lastDamageAmount;		// Last damage taken
+	float	m_flInjurySeverity; // Physical injury severity, 0.0 to 3.0.
+	float	m_flNextInjuryRecoveryTime; // Earliest time physical injury can recover.
+	int		m_iClientInjurySeverity; // Last injury severity byte sent to the client.
+	float m_flBloodLoss; // Accumulated blood loss, 0.0 to 100.0.
+	float m_flNextBloodDripTime; // Next periodic floor blood decal.
+	int m_iClientBloodLoss; // Last blood-loss byte sent to the client.
 	float				m_tbdPrev;				// Time-based damage timer
 
 	float				m_flgeigerRange;		// range to nearest radiation source
@@ -188,6 +194,10 @@ public:
 
 	Vector				m_vecAutoAim;
 	BOOL				m_fOnTarget;
+	// Per-usercmd manual free-aim state; transient and not saved/restored.
+	BOOL				m_bFreeAimActive;
+	float			m_flFreeAimYaw;
+	float			m_flFreeAimPitch;
 	int					m_iDeaths;
 	float				m_flRespawnTimer;	// used in PlayerDeathThink() to make sure players can always respawn
 
@@ -216,6 +226,8 @@ public:
 	virtual void Duck( void );
 	virtual void PreThink( void );
 	void UpdateMovementSpeed( void );
+	void UpdatePhysicalInjury( void );
+	void UpdateBloodLoss( void );
 	virtual void PostThink( void );
 	virtual Vector GetGunPosition( void );
 	virtual int TakeHealth( float flHealth, int bitsDamageType );

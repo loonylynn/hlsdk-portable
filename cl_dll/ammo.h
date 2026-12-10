@@ -16,6 +16,8 @@
 #if !defined(__AMMO_H__)
 #define __AMMO_H__
 
+#include "../common/weaponinfo.h"
+
 #define MAX_WEAPON_NAME 128
 
 #define WEAPON_FLAGS_SELECTONEMPTY	1
@@ -53,6 +55,10 @@ struct WEAPON
 	wrect_t rcZoomedCrosshair;
 	HSPRITE hZoomedAutoaim;
 	wrect_t rcZoomedAutoaim;
+	HSPRITE hDivider;
+	wrect_t rcDivider;
+	HSPRITE hAmmoText;
+	wrect_t rcAmmoText;
 };
 
 typedef int AMMO;

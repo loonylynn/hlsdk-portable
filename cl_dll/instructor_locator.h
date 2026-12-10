@@ -27,7 +27,8 @@ enum InstructorLocatorEffectFlags
 	LOCATOR_ICON_FX_NO_OFFSCREEN     = 0x00000200,
 	LOCATOR_ICON_FX_FORCE_CAPTION    = 0x00000400,
 	LOCATOR_ICON_FX_FADE_OUT         = 0x00000800,
-	LOCATOR_ICON_FX_FADE_IN          = 0x00001000
+	LOCATOR_ICON_FX_FADE_IN          = 0x00001000,
+	LOCATOR_ICON_FX_SHOW_WHEN_OCCLUDED = 0x00002000
 };
 
 enum InstructorLocatorArrowDirection
@@ -53,6 +54,7 @@ public:
 	bool m_bManaged;
 	float m_flVisibleSince;
 	float m_flIconOffset;
+	float m_flRelativeIconOffset;
 	bool m_isActive;
 	int m_serialNumber;
 	int m_frameLastUpdated;

@@ -40,6 +40,7 @@
 #include "netadr.h"
 #include "pm_shared.h"
 #include "xash_physint.h"
+#include "env_fog.h"
 
 extern DLL_GLOBAL ULONG		g_ulModelIndexPlayer;
 extern DLL_GLOBAL BOOL		g_fGameOver;
@@ -199,6 +200,7 @@ void ClientPutInServer( edict_t *pEntity )
 
 	// Allocate a CBasePlayer for pev, and call spawn
 	pPlayer->Spawn();
+	EnvFog_SendToClient( pEntity );
 
 	// Reset interpolation during first frame
 	pPlayer->pev->effects |= EF_NOINTERP;
@@ -758,6 +760,7 @@ void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 
 	// Link user messages here to make sure first client can get them...
 	LinkUserMessages();
+	EnvFog_Init();
 }
 
 /*
@@ -782,7 +785,7 @@ void PlayerPreThink( edict_t *pEntity )
 		const unsigned int uiWeapons = (unsigned int)pPlayer->pev->weapons;
 		const unsigned int uiFlags = (unsigned int)pPlayer->pev->iuser4;
 		const int iSuitState = ( ( uiWeapons & WEAPON_SUIT_MASK ) ? 1 : 0 ) |
-			( ( uiFlags & HL2_PM_HAS_SUIT ) ? 2 : 0 );
+			( ( uiFlags & PM_STATE_HAS_SUIT ) ? 2 : 0 );
 		if( iSuitState != s_iAuxPreSuitState )
 		{
 			ALERT( at_console, "[AUX SERVER] PreThink: weapons=0x%08x iuser4=0x%08x power=%.2f\n",
@@ -814,7 +817,7 @@ void PlayerPostThink( edict_t *pEntity )
 		const unsigned int uiWeapons = (unsigned int)pPlayer->pev->weapons;
 		const unsigned int uiFlags = (unsigned int)pPlayer->pev->iuser4;
 		const int iSuitState = ( ( uiWeapons & WEAPON_SUIT_MASK ) ? 1 : 0 ) |
-			( ( uiFlags & HL2_PM_HAS_SUIT ) ? 2 : 0 );
+			( ( uiFlags & PM_STATE_HAS_SUIT ) ? 2 : 0 );
 		if( iSuitState != s_iAuxPostSuitState )
 		{
 			ALERT( at_console, "[AUX SERVER] PostThink: weapons=0x%08x iuser4=0x%08x power=%.2f\n",
@@ -1262,6 +1265,8 @@ int AddToFullPack( struct entity_state_s *state, int e, edict_t *ent, edict_t *h
 
 	state->skin = ent->v.skin;
 	state->effects = ent->v.effects;
+
+
 
 	// This non-player entity is being moved by the game .dll and not the physics simulation system
 	//  make sure that we interpolate it's position on the client if it moves
@@ -1822,7 +1827,7 @@ void UpdateClientData( const struct edict_s *ent, int sendweapons, struct client
 	const unsigned int uiClientWeapons = (unsigned int)cd->weapons;
 	const unsigned int uiClientFlags = (unsigned int)cd->iuser4;
 	const int iClientSuitState = ( ( uiClientWeapons & WEAPON_SUIT_MASK ) ? 1 : 0 ) |
-		( ( uiClientFlags & HL2_PM_HAS_SUIT ) ? 2 : 0 );
+		( ( uiClientFlags & PM_STATE_HAS_SUIT ) ? 2 : 0 );
 	if( iClientSuitState != s_iAuxClientDataSuitState )
 	{
 		ALERT( at_console, "[AUX SERVER] ClientData: weapons=0x%08x iuser4=0x%08x power=%.2f\n",
@@ -1895,6 +1900,33 @@ void CmdStart( const edict_t *player, const struct usercmd_s *cmd, unsigned int 
 		UTIL_SetGroupTrace( pl->pev->groupinfo, GROUP_OP_AND );
 	}
 
+	// Read the independent free-aim payload from the existing modder-reserved
+	// usercmd impact fields. Reject malformed values and weapons with real alt-fire.
+	pl->m_bFreeAimActive = FALSE;
+	pl->m_flFreeAimYaw = 0.0f;
+	pl->m_flFreeAimPitch = 0.0f;
+	if( cmd && cmd->impact_index == FREE_AIM_USERCMD_TAG &&
+		cmd->impact_position[2] >= 0.5f &&
+		cmd->impact_position[0] >= -FREE_AIM_MAX_YAW &&
+		cmd->impact_position[0] <= FREE_AIM_MAX_YAW &&
+		cmd->impact_position[1] >= -FREE_AIM_MAX_PITCH &&
+		cmd->impact_position[1] <= FREE_AIM_MAX_PITCH &&
+		pl->m_pActiveItem && ( pl->m_pActiveItem->iFlags() & ITEM_FLAG_FREE_AIM ) )
+	{
+		pl->m_bFreeAimActive = TRUE;
+		pl->m_flFreeAimYaw = cmd->impact_position[0];
+		pl->m_flFreeAimPitch = cmd->impact_position[1];
+	}
+
+
+	if( cmd && ( cmd->buttons & IN_ATTACK ) )
+	{
+		ALERT( at_console,
+			"[FA SERVER CMD] tag=%d payload=(%.3f,%.3f,%.3f) active=%d weapon=%d\n",
+			cmd->impact_index, cmd->impact_position[0], cmd->impact_position[1],
+			cmd->impact_position[2], pl->m_bFreeAimActive,
+			pl->m_pActiveItem ? pl->m_pActiveItem->m_iId : -1 );
+	}
 	pl->random_seed = random_seed;
 }
 
