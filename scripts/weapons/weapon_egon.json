@@ -25,5 +25,11 @@
     "view": "models/v_egon.mdl",
     "world": "models/w_egon.mdl",
     "player": "models/p_egon.mdl"
+  },
+  "overheating": {
+    "heat_per_shot": 0,
+    "heat_per_second": 42,
+    "cooling_rate": 18,
+    "restart_threshold": 30
   }
 }

@@ -26,6 +26,7 @@
 
 #include "usercmd.h"
 #include "entity_state.h"
+#include "cl_entity.h"
 #include "demo_api.h"
 #include "pm_defs.h"
 #include "event_api.h"
@@ -324,6 +325,121 @@ Vector CBaseEntity::FireBulletsPlayer ( ULONG cShots, Vector vecSrc, Vector vecD
 	return Vector( x * vecSpread.x, y * vecSpread.y, 0.0f );
 }
 
+CBasePlayerWeapon::CBasePlayerWeapon( void )
+	: m_flWeaponHeat( 0.0f ), m_flWeaponHeatLastUpdate( 0.0f ),
+	  m_bWeaponOverheated( FALSE )
+{
+}
+
+
+BOOL CBasePlayerWeapon::UsesWeaponHeat( void ) const
+{
+	return GetWeaponHeatPerShot() > 0.0f || GetWeaponHeatPerSecond() > 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatPerShot( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatPerShot() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatPerSecond( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatPerSecond() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatCoolingRate( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatCoolingRate() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatResumeThreshold( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatResumeThreshold() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeat( void ) const
+{
+	return m_flWeaponHeat;
+}
+
+BOOL CBasePlayerWeapon::IsWeaponOverheated( void ) const
+{
+	return m_bWeaponOverheated ? TRUE : FALSE;
+}
+
+void CBasePlayerWeapon::UpdateWeaponHeat( void )
+{
+	if( !UsesWeaponHeat() || !gpGlobals )
+		return;
+
+	const float flCurrentTime = gpGlobals->time;
+	if( m_flWeaponHeatLastUpdate <= 0.0f || flCurrentTime < m_flWeaponHeatLastUpdate )
+	{
+		m_flWeaponHeatLastUpdate = flCurrentTime;
+		return;
+	}
+
+	// Holstered weapons cool while inactive; apply the full elapsed interval
+	// when they are selected again rather than truncating it to a few seconds.
+	const float flElapsed = flCurrentTime - m_flWeaponHeatLastUpdate;
+
+	if( flElapsed > 0.0f && m_flWeaponHeat > 0.0f )
+	{
+		m_flWeaponHeat -= GetWeaponHeatCoolingRate() * flElapsed;
+		if( m_flWeaponHeat < 0.0f )
+			m_flWeaponHeat = 0.0f;
+	}
+
+	m_flWeaponHeatLastUpdate = flCurrentTime;
+	if( m_bWeaponOverheated && m_flWeaponHeat <= GetWeaponHeatResumeThreshold() )
+		m_bWeaponOverheated = FALSE;
+}
+
+BOOL CBasePlayerWeapon::AddWeaponHeat( float flAmount )
+{
+	if( !UsesWeaponHeat() || flAmount <= 0.0f || !gpGlobals || m_bWeaponOverheated )
+		return FALSE;
+
+	UpdateWeaponHeat();
+	m_flWeaponHeat += flAmount;
+	if( m_flWeaponHeat > 100.0f )
+		m_flWeaponHeat = 100.0f;
+
+	m_flWeaponHeatLastUpdate = gpGlobals->time;
+	if( !m_bWeaponOverheated && m_flWeaponHeat >= 100.0f )
+	{
+		m_bWeaponOverheated = TRUE;
+		ResetEmptySound();
+		PlayEmptySound();
+		return TRUE;
+	}
+
+	return FALSE;
+}
+
+void CBasePlayerWeapon::RestorePredictedWeaponHeat( float flHeat, int iOverheated )
+{
+	if( !UsesWeaponHeat() )
+		return;
+
+	if( flHeat < 0.0f )
+		flHeat = 0.0f;
+	else if( flHeat > 100.0f )
+		flHeat = 100.0f;
+
+	m_flWeaponHeat = flHeat;
+	m_bWeaponOverheated = iOverheated ? TRUE : FALSE;
+	m_flWeaponHeatLastUpdate = gpGlobals ? gpGlobals->time : 0.0f;
+}
+
 /*
 =====================
 CBasePlayerWeapon::ItemPostFrame
@@ -333,6 +449,8 @@ Handles weapon firing, reloading, etc.
 */
 void CBasePlayerWeapon::ItemPostFrame( void )
 {
+	UpdateWeaponHeat();
+
 	if( ( m_fInReload ) && ( m_pPlayer->m_flNextAttack <= 0.0f ) )
 	{
 #if 1
@@ -350,6 +468,13 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 		m_iClip += 10;
 #endif
 		m_fInReload = FALSE;
+	}
+
+	// Match the server lockout while keeping reload and passive cooling available.
+	if( IsWeaponOverheated() && ( m_pPlayer->pev->button & ( IN_ATTACK | IN_ATTACK2 ) ) )
+	{
+		m_fFireOnEmpty = FALSE;
+		return;
 	}
 
 	if( ( m_pPlayer->pev->button & IN_ATTACK2 ) && ( m_flNextSecondaryAttack <= 0.0f ) )
@@ -827,13 +952,20 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pCurrent->m_flTimeWeaponIdle = pfrom->m_flTimeWeaponIdle;
 		pCurrent->pev->fuser1 = pfrom->fuser1;
 		pCurrent->pev->fuser4 = pfrom->fuser4;
-		pCurrent->m_flStartThrow = pfrom->fuser2;
-		pCurrent->m_flReleaseThrow = pfrom->fuser3;
+		if( pCurrent->UsesWeaponHeat() && pfrom->m_iId == i )
+		{
+			pCurrent->RestorePredictedWeaponHeat( pfrom->fuser2, pfrom->iuser4 );
+		}
+		else
+		{
+			pCurrent->m_flStartThrow = pfrom->fuser2;
+			pCurrent->m_flReleaseThrow = pfrom->fuser3;
+			if( pCurrent == &g_TeleportGrenade )
+				g_TeleportGrenade.m_iProjectileActive = pfrom->iuser4;
+		}
 		pCurrent->m_chargeReady = pfrom->iuser1;
 		pCurrent->m_fInAttack = pfrom->iuser2;
 		pCurrent->m_fireState = pfrom->iuser3;
-		if( pCurrent == &g_TeleportGrenade )
-			g_TeleportGrenade.m_iProjectileActive = pfrom->iuser4;
 
 		pCurrent->m_iSecondaryAmmoType = (int)from->client.vuser3[2];
 		pCurrent->m_iPrimaryAmmoType = (int)from->client.vuser4[0];
@@ -1047,13 +1179,24 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		pto->m_flTimeWeaponIdle = pCurrent->m_flTimeWeaponIdle;
 		pto->fuser1 = pCurrent->pev->fuser1;
 		pto->fuser4 = pCurrent->pev->fuser4;
-		pto->fuser2 = pCurrent->m_flStartThrow;
 		pto->fuser3 = pCurrent->m_flReleaseThrow;
 		pto->iuser1 = pCurrent->m_chargeReady;
 		pto->iuser2 = pCurrent->m_fInAttack;
 		pto->iuser3 = pCurrent->m_fireState;
-		if( pCurrent == &g_TeleportGrenade )
-			pto->iuser4 = g_TeleportGrenade.m_iProjectileActive;
+		if( pCurrent->UsesWeaponHeat() )
+		{
+			pto->m_iId = i;
+			pto->fuser2 = pCurrent->GetWeaponHeat();
+			pto->iuser4 = pCurrent->IsWeaponOverheated() ? 1 : 0;
+		}
+		else
+		{
+			pto->fuser2 = pCurrent->m_flStartThrow;
+			if( pCurrent == &g_TeleportGrenade )
+				pto->iuser4 = g_TeleportGrenade.m_iProjectileActive;
+			else
+				pto->iuser4 = 0;
+		}
 
 		// Decrement weapon counters, server does this at same time ( during post think, after doing everything else )
 		pto->m_flNextReload -= cmd->msec / 1000.0f;
@@ -1154,6 +1297,59 @@ extern int g_iAuxButtons;
 extern unsigned int g_iAuxWeaponsFrom;
 extern unsigned int g_iAuxWeaponsPost;
 
+/*
+=====================
+HUD_UpdateViewModelHeat
+
+Pass active-weapon heat to the renderer through the viewmodel's user fields.
+The renderer consumes this only while drawing the local first-person model.
+=====================
+*/
+static void HUD_UpdateViewModelHeat( const local_state_s *state )
+{
+	struct cl_entity_s *viewModel;
+	CBasePlayerWeapon *weapon;
+	int weaponId;
+
+	viewModel = gEngfuncs.GetViewModel();
+	if( !viewModel )
+		return;
+
+	// Clear previous data first so switching to an unheated weapon cannot
+	// leave a stale overlay on the new viewmodel.
+	viewModel->curstate.iuser1 = 0;
+	viewModel->curstate.fuser1 = 0.0f;
+	viewModel->curstate.fuser2 = 0.0f;
+
+	if( !state )
+		return;
+
+	weaponId = state->client.m_iId;
+	if( weaponId <= 0 || weaponId >= MAX_WEAPONS )
+		return;
+
+	// Also initialize the prediction objects when cl_lw is disabled. In
+	// that case the heat data below comes from the server weapon-data packet.
+	HUD_InitClientWeapons();
+
+	weapon = g_pWpns[weaponId];
+	if( !weapon || !weapon->UsesWeaponHeat() )
+		return;
+
+	if( state->weapondata[weaponId].m_iId == weaponId )
+	{
+		weapon->RestorePredictedWeaponHeat(
+			state->weapondata[weaponId].fuser2,
+			state->weapondata[weaponId].iuser4 );
+	}
+
+	// Shared client/renderer contract:
+	// iuser1 = heat marker, fuser1 = heat [0..1], fuser2 = restart threshold [0..1].
+	viewModel->curstate.iuser1 = 0x4854; // "HT"
+	viewModel->curstate.fuser1 = weapon->GetWeaponHeat() * 0.01f;
+	viewModel->curstate.fuser2 = weapon->GetWeaponHeatResumeThreshold() * 0.01f;
+}
+
 void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s *to, struct usercmd_s *cmd, int runfuncs, double time, unsigned int random_seed )
 {
 	g_runfuncs = runfuncs;
@@ -1196,6 +1392,9 @@ void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s
 		to->client.velocity = to->client.velocity - forward * g_flApplyVel * 5; 
 		g_irunninggausspred = false;
 	}
+
+	// Feed the current predicted/authoritative heat into the engine viewmodel.
+	HUD_UpdateViewModelHeat( to );
 
 	// All games can use FOV state
 	g_lastFOV = to->client.fov;

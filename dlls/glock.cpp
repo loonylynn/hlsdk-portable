@@ -194,6 +194,7 @@ void CGlock::GlockFire( BOOL fUseAutoAim )
 		( PISTOL_CONE_6DEGREES - PISTOL_CONE_1DEGREES ) * flRamp;
 
 	m_iClip--;
+	AddWeaponHeat( GetWeaponHeatPerShot() );
 
 	m_pPlayer->pev->effects = (int)( m_pPlayer->pev->effects ) | EF_MUZZLEFLASH;
 

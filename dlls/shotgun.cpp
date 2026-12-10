@@ -138,6 +138,7 @@ void CShotgun::PrimaryAttack()
 	m_pPlayer->m_iWeaponFlash = NORMAL_GUN_FLASH;
 
 	m_iClip--;
+	AddWeaponHeat( GetWeaponHeatPerShot() );
 
 	int flags;
 #if CLIENT_WEAPONS
@@ -208,6 +209,7 @@ void CShotgun::SecondaryAttack( void )
 	m_pPlayer->m_iWeaponFlash = NORMAL_GUN_FLASH;
 
 	m_iClip -= 2;
+	AddWeaponHeat( GetWeaponHeatPerShot() * 2.0f );
 
 	int flags;
 #if CLIENT_WEAPONS

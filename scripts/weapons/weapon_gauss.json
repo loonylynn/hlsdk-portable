@@ -25,5 +25,11 @@
     "view": "models/v_gauss.mdl",
     "world": "models/w_gauss.mdl",
     "player": "models/p_gauss.mdl"
+  },
+  "overheating": {
+    "heat_per_shot": 16,
+    "heat_per_second": 0,
+    "cooling_rate": 20,
+    "restart_threshold": 30
   }
 }

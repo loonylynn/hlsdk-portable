@@ -229,3 +229,34 @@ not yet create runtime instances or dispatch attacks through
 `WeaponBehaviorRegistry`. The first implementation milestone is to register
 and exercise one shared semi-automatic behaviour through the new lifecycle
 without changing the visible weapon behaviour.
+
+
+## Overheating profiles
+
+A weapon definition may include an optional `overheating` object. Omitting it
+leaves overheating disabled. The object accepts:
+
+- `heat_per_shot`: heat added by each successful shot (0-100).
+- `heat_per_second`: heat added while a continuous weapon is firing (0-1000).
+- `cooling_rate`: heat removed per second when not firing (0-100).
+- `restart_threshold`: heat level at which an overheated weapon can fire again (0-99.9).
+
+At least one heat-generation value must be greater than zero. Both can be
+non-zero for weapons that combine discrete shots and sustained firing. Heat is
+clamped to 100; reaching 100 locks primary and secondary fire until the heat
+falls to the configured restart threshold. Reloading and passive cooling
+remain available during the lockout.
+
+For example, a continuous beam weapon can use:
+
+```json
+"overheating": {
+  "heat_per_shot": 0,
+  "heat_per_second": 42,
+  "cooling_rate": 18,
+  "restart_threshold": 30
+}
+```
+
+The profile is shared by native and framework weapons, and the per-instance
+heat/lockout state is included in save/restore and weapon-data synchronization.

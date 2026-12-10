@@ -196,6 +196,54 @@
         }
       }
     },
+    "overheating": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "heat_per_shot",
+        "heat_per_second",
+        "cooling_rate",
+        "restart_threshold"
+      ],
+      "properties": {
+        "heat_per_shot": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "heat_per_second": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "cooling_rate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100
+        },
+        "restart_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 100
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "heat_per_shot": {
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "heat_per_second": {
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      ]
+    },
     "behavior": {
       "type": "object",
       "additionalProperties": false,

@@ -51,6 +51,7 @@ namespace WeaponFramework
 		bool automatic;
 		int drawAnimation, fireAnimation, reloadAnimation, idleAnimation;
 		const char *fireSound;
+		float heatPerShot, heatPerSecond, heatCoolingRate, heatResumeThreshold;
 	};
 
 	class WeaponDefinition
@@ -92,6 +93,10 @@ namespace WeaponFramework
 		int GetReloadAnimation() const;
 		int GetIdleAnimation() const;
 		const char *GetFireSound() const;
+		float GetHeatPerShot() const;
+		float GetHeatPerSecond() const;
+		float GetHeatCoolingRate() const;
+		float GetHeatResumeThreshold() const;
 
 	private:
 		friend class WeaponRegistry;
@@ -118,6 +123,7 @@ namespace WeaponFramework
 		bool m_automatic;
 		int m_drawAnimation, m_fireAnimation, m_reloadAnimation, m_idleAnimation;
 		char m_fireSound[ModelPathCapacity];
+		float m_heatPerShot, m_heatPerSecond, m_heatCoolingRate, m_heatResumeThreshold;
 		bool m_valid;
 	};
 }

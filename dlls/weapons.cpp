@@ -485,6 +485,9 @@ TYPEDESCRIPTION	CBasePlayerWeapon::m_SaveData[] =
 	DEFINE_FIELD( CBasePlayerWeapon, m_iSecondaryAmmoType, FIELD_INTEGER ),
 	DEFINE_FIELD( CBasePlayerWeapon, m_iClip, FIELD_INTEGER ),
 	DEFINE_FIELD( CBasePlayerWeapon, m_iDefaultAmmo, FIELD_INTEGER ),
+	DEFINE_FIELD( CBasePlayerWeapon, m_flWeaponHeat, FIELD_FLOAT ),
+	DEFINE_FIELD( CBasePlayerWeapon, m_flWeaponHeatLastUpdate, FIELD_TIME ),
+	DEFINE_FIELD( CBasePlayerWeapon, m_bWeaponOverheated, FIELD_INTEGER ),
 	//DEFINE_FIELD( CBasePlayerWeapon, m_iClientClip, FIELD_INTEGER ), reset to zero on load so hud gets updated correctly
 	//DEFINE_FIELD( CBasePlayerWeapon, m_iClientWeaponState, FIELD_INTEGER ), reset to zero on load so hud gets updated correctly
 };
@@ -705,8 +708,126 @@ BOOL CanAttack( float attack_time, float curtime, BOOL isPredicted )
 	}
 }
 
+CBasePlayerWeapon::CBasePlayerWeapon( void )
+	: m_flWeaponHeat( 0.0f ), m_flWeaponHeatLastUpdate( 0.0f ),
+	  m_bWeaponOverheated( FALSE )
+{
+}
+
+
+BOOL CBasePlayerWeapon::UsesWeaponHeat( void ) const
+{
+	return GetWeaponHeatPerShot() > 0.0f || GetWeaponHeatPerSecond() > 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatPerShot( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatPerShot() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatPerSecond( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatPerSecond() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatCoolingRate( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatCoolingRate() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeatResumeThreshold( void ) const
+{
+	const WeaponFramework::WeaponDefinition *pDefinition =
+		WeaponFramework::GetRegistry().FindById( m_iId );
+	return pDefinition ? pDefinition->GetHeatResumeThreshold() : 0.0f;
+}
+
+float CBasePlayerWeapon::GetWeaponHeat( void ) const
+{
+	return m_flWeaponHeat;
+}
+
+BOOL CBasePlayerWeapon::IsWeaponOverheated( void ) const
+{
+	return m_bWeaponOverheated ? TRUE : FALSE;
+}
+
+void CBasePlayerWeapon::UpdateWeaponHeat( void )
+{
+	if( !UsesWeaponHeat() || !gpGlobals )
+		return;
+
+	const float flCurrentTime = gpGlobals->time;
+	if( m_flWeaponHeatLastUpdate <= 0.0f || flCurrentTime < m_flWeaponHeatLastUpdate )
+	{
+		m_flWeaponHeatLastUpdate = flCurrentTime;
+		return;
+	}
+
+	// Holstered weapons cool while inactive; apply the full elapsed interval
+	// when they are selected again rather than truncating it to a few seconds.
+	const float flElapsed = flCurrentTime - m_flWeaponHeatLastUpdate;
+
+	if( flElapsed > 0.0f && m_flWeaponHeat > 0.0f )
+	{
+		m_flWeaponHeat -= GetWeaponHeatCoolingRate() * flElapsed;
+		if( m_flWeaponHeat < 0.0f )
+			m_flWeaponHeat = 0.0f;
+	}
+
+	m_flWeaponHeatLastUpdate = flCurrentTime;
+	if( m_bWeaponOverheated && m_flWeaponHeat <= GetWeaponHeatResumeThreshold() )
+		m_bWeaponOverheated = FALSE;
+}
+
+BOOL CBasePlayerWeapon::AddWeaponHeat( float flAmount )
+{
+	if( !UsesWeaponHeat() || flAmount <= 0.0f || !gpGlobals || m_bWeaponOverheated )
+		return FALSE;
+
+	UpdateWeaponHeat();
+	m_flWeaponHeat += flAmount;
+	if( m_flWeaponHeat > 100.0f )
+		m_flWeaponHeat = 100.0f;
+
+	m_flWeaponHeatLastUpdate = gpGlobals->time;
+	if( !m_bWeaponOverheated && m_flWeaponHeat >= 100.0f )
+	{
+		m_bWeaponOverheated = TRUE;
+		ResetEmptySound();
+		PlayEmptySound();
+		return TRUE;
+	}
+
+	return FALSE;
+}
+
+void CBasePlayerWeapon::RestorePredictedWeaponHeat( float flHeat, int iOverheated )
+{
+	if( !UsesWeaponHeat() )
+		return;
+
+	if( flHeat < 0.0f )
+		flHeat = 0.0f;
+	else if( flHeat > 100.0f )
+		flHeat = 100.0f;
+
+	m_flWeaponHeat = flHeat;
+	m_bWeaponOverheated = iOverheated ? TRUE : FALSE;
+	m_flWeaponHeatLastUpdate = gpGlobals ? gpGlobals->time : 0.0f;
+}
+
+
 void CBasePlayerWeapon::ItemPostFrame( void )
 {
+	UpdateWeaponHeat();
+
 	if( ( m_fInReload ) && ( m_pPlayer->m_flNextAttack <= UTIL_WeaponTimeBase() ) )
 	{
 		// complete the reload. 
@@ -719,6 +840,14 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 		m_pPlayer->TabulateAmmo();
 
 		m_fInReload = FALSE;
+	}
+
+	// An overheated weapon cannot fire until it cools below its restart threshold.
+	// Reloading and passive cooling remain available during the lockout.
+	if( IsWeaponOverheated() && ( m_pPlayer->pev->button & ( IN_ATTACK | IN_ATTACK2 ) ) )
+	{
+		m_fFireOnEmpty = FALSE;
+		return;
 	}
 
 	if( !(m_pPlayer->pev->button & IN_ATTACK ) )

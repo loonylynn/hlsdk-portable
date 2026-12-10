@@ -25,5 +25,11 @@
     "view": "models/v_shotgun.mdl",
     "world": "models/w_shotgun.mdl",
     "player": "models/p_shotgun.mdl"
+  },
+  "overheating": {
+    "heat_per_shot": 28,
+    "heat_per_second": 0,
+    "cooling_rate": 10,
+    "restart_threshold": 30
   }
 }
