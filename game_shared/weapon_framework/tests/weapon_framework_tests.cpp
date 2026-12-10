@@ -101,7 +101,9 @@ namespace
 		"\"behavior\":{\"type\":\"hitscan\",\"bullet_type\":\"9mm\",\"damage\":20,"
 			"\"pellets\":1,\"range\":4096,\"spread\":0.02,\"fire_rate\":0.25,"
 			"\"reload_time\":1.2,\"automatic\":false,\"fire_sound\":\"weapons/test_fire.wav\","
-			"\"animations\":{\"draw\":0,\"fire\":1,\"reload\":2,\"idle\":0}}"
+			"\"animations\":{\"draw\":0,\"fire\":1,\"reload\":2,\"idle\":0}},"
+		"\"overheating\":{\"heat_per_shot\":5.0,\"heat_per_second\":0.0,"
+			"\"cooling_rate\":20.0,\"restart_threshold\":30.0}"
 		"}";
 
 	const char kUnknownFieldDefinition[] =
@@ -337,6 +339,10 @@ namespace
 		CHECK(definition.GetViewModel() != NULL);
 		CHECK(definition.GetWorldModel() != NULL);
 		CHECK(definition.GetPlayerModel() == NULL);
+		CHECK(definition.GetHeatPerShot() == 0.0f);
+		CHECK(definition.GetHeatPerSecond() == 0.0f);
+		CHECK(definition.GetHeatCoolingRate() == 0.0f);
+		CHECK(definition.GetHeatResumeThreshold() == 0.0f);
 
 		CHECK(!ParseWeaponDefinitionJson(kUnknownFieldDefinition,
 			strlen(kUnknownFieldDefinition), definition));
@@ -432,6 +438,10 @@ namespace
 		CHECK(definition.GetFireAnimation() == 1);
 		CHECK(definition.GetReloadAnimation() == 2);
 		CHECK(definition.GetIdleAnimation() == 0);
+		CHECK(definition.GetHeatPerShot() > 4.99f && definition.GetHeatPerShot() < 5.01f);
+		CHECK(definition.GetHeatPerSecond() == 0.0f);
+		CHECK(definition.GetHeatCoolingRate() > 19.99f && definition.GetHeatCoolingRate() < 20.01f);
+		CHECK(definition.GetHeatResumeThreshold() > 29.99f && definition.GetHeatResumeThreshold() < 30.01f);
 	}
 
 	void TestNativeBehaviorContracts()
