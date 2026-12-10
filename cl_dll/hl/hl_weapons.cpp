@@ -780,6 +780,15 @@ void HUD_WeaponsPostThink( local_state_s *from, local_state_s *to, usercmd_t *cm
 		if( pCurrent->UsesWeaponHeat() && pfrom->m_iId == i )
 		{
 			pCurrent->RestorePredictedWeaponHeat( pfrom->fuser2, pfrom->iuser4 );
+
+			// RestorePredictedWeaponHeat resets the prediction clock. Move it
+			// back to the start of this usercmd and cool every owned heat weapon,
+			// including holstered weapons, before producing the next state.
+			if( cmd && gpGlobals )
+			{
+				pCurrent->m_flWeaponHeatLastUpdate = gpGlobals->time - cmd->msec * 0.001f;
+				pCurrent->UpdateWeaponHeat();
+			}
 		}
 		else
 		{
