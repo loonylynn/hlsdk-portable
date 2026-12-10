@@ -1684,7 +1684,8 @@ namespace
 			edict_t *entity = ragdoll.entity;
 			if( !entity || entity->free ||
 				entity->serialnumber != ragdoll.serialNumber ||
-				( entity->v.flags & FL_KILLME ) )
+				( entity->v.flags & FL_KILLME ) ||
+				( entity->v.effects & EF_NODRAW ) )
 				continue;
 
 			if( !lowViolence )
