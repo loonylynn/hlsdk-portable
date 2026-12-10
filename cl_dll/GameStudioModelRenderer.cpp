@@ -21,6 +21,7 @@
 
 #include "studio_util.h"
 #include "r_studioint.h"
+#include "ragdoll.h"
 
 #include "StudioModelRenderer.h"
 #include "GameStudioModelRenderer.h"
