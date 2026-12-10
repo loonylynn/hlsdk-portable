@@ -106,6 +106,16 @@ namespace
 			"\"cooling_rate\":20.0,\"restart_threshold\":30.0}"
 		"}";
 
+	const char kZeroHeatDefinition[] =
+		"{"
+		"\"format_version\":1,"
+		"\"identity\":{\"name\":\"sample:weapon/zero_heat\",\"entity_classname\":\"weapon_test_zero_heat\"},"
+		"\"inventory\":{\"slot\":1,\"position\":0,\"weight\":1,\"flags\":[]},"
+		"\"ammo\":{\"clip_size\":1,\"default_ammo\":1,\"primary\":{\"type\":\"ammo\",\"max_carry\":1,\"pickup_amount\":1},\"secondary\":null},"
+		"\"models\":{\"view\":\"models/v_test.mdl\",\"world\":\"models/w_test.mdl\",\"player\":null},"
+		"\"overheating\":{\"heat_per_shot\":0,\"heat_per_second\":0,\"cooling_rate\":20,\"restart_threshold\":30}"
+		"}";
+
 	const char kUnknownFieldDefinition[] =
 		"{"
 		"\"format_version\":1,"
@@ -442,6 +452,7 @@ namespace
 		CHECK(definition.GetHeatPerSecond() == 0.0f);
 		CHECK(definition.GetHeatCoolingRate() > 19.99f && definition.GetHeatCoolingRate() < 20.01f);
 		CHECK(definition.GetHeatResumeThreshold() > 29.99f && definition.GetHeatResumeThreshold() < 30.01f);
+		CHECK(!ParseWeaponDefinitionJson(kZeroHeatDefinition, strlen(kZeroHeatDefinition), definition));
 	}
 
 	void TestNativeBehaviorContracts()
