@@ -269,12 +269,14 @@ namespace
 		int serialNumber;
 		float startTime;
 		float duration;
+		float startAlpha;
 
 		NPCPhysicsRetiringCorpse()
 			: entity( NULL ),
 			  serialNumber( 0 ),
 			  startTime( 0.0f ),
-			  duration( 0.0f )
+			  duration( 0.0f ),
+			  startAlpha( 255.0f )
 		{
 		}
 	};
@@ -328,6 +330,12 @@ namespace
 		float lastOriginChangeTime;
 		float nextPlayerPushDebugTime;
 		bool firstPoseSendReported;
+		bool lowViolenceFadeStarted;
+		int lowViolenceOriginalRenderMode;
+		int lowViolenceOriginalRenderFx;
+		float lowViolenceOriginalRenderAmount;
+		float lowViolenceFadeStartTime;
+		float lowViolenceFadeDuration;
 		bool important;
 		::Vector entityOriginOffset;
 		std::vector<RagdollBone> bones;
@@ -370,6 +378,12 @@ namespace
 			  lastOriginChangeTime( 0.0f ),
 			  nextPlayerPushDebugTime( 0.0f ),
 			  firstPoseSendReported( false ),
+			  lowViolenceFadeStarted( false ),
+			  lowViolenceOriginalRenderMode( kRenderNormal ),
+			  lowViolenceOriginalRenderFx( 0 ),
+			  lowViolenceOriginalRenderAmount( 255.0f ),
+			  lowViolenceFadeStartTime( 0.0f ),
+			  lowViolenceFadeDuration( 0.0f ),
 			  important( false ),
 			  blastDebugBodyID(),
 			  blastDebugBodyIndex( -1 ),
@@ -1570,24 +1584,37 @@ namespace
 			? oldestInvisibleIndex : oldestIndex;
 	}
 
-	static bool NPCPhysics_StartRagdollFade( edict_t *entity, int serialNumber )
+	static bool NPCPhysics_StartRagdollFade(
+		edict_t *entity,
+		int serialNumber,
+		float startAlpha = 255.0f,
+		float durationOverride = 0.0f )
 	{
+		const bool continuingFade =
+			std::isfinite( durationOverride ) && durationOverride > 0.0f;
 		const float fadeEnabled =
 			NPCPhysics_GetCvar( "sv_npc_vphysics_fade_on_retire", 1.0f );
 		if( !entity || entity->free || entity->serialnumber != serialNumber ||
-			!std::isfinite( fadeEnabled ) || fadeEnabled < 0.5f )
+			( !continuingFade &&
+			  ( !std::isfinite( fadeEnabled ) || fadeEnabled < 0.5f ) ) )
 			return false;
 
-		float duration = NPCPhysics_GetCvar( "sv_npc_vphysics_fade_time", 2.0f );
+		float duration = continuingFade
+			? durationOverride
+			: NPCPhysics_GetCvar( "sv_npc_vphysics_fade_time", 2.0f );
 		if( !std::isfinite( duration ) || duration <= 0.0f )
 			return false;
 		duration = (std::min)( duration, 30.0f );
+		if( !std::isfinite( startAlpha ) )
+			startAlpha = 255.0f;
+		startAlpha = (std::max)( 0.0f, (std::min)( 255.0f, startAlpha ) );
 
 		NPCPhysicsRetiringCorpse retiring;
 		retiring.entity = entity;
 		retiring.serialNumber = serialNumber;
 		retiring.startTime = gpGlobals ? gpGlobals->time : 0.0f;
 		retiring.duration = duration;
+		retiring.startAlpha = startAlpha;
 
 		// The Jolt articulated body group is already detached. Keep only the
 		// frozen GoldSrc carrier visible while its networked alpha is reduced.
@@ -1598,7 +1625,7 @@ namespace
 		entity->v.nextthink = -1.0f;
 		entity->v.rendermode = kRenderTransTexture;
 		entity->v.renderfx = 0;
-		entity->v.renderamt = 255.0f;
+		entity->v.renderamt = startAlpha;
 		g_retiringCorpses.push_back( retiring );
 		return true;
 	}
@@ -1624,13 +1651,109 @@ namespace
 			const float fraction = retiring.duration > 0.0f
 				? (std::max)( 0.0f, (std::min)( 1.0f, elapsed / retiring.duration ) )
 				: 1.0f;
-			entity->v.renderamt = 255.0f * ( 1.0f - fraction );
+			entity->v.renderamt = retiring.startAlpha * ( 1.0f - fraction );
 			if( fraction >= 1.0f )
 			{
 				CBaseEntity *baseEntity = CBaseEntity::Instance( entity );
 				if( baseEntity )
 					UTIL_Remove( baseEntity );
 				g_retiringCorpses.erase( g_retiringCorpses.begin() + ( i - 1 ) );
+			}
+		}
+	}
+
+	// Low-violence mode fades the live articulated pose rather than setting
+	// the ragdoll pool limits to zero. Keep Jolt simulation and pose snapshots
+	// active until the alpha fade completes.
+	static void NPCPhysics_UpdateLowViolenceRagdolls()
+	{
+		if( !gpGlobals || g_ragdolls.empty() )
+			return;
+
+		const bool lowViolence =
+			NPCPhysics_GetCvar( "sv_npc_vphysics_low_violence", 0.0f ) >= 0.5f;
+		float defaultDuration =
+			NPCPhysics_GetCvar( "sv_npc_vphysics_fade_time", 2.0f );
+		if( !std::isfinite( defaultDuration ) || defaultDuration <= 0.0f )
+			defaultDuration = 2.0f;
+		defaultDuration = (std::max)( 0.1f, (std::min)( 30.0f, defaultDuration ) );
+
+		for( size_t i = 0; i < g_ragdolls.size(); ++i )
+		{
+			NPCPhysicsRagdoll &ragdoll = g_ragdolls[i];
+			edict_t *entity = ragdoll.entity;
+			if( !entity || entity->free ||
+				entity->serialnumber != ragdoll.serialNumber ||
+				( entity->v.flags & FL_KILLME ) )
+				continue;
+
+			if( !lowViolence )
+			{
+				if( ragdoll.lowViolenceFadeStarted )
+				{
+					entity->v.rendermode = ragdoll.lowViolenceOriginalRenderMode;
+					entity->v.renderfx = ragdoll.lowViolenceOriginalRenderFx;
+					entity->v.renderamt = ragdoll.lowViolenceOriginalRenderAmount;
+					ragdoll.lowViolenceFadeStarted = false;
+					ragdoll.lowViolenceFadeStartTime = 0.0f;
+					ragdoll.lowViolenceFadeDuration = 0.0f;
+				}
+				continue;
+			}
+
+			// Wait until one complete pose has been handed to the network. This
+			// prevents low-violence mode from retiring the rig before the client
+			// has ever received its articulated corpse pose.
+			if( !ragdoll.firstPoseSendReported && !ragdoll.lowViolenceFadeStarted )
+				continue;
+
+			if( !ragdoll.lowViolenceFadeStarted )
+			{
+				ragdoll.lowViolenceOriginalRenderMode = entity->v.rendermode;
+				ragdoll.lowViolenceOriginalRenderFx = entity->v.renderfx;
+				ragdoll.lowViolenceOriginalRenderAmount =
+					entity->v.rendermode == kRenderNormal
+						? 255.0f
+						: (std::max)( 0.0f, (std::min)( 255.0f, entity->v.renderamt ) );
+				ragdoll.lowViolenceFadeStartTime = gpGlobals->time;
+				ragdoll.lowViolenceFadeDuration = defaultDuration;
+				ragdoll.lowViolenceFadeStarted = true;
+
+				entity->v.effects &= ~EF_NODRAW;
+				entity->v.rendermode = kRenderTransTexture;
+				entity->v.renderfx = 0;
+				entity->v.renderamt = ragdoll.lowViolenceOriginalRenderAmount;
+
+				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+					ALERT(
+						at_console,
+						"[NPC physics] Low-violence fade started: entity=%d id=%d duration=%.2f after-first-pose=1.\n",
+						ENTINDEX( entity ), ragdoll.networkID, ragdoll.lowViolenceFadeDuration
+					);
+			}
+
+			const float elapsed = gpGlobals->time - ragdoll.lowViolenceFadeStartTime;
+			const float fraction = ragdoll.lowViolenceFadeDuration > 0.0f
+				? (std::max)( 0.0f, (std::min)( 1.0f,
+					elapsed / ragdoll.lowViolenceFadeDuration ) )
+				: 1.0f;
+			entity->v.renderamt =
+				ragdoll.lowViolenceOriginalRenderAmount * ( 1.0f - fraction );
+
+			if( fraction >= 1.0f )
+			{
+				entity->v.renderamt = 0.0f;
+				entity->v.effects |= EF_NODRAW;
+				CBaseEntity *baseEntity = CBaseEntity::Instance( entity );
+				if( baseEntity )
+					UTIL_Remove( baseEntity );
+
+				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+					ALERT(
+						at_console,
+						"[NPC physics] Low-violence fade completed: entity=%d id=%d; removing articulated corpse.\n",
+						ENTINDEX( entity ), ragdoll.networkID
+					);
 			}
 		}
 	}
@@ -1660,6 +1783,16 @@ namespace
 		const int entityIndex = entity && !entity->free ? ENTINDEX( entity ) : -1;
 		const int networkID = ragdoll.networkID;
 		const int bodyCount = ragdoll.bodyCount;
+		float fadeStartAlpha = 255.0f;
+		float fadeDurationOverride = 0.0f;
+		if( ragdoll.lowViolenceFadeStarted && gpGlobals )
+		{
+			fadeStartAlpha = entity && !entity->free
+				? entity->v.renderamt : 255.0f;
+			const float elapsed = gpGlobals->time - ragdoll.lowViolenceFadeStartTime;
+			fadeDurationOverride = (std::max)(
+				0.05f, ragdoll.lowViolenceFadeDuration - elapsed );
+		}
 		// Retired corpses must not be reconstructed after a level transition.
 		NPCPhysics_ClearPersistentRagdollState( entity, ragdoll.serialNumber );
 
@@ -1668,7 +1801,8 @@ namespace
 		NPCPhysics_DestroyRagdoll( ragdoll );
 		const bool fading = entity && !entity->free &&
 			entity->serialnumber == ragdoll.serialNumber &&
-			NPCPhysics_StartRagdollFade( entity, ragdoll.serialNumber );
+			NPCPhysics_StartRagdollFade(
+				entity, ragdoll.serialNumber, fadeStartAlpha, fadeDurationOverride );
 		if( entity && !entity->free && entity->serialnumber == ragdoll.serialNumber &&
 			!fading )
 		{
@@ -1707,14 +1841,9 @@ namespace
 		int importantLimit = NPCPhysics_GetRagdollLimit(
 			"sv_npc_vphysics_max_important_ragdolls", 2.0f );
 
-		// Source low-violence mode fades every server ragdoll instead of
-		// retaining a physics corpse. Force both pools to zero, even when
-		// the ordinary per-pool limits have been configured as unlimited.
-		if( NPCPhysics_GetCvar( "sv_npc_vphysics_low_violence", 0.0f ) >= 0.5f )
-		{
-			ordinaryLimit = 0;
-			importantLimit = 0;
-		}
+		// Low-violence mode is handled as an alpha fade on each live ragdoll.
+		// Do not force the pools to zero: the articulated pose must remain
+		// simulated and networked while the corpse fades away.
 
 		while( ordinaryLimit >= 0 &&
 			NPCPhysics_CountRagdolls( false ) > ordinaryLimit )
@@ -5122,6 +5251,7 @@ namespace
 			NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f;
 
 		NPCPhysics_UpdateRetiringCorpses();
+		NPCPhysics_UpdateLowViolenceRagdolls();
 		NPCPhysics_RemoveGibbedRagdolls();
 		NPCPhysics_EnforceRagdollLimits();
 		if( g_ragdolls.empty() )
