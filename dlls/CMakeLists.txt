@@ -67,6 +67,7 @@ set (SVDLL_SOURCES
 	defaultai.cpp
 	doors.cpp
 	effects.cpp
+	env_fog.cpp
 	egon.cpp
 	explode.cpp
 	flyingmonster.cpp
@@ -100,6 +101,8 @@ set (SVDLL_SOURCES
 	items.cpp
 	leech.cpp
 	lights.cpp
+	locus.cpp
+	map_logic.cpp
 	maprules.cpp
 	monstermaker.cpp
 	monsters.cpp

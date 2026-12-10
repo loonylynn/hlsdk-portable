@@ -28,6 +28,7 @@
 #include "vgui_int.h"
 #include "vgui_TeamFortressViewport.h"
 #include "ragdoll.h"
+#include "env_fog.h"
 
 #include "demo.h"
 #include "demo_api.h"
@@ -401,6 +402,8 @@ int __MsgFunc_AllowSpec( const char *pszName, int iSize, void *pbuf )
 // This is called every time the DLL is loaded
 void CHud::Init( void )
 {
+	gEngfuncs.pfnHookUserMsg( "EnvFog", EnvFog_MsgFunc );
+	EnvFog_RegisterCommands();
 	HOOK_MESSAGE( Logo );
 	HOOK_MESSAGE( ResetHUD );
 	HOOK_MESSAGE( InstructorHint );
@@ -443,7 +446,7 @@ void CHud::Init( void )
 	Ragdoll_Init();
 	GameInstructor_Init();
 
-	// Register view controls, including the Portal 2 viewmodel bob and lag cvars.
+	// Register view controls, including the viewmodel bob and lag cvars.
 	V_Init();
 
 	CVAR_CREATE( "hud_classautokill", "1", FCVAR_ARCHIVE | FCVAR_USERINFO );		// controls whether or not to suicide immediately on TF class switch
@@ -464,6 +467,7 @@ void CHud::Init( void )
 	CVAR_CREATE( "zoom_sensitivity_ratio", "1.2", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_autowepswitch", "1", FCVAR_ARCHIVE | FCVAR_USERINFO );
 	default_fov = CVAR_CREATE( "default_fov", "90", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_freeaim_fov", "75", FCVAR_ARCHIVE );
 	m_pCvarStealMouse = CVAR_CREATE( "hud_capturemouse", "1", FCVAR_ARCHIVE );
 	m_pCvarDraw = CVAR_CREATE( "hud_draw", "1", FCVAR_ARCHIVE );
 #if HD_HUD_DEFAULT
@@ -710,6 +714,11 @@ void CHud::VidInit( void )
 
 		return;
 	}
+
+	// Small digits are used by the classic reserve-ammo readout.
+	m_HUD_number_sm_0 = GetSpriteIndex( "number_sm_0" );
+	if( m_HUD_number_sm_0 < 0 )
+		m_HUD_number_sm_0 = m_HUD_number_0;
 
 	m_iFontHeight = m_rgrcRects[m_HUD_number_0].bottom - m_rgrcRects[m_HUD_number_0].top;
 

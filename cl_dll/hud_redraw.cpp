@@ -510,7 +510,8 @@ static void HUD_FormatInstructorKeyName( const char *keyName, char *output, size
 
 // Resolve "+use" / "+jump" every frame so changed player key bindings are
 // reflected immediately. The engine API returns the key name, not the command.
-// It currently returns one matching key; literal lesson labels are preserved.
+// The multi-choice locator path uses Key_LookupBindingEx when available;
+// older engines retain the first-key fallback and literal labels stay intact.
 static void HUD_ResolveInstructorBinding( const char *binding, char *output, size_t outputSize )
 {
 	if( !output || outputSize == 0 )
@@ -930,6 +931,9 @@ static void HUD_DrawInstructorBindingName( int centerX, int centerY,
 		bindingName, 0, 0, 0, alpha, scale );
 }
 
+// Free-aim presentation blend is maintained by the Xash input layer.
+extern "C" float IN_FreeAimGetBlend( void );
+
 // Think
 void CHud::Think( void )
 {
@@ -950,6 +954,17 @@ void CHud::Think( void )
 	if( newfov == 0 )
 	{
 		m_iFOV = default_fov->value;
+		float freeAimBlend = IN_FreeAimGetBlend();
+	if( freeAimBlend < 0.0f ) freeAimBlend = 0.0f;
+	if( freeAimBlend > 1.0f ) freeAimBlend = 1.0f;
+		if( freeAimBlend > 0.001f )
+		{
+			float freeAimFov = CVAR_GET_FLOAT( "cl_freeaim_fov" );
+			if( freeAimFov < 55.0f ) freeAimFov = 55.0f;
+			if( freeAimFov > default_fov->value ) freeAimFov = default_fov->value;
+			m_iFOV = (int)( default_fov->value +
+				( freeAimFov - default_fov->value ) * freeAimBlend + 0.5f );
+		}
 	}
 	else
 	{
@@ -966,7 +981,7 @@ void CHud::Think( void )
 	else
 	{
 		// set a new sensitivity that is proportional to the change from the FOV default
-		m_flMouseSensitivity = sensitivity->value * ((float)newfov / Q_max( default_fov->value, 90 )) * CVAR_GET_FLOAT("zoom_sensitivity_ratio");
+		m_flMouseSensitivity = sensitivity->value * ((float)m_iFOV / Q_max( default_fov->value, 90 )) * CVAR_GET_FLOAT("zoom_sensitivity_ratio");
 	}
 
 	// think about default fov
@@ -1023,6 +1038,19 @@ int CHud::Redraw( float flTime, int intermission )
 					target->m_vecOrigin[2] +=
 						( managedTarget->curstate.mins[2] + managedTarget->curstate.maxs[2] ) * 0.5f;
 				}
+
+				// Source's icon_relative_offset follows the main view-up axis;
+				// keep icon_offset as the separate world-Z adjustment.
+				if( target->m_flRelativeIconOffset != 0.0f &&
+					gEngfuncs.GetViewAngles && gEngfuncs.pfnAngleVectors )
+				{
+					float viewAngles[3], forward[3], right[3], up[3];
+					gEngfuncs.GetViewAngles( viewAngles );
+					gEngfuncs.pfnAngleVectors( viewAngles, forward, right, up );
+					target->m_vecOrigin[0] += up[0] * target->m_flRelativeIconOffset;
+					target->m_vecOrigin[1] += up[1] * target->m_flRelativeIconOffset;
+					target->m_vecOrigin[2] += up[2] * target->m_flRelativeIconOffset;
+				}
 				if( ( managedTarget->curstate.effects & EF_NODRAW ) &&
 					!( target->m_iEffectsFlags & 0x00010000 ) )
 					targetAllowed = false;
@@ -1046,8 +1074,10 @@ int CHud::Redraw( float flTime, int intermission )
 				target->m_flNextOcclusionTest = flTime + 0.25f;
 			}
 			const bool forceCaption = ( target->m_iEffectsFlags & LOCATOR_ICON_FX_FORCE_CAPTION ) != 0;
+			const bool showWhenOccluded =
+				( target->m_iEffectsFlags & LOCATOR_ICON_FX_SHOW_WHEN_OCCLUDED ) != 0;
 			target->SetVisible( targetAllowed &&
-				( !target->m_bOccluded || forceCaption ), flTime, 0.3f );
+				( !target->m_bOccluded || forceCaption || showWhenOccluded ), flTime, 0.3f );
 		}
 
 		// Source CLocatorPanel::ComputeTargetIconPosition measures from
@@ -2291,6 +2321,8 @@ int CHud::Redraw( float flTime, int intermission )
 	}
 	*/
 
+	gHUD.m_Ammo.DrawFreeAimCrosshair();
+
 	return 1;
 }
 
@@ -2763,17 +2795,70 @@ int CHud::DrawHudNumber( int x, int y, int iFlags, int iNumber, int r, int g, in
 	return x;
 }
 
+int CHud::DrawHudNumberSm( int x, int y, int iFlags, int iNumber, int r, int g, int b )
+{
+	const int numberBase = ( m_HUD_number_sm_0 >= 0 ) ? m_HUD_number_sm_0 : m_HUD_number_0;
+	const int digitWidth = GetSpriteRect( numberBase ).right - GetSpriteRect( numberBase ).left;
+	int digit;
+
+	if( digitWidth <= 0 )
+		return x;
+
+	if( iNumber < 0 )
+		iNumber = 0;
+
+	if( iNumber > 0 )
+	{
+		if( iNumber >= 100 )
+		{
+			digit = iNumber / 100;
+			SPR_Set( GetSprite( numberBase + digit ), r, g, b );
+			SPR_DrawAdditive( 0, x, y, &GetSpriteRect( numberBase + digit ) );
+			x += digitWidth;
+		}
+		else if( iFlags & DHN_3DIGITS_SM )
+			x += digitWidth;
+
+		if( iNumber >= 10 )
+		{
+			digit = ( iNumber % 100 ) / 10;
+			SPR_Set( GetSprite( numberBase + digit ), r, g, b );
+			SPR_DrawAdditive( 0, x, y, &GetSpriteRect( numberBase + digit ) );
+			x += digitWidth;
+		}
+		else if( iFlags & ( DHN_3DIGITS_SM | DHN_2DIGITS_SM ) )
+			x += digitWidth;
+
+		digit = iNumber % 10;
+		SPR_Set( GetSprite( numberBase + digit ), r, g, b );
+		SPR_DrawAdditive( 0, x, y, &GetSpriteRect( numberBase + digit ) );
+		x += digitWidth;
+	}
+	else if( iFlags & DHN_DRAWZERO_SM )
+	{
+		SPR_Set( GetSprite( numberBase ), r, g, b );
+		if( iFlags & DHN_3DIGITS_SM )
+			x += digitWidth;
+		if( iFlags & ( DHN_3DIGITS_SM | DHN_2DIGITS_SM ) )
+			x += digitWidth;
+		SPR_DrawAdditive( 0, x, y, &GetSpriteRect( numberBase ) );
+		x += digitWidth;
+	}
+
+	return x;
+}
+
 int CHud::GetNumWidth( int iNumber, int iFlags )
 {
-	if( iFlags & ( DHN_3DIGITS ) )
+	if( iFlags & ( DHN_3DIGITS | DHN_3DIGITS_SM ) )
 		return 3;
 
-	if( iFlags & ( DHN_2DIGITS ) )
+	if( iFlags & ( DHN_2DIGITS | DHN_2DIGITS_SM ) )
 		return 2;
 
 	if( iNumber <= 0 )
 	{
-		if( iFlags & ( DHN_DRAWZERO ) )
+		if( iFlags & ( DHN_DRAWZERO | DHN_DRAWZERO_SM ) )
 			return 1;
 		else
 			return 0;

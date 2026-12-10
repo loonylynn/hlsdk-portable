@@ -21,10 +21,10 @@
 
 #include "studio_util.h"
 #include "r_studioint.h"
-#include "ragdoll.h"
 
 #include "StudioModelRenderer.h"
 #include "GameStudioModelRenderer.h"
+#include "ragdoll.h"
 
 //
 // Override the StudioModelRender virtual member functions here to implement custom bone

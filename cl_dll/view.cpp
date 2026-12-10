@@ -8,10 +8,13 @@
 // view/refresh setup functions
 
 #include "hud.h"
+#include "parsemsg.h"
 #include "cl_util.h"
 #include "cvardef.h"
 #include "usercmd.h"
 #include "const.h"
+
+extern int g_iAuxFlagsPost;
 
 #include "entity_state.h"
 #include "cl_entity.h"
@@ -56,13 +59,17 @@ extern "C"
 	float vJumpAngles[3];
 }
 
-void V_DropPunchAngle( float frametime, float *ev_punchangle );
 void VectorAngles( const float *forward, float *angles );
 
 #include "r_studioint.h"
 #include "com_model.h"
 
 extern engine_studio_api_t IEngineStudio;
+
+extern "C" float IN_FreeAimGetYaw( void );
+extern "C" float IN_FreeAimGetPitch( void );
+extern "C" float IN_FreeAimGetBlend( void );
+
 
 /*
 The view is allowed to move slightly from it's true position for bobbing,
@@ -89,7 +96,20 @@ int v_cameraMode = CAM_MODE_FOCUS;
 qboolean v_resetCamera = 1;
 
 vec3_t v_client_aimangles;
-vec3_t g_ev_punchangle;
+
+// Accumulated first-person weapon recoil. Kept separate from shared PMove
+// punch feedback used for damage and movement impacts.
+static vec3_t g_vecWeaponRecoilTargetAngles = { 0.0f, 0.0f, 0.0f };
+static vec3_t g_vecWeaponRecoilCurrentAngles = { 0.0f, 0.0f, 0.0f };
+static vec3_t g_vecWeaponRecoilTargetOffset = { 0.0f, 0.0f, 0.0f };
+static vec3_t g_vecWeaponRecoilCurrentOffset = { 0.0f, 0.0f, 0.0f };
+static float g_flWeaponRecoilSnapback = 8.0f;
+static cvar_t *cl_weapon_recoil;
+static cvar_t *cl_weapon_recoil_scale;
+static cvar_t *cl_weapon_recoil_follow;
+static cvar_t *cl_weapon_recoil_debug;
+
+static void V_ApplyWeaponRecoilToView( struct ref_params_s *pparams );
 
 cvar_t	*scr_ofsx;
 cvar_t	*scr_ofsy;
@@ -101,9 +121,24 @@ cvar_t	*v_centerspeed;
 cvar_t	*cl_waterdist;
 cvar_t	*cl_chasedist;
 
-// Portal 2 viewmodel effect multipliers. Keep the cl_hl2 names for cfg compatibility.
-static cvar_t *cl_hl2_viewmodel_bob;
-static cvar_t *cl_hl2_viewmodel_lag;
+// Viewmodel bob and lag controls.
+
+static cvar_t *cl_viewmodel_bob;
+static cvar_t *cl_viewmodel_lag;
+
+// Independent first-person camera movement controls.
+static cvar_t *cl_camera_bob;
+static cvar_t *cl_camera_bob_scale;
+static cvar_t *cl_camera_bob_roll;
+
+static float g_flCameraInjurySeverity = 0.0f;
+static float g_flCameraInjurySeveritySmoothed = 0.0f;
+static float g_flCameraBloodLoss = 0.0f;
+static float g_flCameraBloodLossSmoothed = 0.0f;
+static float g_flTemporalFeedbackTimer = 0.0f;
+static float g_flTemporalFeedbackStrength = 0.0f;
+static float g_flTemporalFeedbackCrouchState = 0.0f;
+
 
 // These cvars are not registered (so users can't cheat), so set the ->value field directly
 // Register these cvars in V_Init() if needed for easy tweaking
@@ -178,26 +213,26 @@ void V_InterpolateAngles( float *start, float *end, float *output, float frac )
 /*
 =============================================================================
 
-PORTAL 2 VIEWMODEL BOB AND LAG BACKPORT
+FIRST-PERSON VIEWMODEL BOB AND LAG
 
-Backported from Portal 2's:
-  CBasePortalCombatWeapon::CalcViewmodelBob
-  CBasePortalCombatWeapon::AddViewmodelBob
-  CBaseViewModel::CalcViewModelLag
+Reference behavior:
+  combat weapon viewmodel bob calculation
+  combat weapon viewmodel bob application
+  viewmodel lag calculation
 
-The Portal 2 bob cycle, full 3D speed scaling, local-axis rotations, and
-portal-compatible directional viewmodel lag are retained. GoldSrc supplies
+The bob cycle, full 3D speed scaling, local-axis rotations, and
+directional viewmodel lag are retained. GoldSrc supplies
 predicted velocity and time through ref_params_s. GoldSrc has no gravity-
 relative player-up vector, so the vertical bob translation remains world-Z.
 
 =============================================================================
 */
-#define P2_BOB_CYCLE_MAX	0.45f
-#define P2_BOB_UP			0.5f
-#define P2_VIEWMODEL_LAG	1.5f
+#define VIEWMODEL_BOB_CYCLE_MAX	0.45f
+#define VIEWMODEL_BOB_UP			0.5f
+#define VIEWMODEL_LAG	1.5f
 
 // Rotate a direction vector around a normalized local axis. This mirrors
-// MatrixBuildRotationAboutAxis used by Portal 2's weapon bob without requiring
+// Local-axis rotation without requiring
 // Source's VMatrix class in the GoldSrc client DLL.
 static void V_RotateVectorAroundAxis( const vec3_t input, const vec3_t axis, float degrees, vec3_t output )
 {
@@ -216,9 +251,9 @@ static void V_RotateVectorAroundAxis( const vec3_t input, const vec3_t axis, flo
 	output[2] = input[2] * cosine + cross[2] * sine + axis[2] * axisDot * ( 1.0f - cosine );
 }
 
-// Source's three-argument VectorAngles(forward, pseudoup, angles) is not
+// The three-argument VectorAngles(forward, pseudoup, angles) is not
 // available in GoldSrc. This is the same Source mathlib conversion, adapted
-// to GoldSrc's float-array vectors so the Portal 2 local-axis rotation keeps
+// to GoldSrc's float-array vectors so the the reference implementation local-axis rotation keeps
 // its resulting roll instead of discarding it.
 static void V_VectorAnglesWithUp( const vec3_t forward, const vec3_t pseudoup, vec3_t angles )
 {
@@ -257,7 +292,7 @@ static void V_VectorAnglesWithUp( const vec3_t forward, const vec3_t pseudoup, v
 	}
 }
 
-static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_entity_t *view )
+static void V_ApplyViewModelBobAndLag( struct ref_params_s *pparams, cl_entity_t *view )
 {
 	static double bobtime;
 	static float lastbobtime;
@@ -269,7 +304,7 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 	static float lastViewTime = -1.0f;
 	static int haveLastFacing = 0;
 
-	float speed;
+	float speed = 0.0f;
 	float maxSpeed;
 	float bobOffset;
 	float bobScale;
@@ -287,7 +322,7 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 	vec3_t rotated;
 	vec3_t difference, negativeDifference;
 
-	if( !pparams || !view || !view->model )
+	if( !pparams )
 	{
 		haveLastFacing = 0;
 		lastModelIndex = -1;
@@ -295,8 +330,16 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		return;
 	}
 
-	// Portal 2 uses the full 3D player velocity and normalizes bob phase against
-	// the active movement max speed, rather than HL2's fixed 320-unit 2D speed.
+	// Player camera bob must not depend on whether a weapon model is present.
+	if( !view || !view->model )
+	{
+		haveLastFacing = 0;
+		lastModelIndex = -1;
+		lastViewModel = NULL;
+	}
+
+	// The viewmodel bob uses the full 3D player velocity and normalizes bob phase against
+	// the active movement max speed, rather than a fixed 320-unit 2D speed.
 	maxSpeed = ( pparams->movevars && pparams->movevars->maxspeed > 0.0f ) ?
 		pparams->movevars->maxspeed : 320.0f;
 	if( pparams->time < lastbobtime )
@@ -314,13 +357,13 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		bobtime += ( pparams->time - lastbobtime ) * bobOffset;
 		lastbobtime = pparams->time;
 
-		// Portal 2 keeps the Source 0.45-second cycle and half-cycle bob-up.
-		cycle = bobtime - (int)( bobtime / P2_BOB_CYCLE_MAX ) * P2_BOB_CYCLE_MAX;
-		cycle /= P2_BOB_CYCLE_MAX;
-		if( cycle < P2_BOB_UP )
-			cycle = M_PI_F * cycle / P2_BOB_UP;
+		// The bob cycle uses a 0.45-second period and half-cycle bob-up.
+		cycle = bobtime - (int)( bobtime / VIEWMODEL_BOB_CYCLE_MAX ) * VIEWMODEL_BOB_CYCLE_MAX;
+		cycle /= VIEWMODEL_BOB_CYCLE_MAX;
+		if( cycle < VIEWMODEL_BOB_UP )
+			cycle = M_PI_F * cycle / VIEWMODEL_BOB_UP;
 		else
-			cycle = M_PI_F + M_PI_F * ( cycle - P2_BOB_UP ) / ( 1.0f - P2_BOB_UP );
+			cycle = M_PI_F + M_PI_F * ( cycle - VIEWMODEL_BOB_UP ) / ( 1.0f - VIEWMODEL_BOB_UP );
 
 		verticalBob = speed * 0.005f;
 		verticalBob = verticalBob * 0.3f + verticalBob * 0.7f * sin( cycle );
@@ -328,13 +371,13 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		verticalBob = Q_max( verticalBob, -7.0f );
 
 		// Lateral bob has a cycle twice as long as the vertical cycle.
-		cycle = bobtime - (int)( bobtime / P2_BOB_CYCLE_MAX * 2 ) *
-			P2_BOB_CYCLE_MAX * 2;
-		cycle /= P2_BOB_CYCLE_MAX * 2;
-		if( cycle < P2_BOB_UP )
-			cycle = M_PI_F * cycle / P2_BOB_UP;
+		cycle = bobtime - (int)( bobtime / VIEWMODEL_BOB_CYCLE_MAX * 2 ) *
+			VIEWMODEL_BOB_CYCLE_MAX * 2;
+		cycle /= VIEWMODEL_BOB_CYCLE_MAX * 2;
+		if( cycle < VIEWMODEL_BOB_UP )
+			cycle = M_PI_F * cycle / VIEWMODEL_BOB_UP;
 		else
-			cycle = M_PI_F + M_PI_F * ( cycle - P2_BOB_UP ) / ( 1.0f - P2_BOB_UP );
+			cycle = M_PI_F + M_PI_F * ( cycle - VIEWMODEL_BOB_UP ) / ( 1.0f - VIEWMODEL_BOB_UP );
 
 		lateralBob = speed * 0.005f;
 		lateralBob = lateralBob * 0.3f + lateralBob * 0.7f * sin( cycle );
@@ -342,20 +385,26 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		lateralBob = Q_max( lateralBob, -7.0f );
 	}
 
+
+	// Continue with the existing viewmodel bob and lag when a weapon
+	// model is available. Camera stride bob above remains independent.
+	if( !view || !view->model )
+		return;
+
 	// Keep the existing tuning cvars for user-config compatibility. 1.0 is
-	// the unscaled Portal 2 bob and lag behavior.
-	bobScale = cl_hl2_viewmodel_bob ? Q_max( 0.0f, cl_hl2_viewmodel_bob->value ) : 1.0f;
+	// the unscaled viewmodel bob and lag behavior.
+	bobScale = cl_viewmodel_bob ? Q_max( 0.0f, cl_viewmodel_bob->value ) : 1.0f;
 	viewVerticalBob = verticalBob * bobScale;
 	viewLateralBob = lateralBob * bobScale;
 
-	// Portal 2 CBasePortalCombatWeapon::AddViewmodelBob. GoldSrc has no
+	// the weapon viewmodel bob translation. GoldSrc has no
 	// gravity-relative player-up vector, so vertical translation stays world-Z.
 	AngleVectors( view->angles, forward, right, up );
 	VectorMA( view->origin, viewVerticalBob * 0.1f, forward, view->origin );
 	view->origin[2] += viewVerticalBob * 0.1f;
 	VectorMA( view->origin, viewLateralBob * 0.8f, right, view->origin );
 
-	// Reproduce Portal 2's ordered local-axis rotations rather than adding
+	// Apply the ordered local-axis rotations rather than adding
 	// Euler offsets directly to the world pitch, yaw, and roll components.
 	rotationAxis[0] = right[1] * up[2] - right[2] * up[1];
 	rotationAxis[1] = right[2] * up[0] - right[0] * up[2];
@@ -382,8 +431,8 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 	VectorCopy( rotated, forward );
 	V_VectorAnglesWithUp( forward, up, view->angles );
 
-	// Portal disables Source's pitch-dependent positional lag correction because
-	// portal transitions can create abrupt pitch changes. Keep directional lag.
+	// Directional lag avoids pitch-dependent positional correction because
+	// transitions can create abrupt pitch changes. Keep directional lag.
 	AngleVectors( view->angles, forward, NULL, NULL );
 	if( !haveLastFacing || lastModelIndex != view->curstate.modelindex ||
 		lastViewModel != view->model || pparams->time < lastViewTime )
@@ -399,13 +448,13 @@ static void V_ApplyPortal2ViewModelBobAndLag( struct ref_params_s *pparams, cl_e
 		VectorSubtract( forward, lastFacing, difference );
 		flSpeed = 5.0f;
 		flDiff = Length( difference );
-		if( flDiff > P2_VIEWMODEL_LAG && P2_VIEWMODEL_LAG > 0.0f )
-			flSpeed *= flDiff / P2_VIEWMODEL_LAG;
+		if( flDiff > VIEWMODEL_LAG && VIEWMODEL_LAG > 0.0f )
+			flSpeed *= flDiff / VIEWMODEL_LAG;
 
 		VectorMA( lastFacing, flSpeed * pparams->frametime, difference, lastFacing );
 		VectorNormalize( lastFacing );
 		VectorScale( difference, -1.0f, negativeDifference );
-		lagScale = cl_hl2_viewmodel_lag ? Q_max( 0.0f, cl_hl2_viewmodel_lag->value ) : 1.0f;
+		lagScale = cl_viewmodel_lag ? Q_max( 0.0f, cl_viewmodel_lag->value ) : 1.0f;
 		VectorMA( view->origin, 5.0f * lagScale, negativeDifference, view->origin );
 		lastViewTime = pparams->time;
 	}
@@ -418,6 +467,345 @@ V_CalcRoll
 Used by view and sv_user
 ===============
 */
+// First-person camera gait only. Viewmodel movement is handled separately.
+static int V_MsgFunc_InjuryState( const char *pszName, int iSize, void *pbuf )
+{
+	BEGIN_READ( pbuf, iSize );
+	g_flCameraInjurySeverity = (float)(unsigned char)READ_BYTE() *
+		( 3.0f / 255.0f );
+	return 1;
+}
+
+static int V_MsgFunc_BloodLossState( const char *pszName, int iSize, void *pbuf )
+{
+	BEGIN_READ( pbuf, iSize );
+	g_flCameraBloodLoss = (float)(unsigned char)READ_BYTE() *
+		( 100.0f / 255.0f );
+	return 1;
+}
+
+static void V_ApplyBloodLossEffects( struct ref_params_s *pparams )
+{
+	static float lastTime = -1.0f;
+	float frametime;
+	float bloodLoss;
+	float cameraDrop;
+
+	if( !pparams )
+		return;
+
+	if( pparams->health <= 0 || pparams->spectator ||
+		pparams->intermission || CL_IsThirdPerson() ||
+		pparams->viewentity > pparams->maxclients )
+	{
+		g_flCameraBloodLossSmoothed = 0.0f;
+		lastTime = pparams->time;
+		return;
+	}
+
+	if( pparams->frametime <= 0.0f )
+		return;
+
+	frametime = Q_min( pparams->frametime, 0.05f );
+
+	if( lastTime < 0.0f || pparams->time < lastTime ||
+		( pparams->time - lastTime ) > 1.0f )
+	{
+		g_flCameraBloodLossSmoothed =
+			Q_min( 100.0f, Q_max( 0.0f, g_flCameraBloodLoss ) );
+	}
+	else
+	{
+		g_flCameraBloodLossSmoothed +=
+			( Q_min( 100.0f, Q_max( 0.0f, g_flCameraBloodLoss ) ) -
+				g_flCameraBloodLossSmoothed ) *
+			Q_min( 1.0f, frametime * 1.8f );
+	}
+
+	lastTime = pparams->time;
+	bloodLoss = Q_min( 100.0f,
+		Q_max( 0.0f, g_flCameraBloodLossSmoothed ) );
+
+	// Lower the viewpoint at substantial blood loss.
+	cameraDrop = Q_min( 1.0f, Q_max( 0.0f,
+		( bloodLoss - 60.0f ) / 40.0f )) * 8.0f;
+
+	pparams->vieworg[2] -= cameraDrop;
+
+
+}
+
+static void V_UpdateTemporalFeedback( struct ref_params_s *pparams )
+{
+        static float lastTime = -1.0f;
+        float frameScale;
+        float bloodLoss;
+        float targetCrouch;
+        float pulse;
+        float sustainedBlur;
+
+        if( !pparams )
+                return;
+
+        if( pparams->health <= 0 || pparams->spectator ||
+                pparams->intermission || CL_IsThirdPerson() ||
+                pparams->viewentity > pparams->maxclients )
+        {
+                g_flTemporalFeedbackTimer = 0.0f;
+                g_flTemporalFeedbackStrength = 0.0f;
+                g_flTemporalFeedbackCrouchState = 0.0f;
+                lastTime = pparams->time;
+
+                if( gEngfuncs.Cvar_SetValue )
+                        gEngfuncs.Cvar_SetValue( "r_temporal_feedback", 0.0f );
+                return;
+        }
+
+        if( pparams->frametime <= 0.0f )
+                return;
+
+        frameScale = pparams->frametime * 70.0f;
+        bloodLoss = Q_min( 100.0f,
+                Q_max( 0.0f, g_flCameraBloodLoss ) );
+
+        if( lastTime < 0.0f || pparams->time < lastTime ||
+                ( pparams->time - lastTime ) > 1.0f )
+        {
+                g_flTemporalFeedbackTimer = 0.0f;
+                g_flTemporalFeedbackStrength = 0.0f;
+                g_flTemporalFeedbackCrouchState = 0.0f;
+        }
+
+        lastTime = pparams->time;
+
+        // Substantial blood loss forces a lowered stance. Otherwise,
+        // use the actual eye height to approximate the player's crouch state.
+        targetCrouch = ( bloodLoss > 60.0f ||
+                pparams->viewheight[2] < 20.0f ) ? 1.0f : 0.0f;
+
+        g_flTemporalFeedbackCrouchState +=
+                ( targetCrouch - g_flTemporalFeedbackCrouchState ) *
+                Q_min( 1.0f, frameScale / 10.0f );
+
+        // Original MovePlayer() only raises BlurTimer while Injuries > 1.
+        if( g_flCameraInjurySeverity > 1.0f )
+        {
+                pulse = sin( pparams->time * ( 10.0f * M_PI_F / 180.0f ) ) *
+                        bloodLoss * 30.0f;
+                sustainedBlur = bloodLoss * 2.0f *
+                        ( 2.0f - g_flTemporalFeedbackCrouchState );
+
+                g_flTemporalFeedbackTimer = Q_max( g_flTemporalFeedbackTimer,
+                        Q_max( pulse, sustainedBlur ) );
+        }
+
+        // CurveValue(0, BlurVolume, 20), followed by the timer contribution.
+        g_flTemporalFeedbackStrength +=
+                -g_flTemporalFeedbackStrength * Q_min( 1.0f, frameScale / 20.0f );
+
+        g_flTemporalFeedbackStrength = Q_min( 0.95f,
+                Q_max( 0.0f, g_flTemporalFeedbackStrength ) );
+
+        if( g_flTemporalFeedbackTimer > 0.0f )
+        {
+                g_flTemporalFeedbackStrength = Q_max( g_flTemporalFeedbackStrength,
+                        Q_min( 0.95f, g_flTemporalFeedbackTimer / 1000.0f ) );
+
+                g_flTemporalFeedbackTimer = Q_max( 0.0f,
+                        g_flTemporalFeedbackTimer - frameScale );
+        }
+
+        if( gEngfuncs.Cvar_SetValue )
+                gEngfuncs.Cvar_SetValue(
+                        "r_temporal_feedback", g_flTemporalFeedbackStrength );
+}
+
+static void V_ApplyCameraBob( struct ref_params_s *pparams )
+{
+	static float phase = 0.0f;
+	static float rollPhase = 0.0f;
+	static float intensity = 0.0f;
+	static float lastTime = -1.0f;
+	static float airTime = 0.0f;
+	static float lastVerticalSpeed = 0.0f;
+	static float landingTime = 1.0f;
+	static float landingStrength = 0.0f;
+	static qboolean wasOnGround = false;
+
+	float frametime;
+	float speed;
+	float maxSpeed;
+	float speedFraction;
+	float targetIntensity;
+	float crouchScale;
+	float bobScale;
+	float rollScale;
+	float cycleRate;
+	float amplitude;
+	float verticalBob;
+	float lateralBob;
+	float landingBob;
+	float rollOffset;
+	float sprintScale;
+	float approach;
+	vec3_t forward, right, up;
+	vec3_t bobOffset;
+
+	if( !pparams )
+		return;
+
+	// These views are not the local first-person player camera.
+	if( !cl_camera_bob || cl_camera_bob->value <= 0.0f ||
+		pparams->health <= 0 || pparams->spectator || pparams->intermission ||
+		CL_IsThirdPerson() || pparams->viewentity > pparams->maxclients )
+	{
+		intensity = 0.0f;
+		rollPhase = 0.0f;
+		airTime = 0.0f;
+		landingTime = 1.0f;
+		landingStrength = 0.0f;
+		wasOnGround = ( pparams->onground != 0 );
+		lastVerticalSpeed = 0.0f;
+		lastTime = pparams->time;
+		return;
+	}
+
+	if( pparams->frametime <= 0.0f )
+		return;
+
+	// Reset the gait after a map/time reset or a long pause in view updates.
+	if( lastTime < 0.0f || pparams->time < lastTime ||
+		( pparams->time - lastTime ) > 1.0f )
+	{
+		phase = 0.0f;
+		intensity = 0.0f;
+		rollPhase = 0.0f;
+		airTime = 0.0f;
+		landingTime = 1.0f;
+		landingStrength = 0.0f;
+		wasOnGround = ( pparams->onground != 0 );
+		lastVerticalSpeed = 0.0f;
+	}
+
+	lastTime = pparams->time;
+	frametime = Q_min( pparams->frametime, 0.05f );
+	g_flCameraInjurySeveritySmoothed +=
+		( Q_min( 3.0f, Q_max( 0.0f, g_flCameraInjurySeverity )) -
+		  g_flCameraInjurySeveritySmoothed ) * Q_min( 1.0f, frametime * 2.5f );
+
+	maxSpeed = ( pparams->movevars && pparams->movevars->maxspeed > 0.0f ) ?
+		pparams->movevars->maxspeed : 320.0f;
+
+	// Horizontal speed drives the gait; vertical jump/fall velocity does not.
+	speed = sqrt( pparams->simvel[0] * pparams->simvel[0] +
+		pparams->simvel[1] * pparams->simvel[1] );
+	speedFraction = Q_min( 1.0f, Q_max( 0.0f, speed / maxSpeed ));
+	// Advance roll timing from directional input, not displacement.
+	// Use the predicted sprint state instead of estimating it from speed.
+	if( !( g_iAuxFlagsPost & PM_STATE_MOVEMENT_LOCKED ) &&
+	    pparams->cmd &&
+		( ( pparams->cmd->buttons &
+			( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT ) ) != 0 ||
+		  fabs( pparams->cmd->forwardmove ) > 1.0f ||
+		  fabs( pparams->cmd->sidemove ) > 1.0f ) )
+	{
+		sprintScale = ( g_iAuxFlagsPost & PM_STATE_SPRINTING ) ?
+				1.5f : 1.0f;
+		rollPhase += frametime * 70.0f * 7.0f * sprintScale *
+				( M_PI_F / 180.0f );
+		if( rollPhase >= ( 4.0f * M_PI_F ) )
+		{
+			rollPhase -= ( (int)( rollPhase / ( 4.0f * M_PI_F ) ) ) *
+					( 4.0f * M_PI_F );
+		}
+	}
+
+	targetIntensity = 0.0f;
+	if( pparams->onground && speed > 8.0f )
+		targetIntensity = Q_min( 1.0f, speed / ( maxSpeed * 0.22f ));
+
+	// Reduce the gait smoothly with the actual eye-height transition.
+	crouchScale = Q_min( 1.0f, Q_max( 0.35f,
+		( pparams->viewheight[2] - 12.0f ) / 16.0f ));
+
+	// Swimming should not retain a dry-land walking rhythm.
+	if( pparams->waterlevel == 2 )
+		targetIntensity *= 0.35f;
+	else if( pparams->waterlevel >= 3 )
+		targetIntensity *= 0.15f;
+
+	approach = Q_min( 1.0f, frametime * ( targetIntensity > intensity ? 9.0f : 7.0f ));
+	intensity += ( targetIntensity - intensity ) * approach;
+
+	// Advance gait in cycles per second. Higher actual movement speed
+	// increases cadence without depending on which movement key was pressed.
+	if( targetIntensity > 0.0f )
+	{
+		cycleRate = 1.25f + speedFraction * 0.80f;
+		phase += frametime * cycleRate * ( 2.0f * M_PI_F );
+		if( phase >= ( 2.0f * M_PI_F ))
+			phase -= ( (int)( phase / ( 2.0f * M_PI_F ))) * ( 2.0f * M_PI_F );
+	}
+
+	// Detect a real airborne-to-ground transition for a restrained landing response.
+	if( pparams->onground )
+	{
+		if( !wasOnGround && airTime > 0.06f )
+		{
+			float fallSpeed = Q_max( 0.0f, -lastVerticalSpeed );
+			landingStrength = Q_min( 1.0f, Q_max( 0.0f, ( fallSpeed - 110.0f ) / 520.0f ));
+			landingTime = 0.0f;
+		}
+		airTime = 0.0f;
+	}
+	else
+	{
+		airTime += frametime;
+	}
+	wasOnGround = ( pparams->onground != 0 );
+	lastVerticalSpeed = pparams->simvel[2];
+
+	if( landingTime < 1.0f )
+		landingTime += frametime;
+
+	bobScale = cl_camera_bob_scale ?
+		Q_min( 2.0f, Q_max( 0.0f, cl_camera_bob_scale->value )) : 1.0f;
+	rollScale = cl_camera_bob_roll ?
+		Q_min( 2.0f, Q_max( 0.0f, cl_camera_bob_roll->value )) : 1.0f;
+
+	amplitude = 0.48f * speedFraction * intensity * crouchScale * bobScale;
+	verticalBob = ( sin( phase ) * 0.82f + sin( phase * 2.0f ) * 0.18f ) * amplitude;
+	lateralBob = sin( phase + ( M_PI_F * 0.5f )) * amplitude * 0.22f;
+
+	// A short, damped dip after a meaningful landing; small drops do not trigger it.
+	landingBob = 0.0f;
+	if( landingTime < 1.0f && landingStrength > 0.0f )
+	{
+		landingBob = -sin( landingTime * 17.0f ) * 0.22f * landingStrength /
+			( 1.0f + landingTime * 8.0f );
+	}
+	verticalBob += landingBob * crouchScale * bobScale;
+
+	AngleVectors( pparams->viewangles, forward, right, up );
+
+	// Injury roll follows half the gait phase and current injury severity.
+	rollOffset = sin( rollPhase * 0.5f ) * 2.5f *
+			Q_min( 3.0f, Q_max( 0.0f, g_flCameraInjurySeverity ) + 0.25f ) *
+			rollScale;
+	rollOffset = Q_min( 8.0f, Q_max( -8.0f, rollOffset ) );
+
+	bobOffset[0] = right[0] * lateralBob + up[0] * verticalBob;
+	bobOffset[1] = right[1] * lateralBob + up[1] * verticalBob;
+	bobOffset[2] = right[2] * lateralBob + up[2] * verticalBob;
+
+	// Keep the weapon attached to the moving camera; its own bob and lag are
+	// applied separately immediately after this function.
+	VectorAdd( pparams->vieworg, bobOffset, pparams->vieworg );
+
+	pparams->viewangles[ROLL] += rollOffset;
+}
+
+
 float V_CalcRoll( vec3_t angles, vec3_t velocity, float rollangle, float rollspeed )
 {
 	float sign;
@@ -631,8 +1019,8 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 	// view is the weapon model (only visible from inside body)
 	view = gEngfuncs.GetViewModel();
 
-	// Source HL2 does not add a separate walking-bob offset to the player camera.
-	// Weapon bob and lag are applied independently to the viewmodel below.
+	// Start from the unbobbed player view. The subtle walking offset is added
+	// after stair/train smoothing so it does not interfere with interpolation.
 	VectorCopy( pparams->simorg, pparams->vieworg );
 	VectorAdd( pparams->vieworg, pparams->viewheight, pparams->vieworg );
 
@@ -803,13 +1191,9 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 		view->origin[2] += 0.5f;
 	}
 
-	// Add in the punchangle, if any
+	// Retain shared movement/damage punch feedback. Weapon recoil is handled
+	// independently on the viewmodel after bob, lag, and free-aim alignment.
 	VectorAdd( pparams->viewangles, pparams->punchangle, pparams->viewangles );
-
-	// Include client side punch, too
-	VectorAdd( pparams->viewangles, (float *)&g_ev_punchangle, pparams->viewangles );
-
-	V_DropPunchAngle( pparams->frametime, (float *)&g_ev_punchangle );
 
 	// smooth out stair step ups
 #if 1
@@ -902,13 +1286,35 @@ void V_CalcNormalRefdef( struct ref_params_s *pparams )
 		}
 	}
 
-	// Portal 2 applies weapon bob first, then directional BaseViewModel lag,
+	// Apply synchronized player POV stride bob and viewmodel bob/lag
 	// after the player view and GoldSrc stair/train smoothing are finalized.
-	V_ApplyPortal2ViewModelBobAndLag( pparams, view );
+	V_ApplyCameraBob( pparams );
+
+	V_ApplyBloodLossEffects( pparams );
+	V_UpdateTemporalFeedback( pparams );
+
+	V_ApplyViewModelBobAndLag( pparams, view );
+
+	// Apply free-aim alignment before cosmetic recoil. The reticle continues
+	// to represent the aim point while the weapon model kicks independently.
+	const float freeAimBlend = IN_FreeAimGetBlend();
+	if( freeAimBlend > 0.001f )
+	{
+		view->angles[YAW] += IN_FreeAimGetYaw();
+		view->angles[PITCH] -= IN_FreeAimGetPitch();
+	}
+
+	V_ApplyWeaponRecoilToView( pparams );
 
 	// Source applies viewmodel shake at 10% after weapon bob and lag.
 	gEngfuncs.V_ApplyShake( view->origin, view->angles, 0.1f );
 
+	// Always publish the final viewmodel transform to the GoldSrc entity state.
+	// Do not tie recoil visibility to the optional viewmodel-bob cvar.
+	VectorCopy( view->origin, view->curstate.origin );
+	VectorCopy( view->origin, view->latched.prevorigin );
+	VectorCopy( view->angles, view->curstate.angles );
+	VectorCopy( view->angles, view->latched.prevangles );
 
 	// Store off v_angles before munging for third person
 	v_angles = pparams->viewangles;
@@ -1754,30 +2160,148 @@ void DLLEXPORT V_CalcRefdef( struct ref_params_s *pparams )
 
 /*
 =============
-V_DropPunchAngle
+V_ClearWeaponRecoil
 
+Reset cosmetic weapon recoil when the viewmodel is unavailable or changes.
 =============
 */
-void V_DropPunchAngle( float frametime, float *ev_punchangle )
+static void V_ClearWeaponRecoil( void )
 {
-	float len;
-
-	len = VectorNormalize( ev_punchangle );
-	len -= ( 10.0f + len * 0.5f ) * (float)frametime;
-	len = Q_max( len, 0.0f );
-	VectorScale( ev_punchangle, len, ev_punchangle );
+	VectorClear( g_vecWeaponRecoilTargetAngles );
+	VectorClear( g_vecWeaponRecoilCurrentAngles );
+	VectorClear( g_vecWeaponRecoilTargetOffset );
+	VectorClear( g_vecWeaponRecoilCurrentOffset );
+	g_flWeaponRecoilSnapback = 8.0f;
 }
 
 /*
 =============
-V_PunchAxis
+V_ApplyWeaponRecoil
 
-Client side punch effect
+Add a weapon-specific recoil impulse.
+Angles are viewmodel degrees. Translation values are GoldSrc world units:
+back moves opposite the weapon's forward axis, side follows its right axis,
+and up follows its up axis. Snapback is the target-return rate in 1/seconds.
 =============
 */
-void V_PunchAxis( int axis, float punch )
+void V_ApplyWeaponRecoil( float pitch, float yaw, float roll,
+	float back, float side, float up, float snapback )
 {
-	g_ev_punchangle[axis] = punch;
+	float scale;
+
+	if( !cl_weapon_recoil || cl_weapon_recoil->value <= 0.0f )
+		return;
+
+	scale = cl_weapon_recoil_scale ?
+		Q_min( 3.0f, Q_max( 0.0f, cl_weapon_recoil_scale->value )) : 1.0f;
+
+	if( scale <= 0.0f )
+		return;
+
+	// Accumulate impulses instead of replacing the previous shot's recoil.
+	// Limits keep long automatic bursts from turning the viewmodel over.
+	g_vecWeaponRecoilTargetAngles[0] = Q_min( 12.0f,
+		Q_max( -28.0f, g_vecWeaponRecoilTargetAngles[0] + pitch * scale ));
+	g_vecWeaponRecoilTargetAngles[1] = Q_min( 10.0f,
+		Q_max( -10.0f, g_vecWeaponRecoilTargetAngles[1] + yaw * scale ));
+	g_vecWeaponRecoilTargetAngles[2] = Q_min( 14.0f,
+		Q_max( -14.0f, g_vecWeaponRecoilTargetAngles[2] + roll * scale ));
+
+	g_vecWeaponRecoilTargetOffset[0] = Q_min( 7.5f,
+		Q_max( 0.0f, g_vecWeaponRecoilTargetOffset[0] + back * scale ));
+	g_vecWeaponRecoilTargetOffset[1] = Q_min( 2.5f,
+		Q_max( -2.5f, g_vecWeaponRecoilTargetOffset[1] + side * scale ));
+	g_vecWeaponRecoilTargetOffset[2] = Q_min( 1.5f,
+		Q_max( -1.5f, g_vecWeaponRecoilTargetOffset[2] + up * scale ));
+
+	g_flWeaponRecoilSnapback = Q_min( 24.0f, Q_max( 1.0f, snapback ));
+
+	if( cl_weapon_recoil_debug && cl_weapon_recoil_debug->value > 0.0f )
+	{
+		gEngfuncs.Con_Printf( "[weapon recoil] impulse: pitch %.2f yaw %.2f roll %.2f back %.2f side %.2f up %.2f\n",
+			pitch * scale, yaw * scale, roll * scale, back * scale, side * scale, up * scale );
+	}
+}
+
+/*
+=============
+V_ApplyWeaponRecoilToView
+
+Frame-rate-independent two-stage recovery for weapon recoil. The spring is
+applied to the actual first-person view origin and angles, not the viewmodel
+entity transform, so it works with built-in and external studio renderers.
+=============
+*/
+static void V_ApplyWeaponRecoilToView( struct ref_params_s *pparams )
+{
+	static float nextDebugTime = 0.0f;
+	float frametime;
+	float targetDecay;
+	float followWeight;
+	float followRate;
+	int i;
+
+	if( !pparams )
+		return;
+
+	if( !cl_weapon_recoil || cl_weapon_recoil->value <= 0.0f ||
+		pparams->health <= 0 || pparams->spectator || pparams->intermission ||
+		CL_IsThirdPerson() || pparams->viewentity > pparams->maxclients )
+	{
+		V_ClearWeaponRecoil();
+		return;
+	}
+
+
+	frametime = Q_min( 0.05f, Q_max( 0.0f, pparams->frametime ));
+	if( frametime > 0.0f )
+	{
+		targetDecay = expf( -g_flWeaponRecoilSnapback * frametime );
+		followRate = cl_weapon_recoil_follow ?
+			Q_min( 40.0f, Q_max( 1.0f, cl_weapon_recoil_follow->value )) : 16.0f;
+		followWeight = 1.0f - expf( -followRate * frametime );
+
+		for( i = 0; i < 3; i++ )
+		{
+			g_vecWeaponRecoilTargetAngles[i] *= targetDecay;
+			g_vecWeaponRecoilTargetOffset[i] *= targetDecay;
+
+			g_vecWeaponRecoilCurrentAngles[i] +=
+				( g_vecWeaponRecoilTargetAngles[i] -
+				  g_vecWeaponRecoilCurrentAngles[i] ) * followWeight;
+			g_vecWeaponRecoilCurrentOffset[i] +=
+				( g_vecWeaponRecoilTargetOffset[i] -
+				  g_vecWeaponRecoilCurrentOffset[i] ) * followWeight;
+		}
+	}
+
+	// Apply the spring to the actual first-person camera angles. Unlike the
+	// viewmodel entity transform, these are consumed directly by the renderer
+	// as the final player view and produce visible recoil on all studio paths.
+	pparams->viewangles[PITCH] += g_vecWeaponRecoilCurrentAngles[0];
+	pparams->viewangles[YAW] += g_vecWeaponRecoilCurrentAngles[1];
+	pparams->viewangles[ROLL] += g_vecWeaponRecoilCurrentAngles[2];
+
+	// Apply the profile's positional kick in camera-local axes. This is kept
+	// modest and decays through the same spring as the angular recoil.
+	{
+		vec3_t forward, right, up;
+		AngleVectors( pparams->viewangles, forward, right, up );
+		VectorMA( pparams->vieworg, -g_vecWeaponRecoilCurrentOffset[0], forward, pparams->vieworg );
+		VectorMA( pparams->vieworg,  g_vecWeaponRecoilCurrentOffset[1], right, pparams->vieworg );
+		VectorMA( pparams->vieworg,  g_vecWeaponRecoilCurrentOffset[2], up, pparams->vieworg );
+	}
+
+	if( cl_weapon_recoil_debug && cl_weapon_recoil_debug->value > 0.0f &&
+		pparams->time >= nextDebugTime )
+	{
+		gEngfuncs.Con_Printf( "[weapon recoil] camera dt %.4f target %.2f %.2f %.2f current %.2f %.2f %.2f final view %.2f %.2f %.2f\n",
+			frametime,
+			g_vecWeaponRecoilTargetAngles[0], g_vecWeaponRecoilTargetAngles[1], g_vecWeaponRecoilTargetAngles[2],
+			g_vecWeaponRecoilCurrentAngles[0], g_vecWeaponRecoilCurrentAngles[1], g_vecWeaponRecoilCurrentAngles[2],
+			pparams->viewangles[PITCH], pparams->viewangles[YAW], pparams->viewangles[ROLL] );
+		nextDebugTime = pparams->time + 0.5f;
+	}
 }
 
 /*
@@ -1797,10 +2321,24 @@ void V_Init( void )
 	cl_waterdist = gEngfuncs.pfnRegisterVariable( "cl_waterdist","4", 0 );
 	cl_chasedist = gEngfuncs.pfnRegisterVariable( "cl_chasedist","112", 0 );
 
-	// Portal 2 viewmodel effect controls (legacy cvar names retained).
-	// 1.0 = Portal 2 defaults; 0.0 = disabled.
-	cl_hl2_viewmodel_bob = gEngfuncs.pfnRegisterVariable( "cl_hl2_viewmodel_bob", "1.0", FCVAR_ARCHIVE );
-	cl_hl2_viewmodel_lag = gEngfuncs.pfnRegisterVariable( "cl_hl2_viewmodel_lag", "1.0", FCVAR_ARCHIVE );
+	// First-person camera gait controls.
+	cl_camera_bob = gEngfuncs.pfnRegisterVariable( "cl_camera_bob", "1", FCVAR_ARCHIVE );
+	cl_camera_bob_scale = gEngfuncs.pfnRegisterVariable( "cl_camera_bob_scale", "1.0", FCVAR_ARCHIVE );
+	cl_camera_bob_roll = gEngfuncs.pfnRegisterVariable( "cl_camera_bob_roll", "1.0", FCVAR_ARCHIVE );
+
+	// Viewmodel controls (legacy cvar names retained for compatibility).
+	// 1.0 = default behavior; 0.0 = disabled.
+	cl_viewmodel_bob = gEngfuncs.pfnRegisterVariable( "cl_hl2_viewmodel_bob", "1.0", FCVAR_ARCHIVE );
+	cl_viewmodel_lag = gEngfuncs.pfnRegisterVariable( "cl_hl2_viewmodel_lag", "1.0", FCVAR_ARCHIVE );
+
+	// Accumulated first-person weapon recoil controls.
+	cl_weapon_recoil = gEngfuncs.pfnRegisterVariable( "cl_weapon_recoil", "1", FCVAR_ARCHIVE );
+	cl_weapon_recoil_scale = gEngfuncs.pfnRegisterVariable( "cl_weapon_recoil_scale", "1.0", FCVAR_ARCHIVE );
+	cl_weapon_recoil_follow = gEngfuncs.pfnRegisterVariable( "cl_weapon_recoil_follow", "16.0", FCVAR_ARCHIVE );
+	cl_weapon_recoil_debug = gEngfuncs.pfnRegisterVariable( "cl_weapon_recoil_debug", "0", 0 );
+	V_ClearWeaponRecoil();
+	gEngfuncs.pfnHookUserMsg( "BloodLossState", V_MsgFunc_BloodLossState );
+	gEngfuncs.pfnHookUserMsg( "InjuryState", V_MsgFunc_InjuryState );
 }
 
 //#define TRACE_TEST	1

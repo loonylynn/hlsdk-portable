@@ -22,9 +22,9 @@
 #pragma once
 #if !defined(HUD_H)
 #define HUD_H
-#define RGB_YELLOWISH 0x00EC094D //236,9,77
-#define RGB_REDISH 0x00FF1010 //255,160,0
-#define RGB_GREENISH 0x0000A000 //0,160,0
+#define RGB_YELLOWISH 0x00FFFFFF //255,255,255
+#define RGB_REDISH 0x00FF0000 //255,0,0
+#define RGB_GREENISH 0x00FFFFFF //255,255,255
 
 #define MAX_INSTRUCTOR_BINDING_CHOICES 8
 #define MAX_INSTRUCTOR_BINDING_NAME 32
@@ -38,6 +38,9 @@
 #define DHN_DRAWZERO 1
 #define DHN_2DIGITS  2
 #define DHN_3DIGITS  4
+#define DHN_DRAWZERO_SM 1
+#define DHN_2DIGITS_SM  2
+#define DHN_3DIGITS_SM  4
 #define MIN_ALPHA	 100	
 
 #define		HUDELEM_ACTIVE	1
@@ -87,6 +90,20 @@ public:
 	virtual void Think( void ) { return; }
 	virtual void Reset( void ) { return; }
 	virtual void InitHUDData( void ) {}		// called every time a server is connected to
+
+	// Shared large and small inactive digit sprites used by sprite HUD readouts.
+	int m_HUD_DigitsBG1;
+	int m_HUD_DigitsBG2;
+	int m_HUD_DigitsSmBG1;
+	int m_HUD_DigitsSmBG2;
+	HSPRITE m_hDigitsBG1;
+	wrect_t *m_prcDigitsBG1;
+	HSPRITE m_hDigitsBG2;
+	wrect_t *m_prcDigitsBG2;
+	HSPRITE m_hDigitsSmBG1;
+	wrect_t *m_prcDigitsSmBG1;
+	HSPRITE m_hDigitsSmBG2;
+	wrect_t *m_prcDigitsSmBG2;
 };
 
 struct HUDLIST
@@ -112,6 +129,8 @@ public:
 	void Think( void );
 	void Reset( void );
 	int DrawWList( float flTime );
+	bool IsFreeAimWeapon( void ) const;
+	void DrawFreeAimCrosshair( void );
 	int MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf );
 	int MsgFunc_WeaponList( const char *pszName, int iSize, void *pbuf );
 	int MsgFunc_AmmoX( const char *pszName, int iSize, void *pbuf );
@@ -141,6 +160,12 @@ private:
 	WEAPON *m_pWeapon;
 	int m_HUD_bucket0;
 	int m_HUD_selection;
+	HSPRITE m_hDivider;
+	wrect_t *m_prcDivider;
+	HSPRITE m_hAmmoText;
+	wrect_t *m_prcAmmoText;
+	int m_HUD_divider;
+	int m_HUD_AmmoText;
 };
 
 //
@@ -392,6 +417,7 @@ private:
 	wrect_t *m_prc2;
 	int m_iBat;
 	float m_fFade;
+	float m_flDigitalFlashRemaining;
 	int m_iHeight;		// width of the battery innards
 };
 
@@ -567,6 +593,7 @@ public:
 
 	int m_iFontHeight;
 	int DrawHudNumber( int x, int y, int iFlags, int iNumber, int r, int g, int b );
+	int DrawHudNumberSm( int x, int y, int iFlags, int iNumber, int r, int g, int b );
 	int DrawHudString( int x, int y, int iMaxX, const char *szString, int r, int g, int b );
 	int DrawHudStringReverse( int xpos, int ypos, int iMinX, const char *szString, int r, int g, int b );
 	int DrawHudNumberString( int xpos, int ypos, int iMinX, int iNumber, int r, int g, int b );
@@ -744,6 +771,7 @@ public:
 
 	// sprite indexes
 	int m_HUD_number_0;
+	int m_HUD_number_sm_0;
 
 	int m_iNoConsolePrint;
 
