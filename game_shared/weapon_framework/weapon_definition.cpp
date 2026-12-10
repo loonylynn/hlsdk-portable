@@ -57,7 +57,8 @@ namespace WeaponFramework
 		  m_primaryAmmoPickupAmount(0), m_secondaryAmmoMax(-1),
 		  m_actionType(WeaponActionNone), m_bulletType(0), m_damage(0), m_pellets(0), m_range(0),
 		  m_spread(0.0f), m_fireRate(0.0f), m_reloadTime(0.0f), m_automatic(false),
-		  m_drawAnimation(0), m_fireAnimation(0), m_reloadAnimation(0), m_idleAnimation(0), m_valid(false)
+		  m_drawAnimation(0), m_fireAnimation(0), m_reloadAnimation(0), m_idleAnimation(0),
+		  m_heatPerShot(0.0f), m_heatPerSecond(0.0f), m_heatCoolingRate(0.0f), m_heatResumeThreshold(0.0f), m_valid(false)
 	{
 		m_name[0] = '\0';
 		m_entityClassname[0] = '\0';
@@ -104,6 +105,10 @@ namespace WeaponFramework
 		m_fireAnimation = data.fireAnimation;
 		m_reloadAnimation = data.reloadAnimation;
 		m_idleAnimation = data.idleAnimation;
+		m_heatPerShot = data.heatPerShot;
+		m_heatPerSecond = data.heatPerSecond;
+		m_heatCoolingRate = data.heatCoolingRate;
+		m_heatResumeThreshold = data.heatResumeThreshold;
 
 		m_valid =
 			CopyRequiredText(m_name, sizeof(m_name), data.name) &&
@@ -134,7 +139,15 @@ namespace WeaponFramework
 			  m_clipSize > 0 && m_primaryAmmoType[0] != '\0' && m_fireSound[0] != '\0' &&
 			  m_drawAnimation >= 0 && m_drawAnimation <= 255 &&
 			  m_fireAnimation >= 0 && m_fireAnimation <= 255 &&
-			  m_reloadAnimation >= 0 && m_reloadAnimation <= 255));
+			  m_reloadAnimation >= 0 && m_reloadAnimation <= 255)) &&
+			m_heatPerShot >= 0.0f && m_heatPerShot <= 100.0f &&
+			m_heatPerSecond >= 0.0f && m_heatPerSecond <= 1000.0f &&
+			m_heatCoolingRate >= 0.0f && m_heatCoolingRate <= 100.0f &&
+			m_heatResumeThreshold >= 0.0f && m_heatResumeThreshold < 100.0f &&
+			((m_heatPerShot == 0.0f && m_heatPerSecond == 0.0f &&
+			  m_heatCoolingRate == 0.0f && m_heatResumeThreshold == 0.0f) ||
+			 ((m_heatPerShot > 0.0f || m_heatPerSecond > 0.0f) &&
+			  m_heatCoolingRate > 0.0f));
 	}
 
 	int WeaponDefinition::GetId() const { return m_id; }
@@ -170,4 +183,8 @@ namespace WeaponFramework
 	int WeaponDefinition::GetReloadAnimation() const { return m_reloadAnimation; }
 	int WeaponDefinition::GetIdleAnimation() const { return m_idleAnimation; }
 	const char *WeaponDefinition::GetFireSound() const { return m_fireSound[0] ? m_fireSound : NULL; }
+	float WeaponDefinition::GetHeatPerShot() const { return m_heatPerShot; }
+	float WeaponDefinition::GetHeatPerSecond() const { return m_heatPerSecond; }
+	float WeaponDefinition::GetHeatCoolingRate() const { return m_heatCoolingRate; }
+	float WeaponDefinition::GetHeatResumeThreshold() const { return m_heatResumeThreshold; }
 }
