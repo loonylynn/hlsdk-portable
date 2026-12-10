@@ -25,5 +25,11 @@
     "view": "models/v_357.mdl",
     "world": "models/w_357.mdl",
     "player": "models/p_357.mdl"
+  },
+  "overheating": {
+    "heat_per_shot": 18,
+    "heat_per_second": 0,
+    "cooling_rate": 18,
+    "restart_threshold": 30
   }
 }
