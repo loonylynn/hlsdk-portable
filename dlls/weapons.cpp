@@ -631,13 +631,7 @@ struct weapon_heat_profile_t
 
 static const weapon_heat_profile_t g_weaponHeatProfiles[] =
 {
-	{ WEAPON_GLOCK,      8.0f,  0.0f, 20.0f, 30.0f },
-	{ WEAPON_PYTHON,    28.0f,  0.0f, 12.0f, 30.0f },
-	{ WEAPON_MP5,        7.0f,  0.0f, 20.0f, 30.0f },
-	{ WEAPON_SHOTGUN,   28.0f,  0.0f, 10.0f, 30.0f },
-	{ WEAPON_GAUSS,     16.0f,  0.0f, 20.0f, 30.0f },
-	{ WEAPON_EGON,       0.0f, 42.0f, 18.0f, 30.0f },
-	{ WEAPON_HORNETGUN, 18.0f,  0.0f, 10.0f, 30.0f }
+	{ WEAPON_MP5, 7.0f, 0.0f, 20.0f, 30.0f }
 };
 
 static const weapon_heat_profile_t *GetWeaponHeatProfile( int iWeaponId )
