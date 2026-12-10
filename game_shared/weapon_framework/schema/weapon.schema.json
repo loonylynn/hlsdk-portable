@@ -227,7 +227,7 @@
           "exclusiveMaximum": 100
         }
       },
-      "oneOf": [
+      "anyOf": [
         {
           "properties": {
             "heat_per_shot": {
