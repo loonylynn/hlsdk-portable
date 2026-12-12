@@ -1,6 +1,7 @@
 #include "hud.h"
 #include "cl_util.h"
 #include "parsemsg.h"
+#include "r_efx.h"
 #include "com_model.h"
 #include "studio.h"
 #include "r_studioint.h"
