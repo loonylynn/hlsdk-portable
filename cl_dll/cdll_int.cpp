@@ -354,6 +354,7 @@ Called by engine every frame that client .dll is loaded
 void DLLEXPORT HUD_Frame( double time )
 {
 	GetClientVoiceMgr()->Frame(time);
+	EnvWeather_Update( time );
 }
 
 /*
