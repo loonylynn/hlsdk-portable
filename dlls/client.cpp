@@ -202,6 +202,7 @@ void ClientPutInServer( edict_t *pEntity )
 	// Allocate a CBasePlayer for pev, and call spawn
 	pPlayer->Spawn();
 	EnvFog_SendToClient( pEntity );
+	EnvWeather_SendToClient( pEntity );
 
 	// Reset interpolation during first frame
 	pPlayer->pev->effects |= EF_NOINTERP;
