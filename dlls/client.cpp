@@ -41,6 +41,7 @@
 #include "pm_shared.h"
 #include "xash_physint.h"
 #include "env_fog.h"
+#include "env_weather.h"
 
 extern DLL_GLOBAL ULONG		g_ulModelIndexPlayer;
 extern DLL_GLOBAL BOOL		g_fGameOver;
