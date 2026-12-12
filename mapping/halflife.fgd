@@ -2553,6 +2553,17 @@
 	]
 ]
 
+// Project extension: 3D skybox camera.
+@PointClass base(Targetname, Angles) color(130 185 220) size(-16 -16 -16, 16 16 16) = env_sky : "3D skybox camera. Use one active camera per map."
+[
+	fov(integer) : "Field of View (0 uses the current view FOV)" : 0
+	scale(float) : "Skybox Scale" : 16
+	spawnflags(flags) =
+	[
+		1 : "Start Off" : 0
+	]
+]
+
 // ============================================================================
 // Project extension: Featureful advanced map scripting and logic
 
