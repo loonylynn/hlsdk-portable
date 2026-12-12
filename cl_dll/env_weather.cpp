@@ -112,6 +112,14 @@ int EnvWeather_MsgFunc( const char *pszName, int iSize, void *pbuf )
 	}
 
 	EnvWeather_ReadCurrentCvars( &g_EnvWeatherStart );
+	// The renderer treats the weather mode as an enum, not a blendable value.
+	// Fade particle density instead and switch the discrete mode immediately,
+	// except when turning weather off, where the old mode remains until the
+	// density reaches zero.
+	if( g_EnvWeatherStart.mode < 1.0f )
+		g_EnvWeatherStart.density = 0.0f;
+	if( g_EnvWeatherTarget.mode < 1.0f )
+		g_EnvWeatherTarget.density = 0.0f;
 	g_EnvWeatherFadeStart = gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0;
 	g_EnvWeatherFading = 1;
 	return 1;
@@ -125,7 +133,7 @@ void EnvWeather_Update( double time )
 	float fraction = EnvWeather_ClientClamp(
 		(float)((time - g_EnvWeatherFadeStart) / g_EnvWeatherFadeDuration), 0.0f, 1.0f );
 
-	g_EnvWeatherCurrent.mode = EnvWeather_Lerp( g_EnvWeatherStart.mode, g_EnvWeatherTarget.mode, fraction );
+	g_EnvWeatherCurrent.mode = g_EnvWeatherTarget.mode < 1.0f && fraction < 1.0f ? g_EnvWeatherStart.mode : g_EnvWeatherTarget.mode;
 	g_EnvWeatherCurrent.density = EnvWeather_Lerp( g_EnvWeatherStart.density, g_EnvWeatherTarget.density, fraction );
 	g_EnvWeatherCurrent.distance = EnvWeather_Lerp( g_EnvWeatherStart.distance, g_EnvWeatherTarget.distance, fraction );
 	g_EnvWeatherCurrent.height = EnvWeather_Lerp( g_EnvWeatherStart.height, g_EnvWeatherTarget.height, fraction );
