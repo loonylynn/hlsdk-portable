@@ -455,6 +455,7 @@ extern DLL_GLOBAL BOOL		g_fGameOver;
 void CWorld::Spawn( void )
 {
 	EnvFog_ResetState();
+	EnvWeather_ResetState();
 	g_fGameOver = FALSE;
 	Precache();
 }
