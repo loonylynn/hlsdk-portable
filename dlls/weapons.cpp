@@ -153,17 +153,20 @@ int DamageDecal( CBaseEntity *pEntity, int bitsDamageType )
 
 void DecalGunshot( TraceResult *pTrace, int iBulletType )
 {
-	// Is the entity valid
+	// Is the entity valid.
 	if( !UTIL_IsValidEntity( pTrace->pHit ) )
 		return;
 
-	if( VARS( pTrace->pHit )->solid == SOLID_BSP || VARS( pTrace->pHit )->movetype == MOVETYPE_PUSHSTEP )
-	{
-		CBaseEntity *pEntity = NULL;
-		// Decal the wall with a gunshot
-		if( !FNullEnt( pTrace->pHit ) )
-			pEntity = CBaseEntity::Instance( pTrace->pHit );
+	CBaseEntity *pEntity = NULL;
+	if( !FNullEnt( pTrace->pHit ) )
+		pEntity = CBaseEntity::Instance( pTrace->pHit );
 
+	const qboolean brushTarget =
+		VARS( pTrace->pHit )->solid == SOLID_BSP ||
+		VARS( pTrace->pHit )->movetype == MOVETYPE_PUSHSTEP;
+
+	if( brushTarget )
+	{
 		switch( iBulletType )
 		{
 		case BULLET_PLAYER_9MM:
@@ -172,19 +175,36 @@ void DecalGunshot( TraceResult *pTrace, int iBulletType )
 		case BULLET_MONSTER_MP5:
 		case BULLET_PLAYER_BUCKSHOT:
 		case BULLET_PLAYER_357:
-		default:
-			// smoke and decal
-			UTIL_GunshotDecalTrace( pTrace, DamageDecal( pEntity, DMG_BULLET ) );
-			break;
 		case BULLET_MONSTER_12MM:
-			// smoke and decal
+		default:
+			// Preserve the existing brush/world decal and ricochet path.
 			UTIL_GunshotDecalTrace( pTrace, DamageDecal( pEntity, DMG_BULLET ) );
 			break;
 		case BULLET_PLAYER_CROWBAR:
-			// wall decal
 			UTIL_DecalTrace( pTrace, DamageDecal( pEntity, DMG_CLUB ) );
 			break;
 		}
+		return;
+	}
+
+	/*
+	 * Ordinary living studio-model NPCs use a separate usermessage because
+	 * TE_GUNSHOTDECAL only calls R_DecalShoot, which accepts mod_brush models.
+	 * Player impacts remain client-predicted; dead Jolt ragdolls use their
+	 * RagdollImpact path and must not be submitted twice here.
+	 */
+	if( !pEntity || pEntity->IsPlayer() || !pEntity->IsAlive() ||
+		pEntity->pev->modelindex <= 0 )
+		return;
+
+	switch( iBulletType )
+	{
+	case BULLET_PLAYER_CROWBAR:
+		UTIL_StudioDecalTrace( pTrace, DamageDecal( pEntity, DMG_CLUB ) );
+		break;
+	default:
+		UTIL_StudioDecalTrace( pTrace, DamageDecal( pEntity, DMG_BULLET ) );
+		break;
 	}
 }
 
