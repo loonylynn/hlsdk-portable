@@ -195,11 +195,14 @@ static void StudioPrepareRagdollImpactMarks( CStudioModelRenderer *renderer )
 
 	if( !cl_ragdoll_bloodmarks || cl_ragdoll_bloodmarks->value <= 0.0f )
 	{
-		if( IEngineStudio.StudioClearDecals )
+		// Do not clear ordinary studio impacts from living NPCs. This toggle
+		// owns only entities with an active client-side ragdoll pose.
+		if( Ragdoll_HasFreshPose( entity->index ) &&
+			IEngineStudio.StudioClearDecals )
 			IEngineStudio.StudioClearDecals( entity->index );
 		return;
 	}
-	if( !IEngineStudio.StudioDecalShoot )
+	if( !IEngineStudio.StudioDecalProject )
 		return;
 
 	const int markCount = Ragdoll_GetImpactMarkCount( entity->index );
@@ -211,23 +214,26 @@ static void StudioPrepareRagdollImpactMarks( CStudioModelRenderer *renderer )
 		float worldPosition[3];
 		float sourceRadius = 0.0f;
 		int bloodColor = 0;
-
+		int textureIndex = 0;
 		if( !Ragdoll_GetImpactMark(
 				entity->index, markIndex, &boneIndex,
-				rayStart, worldPosition, &sourceRadius, &bloodColor, &ragdollID ) )
+				rayStart, worldPosition, &sourceRadius, &bloodColor,
+				&ragdollID, &textureIndex ) || textureIndex <= 0 )
 			continue;
 
-		int submitted = IEngineStudio.StudioDecalShoot(
-			entity->index, ragdollID, boneIndex,
-			rayStart, worldPosition, sourceRadius, bloodColor );
+		// Use the same stock decal texture and unit scale as brush impacts.
+		// Renderer-owned barycentric fragments keep it attached to the pose.
+		const int submitted = IEngineStudio.StudioDecalProject(
+			entity->index, rayStart, worldPosition,
+			textureIndex, 0, 1.0f );
 		if( cl_ragdoll_bloodmarks_debug && cl_ragdoll_bloodmarks_debug->value > 0.0f &&
 			gEngfuncs.Con_Printf &&
 			( ragdollID != g_RagdollDebugLastID[entity->index] ||
 			  markIndex >= g_RagdollDebugLastMarkCount[entity->index] ) )
 		{
 			gEngfuncs.Con_Printf(
-				"[Ragdoll decals] Client submit: ent=%d id=%d bone=%d radius=%.2f accepted=%d.\n",
-				entity->index, ragdollID, boneIndex, sourceRadius, submitted );
+				"[Ragdoll decals] Client submit: ent=%d id=%d bone=%d tex=%d radius=%.2f accepted=%d.\n",
+				entity->index, ragdollID, boneIndex, textureIndex, sourceRadius, submitted );
 		}
 		if( markIndex == markCount - 1 )
 		{
