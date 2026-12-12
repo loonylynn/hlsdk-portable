@@ -783,7 +783,7 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 		m_flLastFireTime = 0.0f;
 	}
 
-	if( ( m_pPlayer->pev->button & IN_ATTACK2 ) && !IsWeaponOverheated() && CanAttack( m_flNextSecondaryAttack, gpGlobals->time, UseDecrement() ) )
+	if( ( m_pPlayer->pev->button & IN_ATTACK2 ) && CanAttack( m_flNextSecondaryAttack, gpGlobals->time, UseDecrement() ) )
 	{
 		bool bHasAmmo = false;
 		if( pszAmmo2() )
