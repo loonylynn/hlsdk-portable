@@ -1737,6 +1737,29 @@ int GetWeaponData( struct edict_s *player, struct weapon_data_s *info )
 			}
 		}
 	}
+
+	// Include configured heat even for server-authoritative weapons.
+	for( i = 0; i < MAX_ITEM_TYPES; i++ )
+	{
+		CBasePlayerItem *pPlayerItem = pl->m_rgpPlayerItems[i];
+		while( pPlayerItem )
+		{
+			gun = (CBasePlayerWeapon *)pPlayerItem->GetWeaponPtr();
+			if( gun && gun->UsesWeaponHeat() )
+			{
+				ItemInfo II = {0};
+				gun->GetItemInfo( &II );
+				if( II.iId > 0 && II.iId < MAX_WEAPONS )
+				{
+					item = &info[II.iId];
+					item->m_iId = II.iId;
+					item->fuser2 = gun->GetWeaponHeat();
+					item->iuser4 = gun->IsWeaponOverheated() ? 1 : 0;
+				}
+			}
+			pPlayerItem = pPlayerItem->m_pNext;
+		}
+	}
 #endif
 	return 1;
 }
