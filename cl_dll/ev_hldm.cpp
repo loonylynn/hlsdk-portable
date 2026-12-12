@@ -293,14 +293,37 @@ void EV_HLDM_GunshotDecalTrace( pmtrace_t *pTrace, char *decalName )
 
 	pe = gEngfuncs.pEventAPI->EV_GetPhysent( pTrace->ent );
 
-	// Only decal brush models such as the world etc.
-	if(  decalName && decalName[0] && pe && ( pe->solid == SOLID_BSP || pe->movetype == MOVETYPE_PUSHSTEP ) )
+	// BSP surfaces retain the engine's normal decal path. Studio entities
+	// use the renderer-owned projection path so marks follow their bones.
+	if( decalName && decalName[0] && pe &&
+		(pe->solid == SOLID_BSP || pe->movetype == MOVETYPE_PUSHSTEP || pe->studiomodel != NULL) )
 	{
 		if( CVAR_GET_FLOAT( "r_decals" ) )
 		{
-			gEngfuncs.pEfxAPI->R_DecalShoot(
-				gEngfuncs.pEfxAPI->Draw_DecalIndex( gEngfuncs.pEfxAPI->Draw_DecalIndexFromName( decalName ) ),
-				gEngfuncs.pEventAPI->EV_IndexFromTrace( pTrace ), 0, pTrace->endpos, 0 );
+			const int decalTexture = gEngfuncs.pEfxAPI->Draw_DecalIndex(
+				gEngfuncs.pEfxAPI->Draw_DecalIndexFromName( decalName ) );
+			const int entityIndex = gEngfuncs.pEventAPI->EV_IndexFromTrace( pTrace );
+
+			if( pe->studiomodel != NULL && IEngineStudio.StudioDecalProject )
+			{
+				// Player impacts remain client-predicted. The server sends
+				// authoritative StudioImpact messages for other studio entities.
+				if( entityIndex > 0 && entityIndex <= gEngfuncs.GetMaxClients() )
+				{
+					float rayStart[3];
+					for( int axis = 0; axis < 3; ++axis )
+						rayStart[axis] = pTrace->endpos[axis] + pTrace->plane.normal[axis] * 64.0f;
+
+					IEngineStudio.StudioDecalProject(
+						entityIndex, rayStart, pTrace->endpos,
+						decalTexture, 0, 1.0f );
+				}
+			}
+			else if( pe->studiomodel == NULL )
+			{
+				gEngfuncs.pEfxAPI->R_DecalShoot(
+					decalTexture, entityIndex, 0, pTrace->endpos, 0 );
+			}
 		}
 	}
 }
@@ -311,7 +334,7 @@ void EV_HLDM_DecalGunshot( pmtrace_t *pTrace, int iBulletType )
 
 	pe = gEngfuncs.pEventAPI->EV_GetPhysent( pTrace->ent );
 
-	if( pe && ( pe->solid == SOLID_BSP || pe->movetype == MOVETYPE_PUSHSTEP ) )
+	if( pe && ( pe->solid == SOLID_BSP || pe->movetype == MOVETYPE_PUSHSTEP || pe->studiomodel != NULL ) )
 	{
 		switch( iBulletType )
 		{

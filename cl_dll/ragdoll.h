@@ -26,5 +26,6 @@ int Ragdoll_GetImpactMark(
 	float worldPosition[3],
 	float *radius,
 	int *bloodColor,
-	int *ragdollID
+	int *ragdollID,
+	int *textureIndex
 );

@@ -25,6 +25,7 @@
 #include "cbase.h"
 #include "saverestore.h"
 #include <time.h>
+#include <math.h>
 #include "shake.h"
 #include "decals.h"
 #include "player.h"
@@ -1296,6 +1297,52 @@ void UTIL_GunshotDecalTrace( TraceResult *pTrace, int decalNumber )
 		WRITE_COORD( pTrace->vecEndPos.z );
 		WRITE_SHORT( (short)ENTINDEX( pTrace->pHit ) );
 		WRITE_BYTE( index );
+	MESSAGE_END();
+}
+
+/*
+================
+UTIL_StudioDecalTrace
+
+Send an animated-model impact with the hit entity, decal texture index and
+surface-normal ray. Unlike TE_GUNSHOTDECAL, this retains enough information
+for the client renderer to project onto the currently animated studio mesh.
+================
+*/
+void UTIL_StudioDecalTrace( TraceResult *pTrace, int decalNumber )
+{
+	if( !pTrace || decalNumber < 0 || pTrace->flFraction == 1.0f ||
+		!pTrace->pHit || gmsgStudioImpact <= 0 )
+		return;
+
+	const int textureIndex = gDecals[decalNumber].index;
+	const int entityIndex = ENTINDEX( pTrace->pHit );
+	if( textureIndex <= 0 || textureIndex > 32767 ||
+		entityIndex <= 0 || entityIndex > 32767 )
+		return;
+
+	const float normalLength = sqrtf(
+		pTrace->vecPlaneNormal.x * pTrace->vecPlaneNormal.x +
+		pTrace->vecPlaneNormal.y * pTrace->vecPlaneNormal.y +
+		pTrace->vecPlaneNormal.z * pTrace->vecPlaneNormal.z );
+	if( normalLength < 0.001f )
+		return;
+
+	const float normalScale = 64.0f / normalLength;
+	const Vector rayStart(
+		pTrace->vecEndPos.x + pTrace->vecPlaneNormal.x * normalScale,
+		pTrace->vecEndPos.y + pTrace->vecPlaneNormal.y * normalScale,
+		pTrace->vecEndPos.z + pTrace->vecPlaneNormal.z * normalScale );
+
+	MESSAGE_BEGIN( MSG_PVS, gmsgStudioImpact, pTrace->vecEndPos );
+		WRITE_SHORT( entityIndex );
+		WRITE_SHORT( textureIndex );
+		WRITE_COORD( rayStart.x );
+		WRITE_COORD( rayStart.y );
+		WRITE_COORD( rayStart.z );
+		WRITE_COORD( pTrace->vecEndPos.x );
+		WRITE_COORD( pTrace->vecEndPos.y );
+		WRITE_COORD( pTrace->vecEndPos.z );
 	MESSAGE_END();
 }
 

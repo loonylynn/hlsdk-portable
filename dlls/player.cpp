@@ -431,6 +431,7 @@ int gmsgInstructorHint = 0;
 int gmsgInstructorEvent = 0;
 int gmsgInjuryState = 0;
 int gmsgBloodLossState = 0;
+int gmsgStudioImpact = 0;
 
 void LinkUserMessages( void )
 {
@@ -481,6 +482,7 @@ void LinkUserMessages( void )
 	gmsgInstructorEvent = REG_USER_MSG( "InstructorEvent", -1 );
 	gmsgInjuryState = REG_USER_MSG( "InjuryState", 1 );
 	gmsgBloodLossState = REG_USER_MSG( "BloodLossState", 1 );
+	gmsgStudioImpact = REG_USER_MSG( "StudioImpact", -1 );
 }
 
 LINK_ENTITY_TO_CLASS( player, CBasePlayer )

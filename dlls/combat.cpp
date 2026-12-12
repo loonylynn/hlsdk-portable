@@ -1913,6 +1913,18 @@ Vector CBaseEntity::FireBulletsPlayer( ULONG cShots, Vector vecSrc, Vector vecDi
 
 				break;
 			}
+			// The standard player weapons call FireBulletsPlayer with iDamage=0
+			// and apply their skill damage through the bullet-type switch above.
+			// Submit NPC decals here on the server; client prediction remains
+			// responsible for player hits, and Jolt ragdolls keep their own path.
+#ifndef CLIENT_DLL
+			if( !iDamage && iBulletType != BULLET_NONE && pEntity &&
+				!pEntity->IsPlayer() && pEntity->IsAlive() &&
+				!NPCPHYSICS_RAGDOLL_HIT( tr ) )
+			{
+				DecalGunshot( &tr, iBulletType );
+			}
+#endif
 		}
 		// make bullet trails
 		UTIL_BubbleTrail( vecSrc, tr.vecEndPos, (int)( ( flDistance * tr.flFraction ) / 64.0f ) );
