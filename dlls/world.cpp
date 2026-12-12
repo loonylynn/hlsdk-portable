@@ -34,6 +34,7 @@
 #include "gamerules.h"
 #include "teamplay_gamerules.h"
 #include "env_fog.h"
+#include "env_weather.h"
 
 extern CGraph WorldGraph;
 extern CSoundEnt *pSoundEnt;
