@@ -167,7 +167,7 @@ public:
 	CEnvRainModify() :
 		m_iDensity( 800 ), m_iDistance( -1 ), m_iHeight( -1 ), m_iMode( -1 ),
 		m_flWindX( 0.0f ), m_flWindY( 0.0f ),
-		m_flRandomX( 0.0f ), m_flRandomY( 0.0f ), m_flFadeTime( 0.0f ) {}
+		m_flRandomX( 12.0f ), m_flRandomY( 12.0f ), m_flFadeTime( 0.0f ) {}
 
 	void Spawn( void );
 	void KeyValue( KeyValueData *pkvd );
