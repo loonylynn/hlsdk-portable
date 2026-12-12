@@ -306,13 +306,18 @@ void EV_HLDM_GunshotDecalTrace( pmtrace_t *pTrace, char *decalName )
 
 			if( pe->studiomodel != NULL && IEngineStudio.StudioDecalProject )
 			{
-				float rayStart[3];
-				for( int axis = 0; axis < 3; ++axis )
-					rayStart[axis] = pTrace->endpos[axis] + pTrace->plane.normal[axis] * 64.0f;
+				// Player impacts remain client-predicted. The server sends
+				// authoritative StudioImpact messages for other studio entities.
+				if( entityIndex > 0 && entityIndex <= gEngfuncs.GetMaxClients() )
+				{
+					float rayStart[3];
+					for( int axis = 0; axis < 3; ++axis )
+						rayStart[axis] = pTrace->endpos[axis] + pTrace->plane.normal[axis] * 64.0f;
 
-				IEngineStudio.StudioDecalProject(
-					entityIndex, rayStart, pTrace->endpos,
-					decalTexture, 0, 1.0f );
+					IEngineStudio.StudioDecalProject(
+						entityIndex, rayStart, pTrace->endpos,
+						decalTexture, 0, 1.0f );
+				}
 			}
 			else if( pe->studiomodel == NULL )
 			{
