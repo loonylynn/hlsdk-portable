@@ -55,7 +55,6 @@ static void EnvWeather_EnsureMessage( void )
 
 static void EnvWeather_WriteState( int destination, edict_t *pClient, float fadeTime )
 {
-	EnvWeather_EnsureMessage();
 	if( gmsgEnvWeather <= 0 )
 		return;
 
@@ -300,6 +299,12 @@ void CEnvRainModify::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYP
 	Apply();
 }
 
+void EnvWeather_Init( void )
+{
+	EnvWeather_EnsureMessage();
+	EnvWeather_WriteState( MSG_ALL, (edict_t *)NULL, 0.0f );
+}
+
 void EnvWeather_ResetState( void )
 {
 	g_EnvWeatherState.enabled = FALSE;
@@ -311,7 +316,6 @@ void EnvWeather_ResetState( void )
 	g_EnvWeatherState.windY = 0.0f;
 	g_EnvWeatherState.randomX = 0.0f;
 	g_EnvWeatherState.randomY = 0.0f;
-	EnvWeather_WriteState( MSG_ALL, (edict_t *)NULL, 0.0f );
 }
 
 void EnvWeather_SendToClient( edict_t *pClient )
