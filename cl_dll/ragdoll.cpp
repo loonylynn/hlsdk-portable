@@ -39,6 +39,7 @@ struct ragdoll_impact_mark_t
 	float worldPosition[3];
 	float radius;
 	int bloodColor;
+	int textureIndex;
 };
 
 struct ragdoll_entity_pose_t
@@ -61,6 +62,7 @@ struct ragdoll_entity_pose_t
 static ragdoll_entity_pose_t g_RagdollPoses[MAX_RAGDOLL_ENTITIES];
 static bool g_RagdollMessageHooked = false;
 static cvar_t *cl_ragdoll_bloodmarks_debug = NULL;
+static int Ragdoll_StudioImpactMessageHandler( const char *name, int size, void *buffer );
 
 static float Ragdoll_Clamp01( float value )
 {
@@ -164,6 +166,7 @@ void Ragdoll_Init( void )
 	Ragdoll_ClearAll();
 	gEngfuncs.pfnHookUserMsg( "RagdollPose", Ragdoll_MessageHandler );
 	gEngfuncs.pfnHookUserMsg( "RagdollImpact", Ragdoll_ImpactMessageHandler );
+	gEngfuncs.pfnHookUserMsg( "StudioImpact", Ragdoll_StudioImpactMessageHandler );
 	g_RagdollMessageHooked = true;
 	ConsolePrint( "[NPC ragdoll] Client pose and impact message hooks installed.\n" );
 }
@@ -396,12 +399,34 @@ int Ragdoll_ImpactMessageHandler( const char *, int size, void *buffer )
 		return 0;
 	}
 
+	// Use the same stock bullet-mark family as brush impacts. Resolve and store
+	// the texture once per hit so repeated render submissions stay identical.
+	int textureIndex = 0;
+	if( gEngfuncs.pEfxAPI && gEngfuncs.pEfxAPI->Draw_DecalIndex &&
+		gEngfuncs.pEfxAPI->Draw_DecalIndexFromName && gEngfuncs.pfnRandomLong )
+	{
+		char decalName[16];
+		snprintf( decalName, sizeof( decalName ), "{shot%d",
+			(int)gEngfuncs.pfnRandomLong( 1, 5 ) );
+		const int decalNameIndex =
+			gEngfuncs.pEfxAPI->Draw_DecalIndexFromName( decalName );
+		if( decalNameIndex > 0 )
+			textureIndex = gEngfuncs.pEfxAPI->Draw_DecalIndex( decalNameIndex );
+	}
+	if( textureIndex <= 0 )
+	{
+		if( cl_ragdoll_bloodmarks_debug && cl_ragdoll_bloodmarks_debug->value > 0.0f )
+			ConsolePrint( "[Ragdoll decals] Could not resolve a stock {shot1..5} decal texture.\n" );
+		return 0;
+	}
+
 	ragdoll_impact_mark_t mark;
 	mark.boneIndex = boneIndex;
 	memcpy( mark.rayStart, rayStart, sizeof( mark.rayStart ) );
 	memcpy( mark.worldPosition, worldPosition, sizeof( mark.worldPosition ) );
 	mark.radius = radius;
 	mark.bloodColor = bloodColor;
+	mark.textureIndex = textureIndex;
 
 	if( entry.impactMarkCount < MAX_RAGDOLL_IMPACT_MARKS )
 	{
@@ -426,6 +451,47 @@ int Ragdoll_ImpactMessageHandler( const char *, int size, void *buffer )
 		ConsolePrint( message );
 	}
 	return 1;
+}
+
+static int Ragdoll_StudioImpactMessageHandler( const char *, int size, void *buffer )
+{
+	// entity, network decal index, ray start and world-space hit position.
+	if( !buffer || size < 16 || !IEngineStudio.StudioDecalProject ||
+		!gEngfuncs.pEfxAPI || !gEngfuncs.pEfxAPI->Draw_DecalIndex )
+		return 0;
+
+	BEGIN_READ( buffer, size );
+	const int entityIndex = READ_SHORT();
+	const int decalIndex = READ_SHORT();
+	const float rayStart[3] = {
+		READ_COORD(), READ_COORD(), READ_COORD()
+	};
+	const float worldPosition[3] = {
+		READ_COORD(), READ_COORD(), READ_COORD()
+	};
+
+	if( entityIndex <= 0 || entityIndex >= MAX_RAGDOLL_ENTITIES ||
+		decalIndex <= 0 ||
+		!( rayStart[0] >= -4096.0f && rayStart[0] <= 4096.0f ) ||
+		!( rayStart[1] >= -4096.0f && rayStart[1] <= 4096.0f ) ||
+		!( rayStart[2] >= -4096.0f && rayStart[2] <= 4096.0f ) ||
+		!( worldPosition[0] >= -4096.0f && worldPosition[0] <= 4096.0f ) ||
+		!( worldPosition[1] >= -4096.0f && worldPosition[1] <= 4096.0f ) ||
+		!( worldPosition[2] >= -4096.0f && worldPosition[2] <= 4096.0f ) )
+		return 0;
+
+	const float dx = worldPosition[0] - rayStart[0];
+	const float dy = worldPosition[1] - rayStart[1];
+	const float dz = worldPosition[2] - rayStart[2];
+	if( dx * dx + dy * dy + dz * dz < 0.0001f )
+		return 0;
+
+	const int textureIndex = gEngfuncs.pEfxAPI->Draw_DecalIndex( decalIndex );
+	if( textureIndex <= 0 )
+		return 0;
+
+	return IEngineStudio.StudioDecalProject(
+		entityIndex, rayStart, worldPosition, textureIndex, 0, 1.0f );
 }
 
 int Ragdoll_GetImpactMarkCount( int entityIndex )
@@ -455,10 +521,11 @@ int Ragdoll_GetImpactMark(
 	float worldPosition[3],
 	float *radius,
 	int *bloodColor,
-	int *ragdollID )
+	int *ragdollID,
+	int *textureIndex )
 {
 	if( !boneIndex || !rayStart || !worldPosition || !radius || !bloodColor ||
-		!ragdollID || entityIndex <= 0 || entityIndex >= MAX_RAGDOLL_ENTITIES )
+		!ragdollID || !textureIndex || entityIndex <= 0 || entityIndex >= MAX_RAGDOLL_ENTITIES )
 		return 0;
 
 	ragdoll_entity_pose_t &entry = g_RagdollPoses[entityIndex];
@@ -480,6 +547,7 @@ int Ragdoll_GetImpactMark(
 	*radius = mark.radius;
 	*bloodColor = mark.bloodColor;
 	*ragdollID = entry.ragdollID;
+	*textureIndex = mark.textureIndex;
 	return 1;
 }
 
