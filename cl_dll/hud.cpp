@@ -29,6 +29,7 @@
 #include "vgui_TeamFortressViewport.h"
 #include "ragdoll.h"
 #include "env_fog.h"
+#include "env_weather.h"
 
 #include "demo.h"
 #include "demo_api.h"
