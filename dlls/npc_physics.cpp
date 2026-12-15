@@ -2090,7 +2090,7 @@ namespace
 		uint32_t vertexCount = 0;
 		uint32_t indexCount = 0;
 		if( !g_brushCollisionMeshAPI->GetMeshInfo( modelIndex, &vertexCount, &indexCount ) ||
-			vertexCount < 4 || vertexCount > 65536u ||
+			vertexCount < 4 || vertexCount > 500000u ||
 			indexCount < 3 || ( indexCount % 3 ) != 0 ||
 			indexCount > 3000000u )
 		{
@@ -2112,10 +2112,33 @@ namespace
 			indexCount ) )
 			return Ref<Shape>();
 
+		// The engine exposes a shared BSP vertex pool for inline models.
+		// Only indices referenced by this model's triangles belong to this
+		// brush; using the entire pool would make the hull span unrelated map
+		// geometry. Mark referenced vertices first, then copy only those points.
+		std::vector<uint8_t> usedVertices( vertexCount, 0 );
+		uint32_t referencedVertexCount = 0;
+		for( uint32_t i = 0; i < indexCount; ++i )
+		{
+			const uint32_t vertexIndex = sourceIndices[i];
+			if( vertexIndex >= vertexCount )
+				return Ref<Shape>();
+			if( !usedVertices[vertexIndex] )
+			{
+				usedVertices[vertexIndex] = 1;
+				++referencedVertexCount;
+			}
+		}
+		if( referencedVertexCount < 4 )
+			return Ref<Shape>();
+
 		std::vector<Vec3> points;
-		points.reserve( vertexCount );
+		points.reserve( referencedVertexCount );
 		for( uint32_t i = 0; i < vertexCount; ++i )
 		{
+			if( !usedVertices[i] )
+				continue;
+
 			const float x = sourceVertices[i * 3 + 0];
 			const float y = sourceVertices[i * 3 + 1];
 			const float z = sourceVertices[i * 3 + 2];
@@ -2149,8 +2172,8 @@ namespace
 
 		ALERT(
 			at_console,
-			"[Jolt physbox] Cached convex brush model %d: %u source vertices, volume %.2f source-units^3.\n",
-			modelIndex, vertexCount, cachedShape.shape->GetVolume()
+			"[Jolt physbox] Cached convex brush model %d: %u referenced vertices from %u BSP vertices, volume %.2f source-units^3.\n",
+			modelIndex, referencedVertexCount, vertexCount, cachedShape.shape->GetVolume()
 		);
 		return cachedShape.shape;
 	}
