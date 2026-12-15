@@ -126,11 +126,11 @@ void CPhysBox::Spawn( void )
 	}
 
 	pev->movetype = MOVETYPE_NONE;
-	pev->solid = SOLID_BBOX;
+	pev->solid = SOLID_CUSTOM;
 	pev->takedamage = DAMAGE_EVENTS_ONLY;
 
-	// Load the inline brush model after selecting its initial solid type, so
-	// SET_MODEL links it into the server's collision lists with valid bounds.
+	// Register as a custom solid before linking the inline model. Xash routes
+	// server traces and PMove traces through the callbacks installed below.
 	SET_MODEL( ENT( pev ), STRING( pev->model ) );
 	if( pev->modelindex <= 1 )
 	{
