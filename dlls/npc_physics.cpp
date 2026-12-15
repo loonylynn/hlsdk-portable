@@ -6255,6 +6255,70 @@ int NPCPhysics_TryCreateRagdoll( edict_t *ent )
 	return TRUE;
 }
 
+int NPCPhysics_ApplyImpulseToDynamicProp(
+	edict_t *targetEntity,
+	const float *impactPosition,
+	const float *impulse )
+{
+	if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
+		!targetEntity || targetEntity->free ||
+		!impactPosition || !impulse )
+		return FALSE;
+
+	const int propIndex = NPCPhysics_FindDynamicProp( targetEntity );
+	if( propIndex < 0 )
+		return FALSE;
+
+	NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
+	if( !prop.motionEnabled || prop.bodyID.IsInvalid() )
+		return FALSE;
+
+	Vec3 impulseVector( impulse[0], impulse[1], impulse[2] );
+	if( !std::isfinite( impulseVector.GetX() ) ||
+		!std::isfinite( impulseVector.GetY() ) ||
+		!std::isfinite( impulseVector.GetZ() ) )
+		return FALSE;
+
+	impulseVector = NPCPhysics_ClampVector(
+		impulseVector, RAGDOLL_WEAPON_IMPULSE_LIMIT );
+	if( impulseVector.LengthSq() <= 1.0e-6f )
+		return FALSE;
+
+	const Vec3 requestedPoint(
+		impactPosition[0], impactPosition[1], impactPosition[2] );
+	if( !std::isfinite( requestedPoint.GetX() ) ||
+		!std::isfinite( requestedPoint.GetY() ) ||
+		!std::isfinite( requestedPoint.GetZ() ) )
+		return FALSE;
+
+	BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+	if( !bodyInterface.IsAdded( prop.bodyID ) )
+		return FALSE;
+
+	const RVec3 bodyPosition = bodyInterface.GetPosition( prop.bodyID );
+	Vec3 leverArm(
+		requestedPoint.GetX() - float( bodyPosition.GetX() ),
+		requestedPoint.GetY() - float( bodyPosition.GetY() ),
+		requestedPoint.GetZ() - float( bodyPosition.GetZ() ) );
+
+	// Keep a malformed or distant trace endpoint from producing an enormous
+	// torque. Ordinary hit positions remain unchanged.
+	const float leverLength = leverArm.Length();
+	if( !std::isfinite( leverLength ) )
+		return FALSE;
+	if( leverLength > 32.0f )
+		leverArm *= 32.0f / leverLength;
+
+	const RVec3 applicationPoint(
+		float( bodyPosition.GetX() ) + leverArm.GetX(),
+		float( bodyPosition.GetY() ) + leverArm.GetY(),
+		float( bodyPosition.GetZ() ) + leverArm.GetZ() );
+
+	bodyInterface.ActivateBody( prop.bodyID );
+	bodyInterface.AddImpulse( prop.bodyID, impulseVector, applicationPoint );
+	return TRUE;
+}
+
 int NPCPhysics_CreateDynamicProp(
 	edict_t *ent,
 	float mass,
