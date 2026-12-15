@@ -2539,9 +2539,9 @@ namespace
 	static Ref<Shape> NPCPhysics_GetTraceHullShape( const Vec3 &requestedHalfExtents )
 	{
 		const Vec3 halfExtents(
-			(std::max)( 0.25f, (std::min)( requestedHalfExtents.GetX(), 2048.0f ) ),
-			(std::max)( 0.25f, (std::min)( requestedHalfExtents.GetY(), 2048.0f ) ),
-			(std::max)( 0.25f, (std::min)( requestedHalfExtents.GetZ(), 2048.0f ) )
+			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetX(), 2048.0f ) ),
+			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetY(), 2048.0f ) ),
+			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetZ(), 2048.0f ) )
 		);
 		if( !std::isfinite( halfExtents.GetX() ) ||
 			!std::isfinite( halfExtents.GetY() ) ||
