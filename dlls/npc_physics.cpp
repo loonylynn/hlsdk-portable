@@ -2374,7 +2374,7 @@ namespace
 			info.planeCount < 4 || info.planeCount > 100000u ||
 			info.nodeCount == 0 || info.nodeCount > 1000000u ||
 			info.rootNode < 0 || static_cast<uint32_t>( info.rootNode ) >= info.nodeCount ||
-			info.solidContents >= 0 )
+			info.solidContents != CONTENTS_SOLID )
 		{
 			ALERT(
 				at_console,
@@ -7444,6 +7444,7 @@ void NPCPhysics_Shutdown( void )
 	g_serverPhysicsAPI = NULL;
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
+	g_brushBSPCollisionAPI = NULL;
 	g_brushCollisionUnavailableLogged = false;
 	g_brushCollisionStatusLogged = false;
 	g_livePoses.clear();
