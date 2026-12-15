@@ -10,7 +10,7 @@
 #include "cbase.h"
 #include "xash_physint.h"
 
-class CPhysBox : public CBaseEntity
+class CPhysBox : public CBaseDelay
 {
 public:
 	CPhysBox();
@@ -73,7 +73,7 @@ void CPhysBox::KeyValue( KeyValueData *pkvd )
 	}
 	else
 	{
-		CBaseEntity::KeyValue( pkvd );
+		CBaseDelay::KeyValue( pkvd );
 	}
 }
 
