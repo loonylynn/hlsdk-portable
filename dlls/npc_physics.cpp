@@ -2636,8 +2636,8 @@ namespace
 		const NarrowPhaseQuery &query = g_npcPhysics.system->GetNarrowPhaseQuery();
 
 		// Handle traces that begin inside the physbox separately. A convex
-			// target cannot be exited and re-entered by a straight translation, so
-			// the end-overlap test gives GoldSrc's startsolid/allsolid semantics.
+		// target cannot be exited and re-entered by a straight translation, so
+		// the end-overlap test gives GoldSrc's startsolid/allsolid semantics.
 		CollideShapeSettings overlapSettings;
 		overlapSettings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
 		AnyHitCollisionCollector<CollideShapeCollector> startOverlap;
@@ -2681,7 +2681,8 @@ namespace
 				ObjectLayerFilter(),
 				bodyFilter
 			);
-			trace.allSolid = endOverlap.HadHit();
+			trace.allSolid = endOverlap.HadHit() &&
+				endOverlap.mHit.mPenetrationDepth > 0.001f;
 			trace.hit = trace.allSolid;
 			if( trace.allSolid )
 			{
@@ -2768,11 +2769,11 @@ namespace
 			expandedMins[axis] = targetMins[axis] - maxs[axis];
 			expandedMaxs[axis] = targetMaxs[axis] - mins[axis];
 			delta[axis] = end[axis] - start[axis];
-			if( start[axis] < expandedMins[axis] - 0.0001f ||
-				start[axis] > expandedMaxs[axis] + 0.0001f )
+			if( start[axis] <= expandedMins[axis] + 0.0001f ||
+				start[axis] >= expandedMaxs[axis] - 0.0001f )
 				startInside = false;
-			if( end[axis] < expandedMins[axis] - 0.0001f ||
-				end[axis] > expandedMaxs[axis] + 0.0001f )
+			if( end[axis] <= expandedMins[axis] + 0.0001f ||
+				end[axis] >= expandedMaxs[axis] - 0.0001f )
 				endInside = false;
 		}
 
