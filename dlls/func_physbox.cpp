@@ -17,6 +17,12 @@ public:
 
 	void KeyValue( KeyValueData *pkvd ) override;
 	void Spawn( void ) override;
+	void TraceAttack(
+		entvars_t *pevAttacker,
+		float flDamage,
+		Vector vecDir,
+		TraceResult *ptr,
+		int bitsDamageType ) override;
 
 private:
 	float m_flMass;
@@ -77,6 +83,39 @@ void CPhysBox::KeyValue( KeyValueData *pkvd )
 	}
 }
 
+void CPhysBox::TraceAttack(
+	entvars_t *pevAttacker,
+	float flDamage,
+	Vector vecDir,
+	TraceResult *ptr,
+	int bitsDamageType )
+{
+	if( ptr )
+	{
+		float impulseScale = 0.0f;
+		if( bitsDamageType & DMG_CLUB )
+			impulseScale = 4000.0f;
+		else if( bitsDamageType & DMG_BULLET )
+			impulseScale = 1000.0f;
+		else if( bitsDamageType & DMG_BLAST )
+			impulseScale = 30000.0f;
+
+		if( impulseScale > 0.0f )
+		{
+			const Vector impactPosition = ptr->vecEndPos - vecDir;
+			const Vector impulse = vecDir * impulseScale;
+			NPCPhysics_ApplyImpulseToDynamicProp(
+				ENT( pev ),
+				&impactPosition[0],
+				&impulse[0] );
+		}
+	}
+
+	// Keep the normal GoldSrc trace-attack dispatch for decals and mod logic.
+	CBaseEntity::TraceAttack(
+		pevAttacker, flDamage, vecDir, ptr, bitsDamageType );
+}
+
 void CPhysBox::Spawn( void )
 {
 	if( pev->model == iStringNull )
@@ -88,7 +127,7 @@ void CPhysBox::Spawn( void )
 
 	pev->movetype = MOVETYPE_NONE;
 	pev->solid = SOLID_BBOX;
-	pev->takedamage = DAMAGE_NO;
+	pev->takedamage = DAMAGE_EVENTS_ONLY;
 
 	// Load the inline brush model after selecting its initial solid type, so
 	// SET_MODEL links it into the server's collision lists with valid bounds.
