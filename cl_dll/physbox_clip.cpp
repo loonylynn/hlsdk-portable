@@ -75,11 +75,11 @@ namespace
 			expandedMins[axis] = targetMins[axis] - maxs[axis];
 			expandedMaxs[axis] = targetMaxs[axis] - mins[axis];
 			delta[axis] = end[axis] - start[axis];
-			if( start[axis] < expandedMins[axis] - 0.0001f ||
-				start[axis] > expandedMaxs[axis] + 0.0001f )
+			if( start[axis] <= expandedMins[axis] + 0.0001f ||
+				start[axis] >= expandedMaxs[axis] - 0.0001f )
 				startInside = false;
-			if( end[axis] < expandedMins[axis] - 0.0001f ||
-				end[axis] > expandedMaxs[axis] + 0.0001f )
+			if( end[axis] <= expandedMins[axis] + 0.0001f ||
+				end[axis] >= expandedMaxs[axis] - 0.0001f )
 				endInside = false;
 		}
 
