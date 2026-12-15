@@ -5410,7 +5410,7 @@ namespace
 				worldMax.GetX() - origin[0],
 				worldMax.GetY() - origin[1],
 				worldMax.GetZ() - origin[2] );
-			UTIL_SetSize( prop.entity->v, mins, maxs );
+			UTIL_SetSize( &prop.entity->v, mins, maxs );
 		}
 	}
 
