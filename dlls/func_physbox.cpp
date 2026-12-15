@@ -73,7 +73,7 @@ void CPhysBox::KeyValue( KeyValueData *pkvd )
 	}
 	else
 	{
-		BaseClass::KeyValue( pkvd );
+		CBaseEntity::KeyValue( pkvd );
 	}
 }
 
