@@ -14,6 +14,7 @@
 #include "cbase.h"
 #include "monsters.h"
 #include "basemonster.h"
+#include "pm_defs.h"
 
 
 #include <Jolt/Jolt.h>
@@ -139,6 +140,23 @@ namespace
 				layer == MOVABLE_KINEMATIC_OBJECT_LAYER ||
 				layer == DYNAMIC_PROP_OBJECT_LAYER;
 		}
+	};
+
+	class NPCPhysicsSingleBodyFilter final : public BodyFilter
+	{
+	public:
+		explicit NPCPhysicsSingleBodyFilter( const BodyID &bodyID )
+			: m_bodyID( bodyID )
+		{
+		}
+
+		bool ShouldCollide( const BodyID &bodyID ) const override
+		{
+			return bodyID == m_bodyID;
+		}
+
+	private:
+		BodyID m_bodyID;
 	};
 
 	class RagdollObjectLayerFilter final : public ObjectLayerPairFilter
@@ -336,6 +354,17 @@ namespace
 			  bodyID(),
 			  addedToPhysicsSystem( false ),
 			  motionEnabled( true )
+		{
+		}
+	};
+
+	struct NPCPhysicsTraceHullShape
+	{
+		Vec3 halfExtents;
+		Ref<Shape> shape;
+
+		NPCPhysicsTraceHullShape()
+			: halfExtents( 0.0f, 0.0f, 0.0f )
 		{
 		}
 	};
@@ -1288,6 +1317,7 @@ namespace
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
+	static std::vector<NPCPhysicsTraceHullShape> g_traceHullShapes;
 	static bool g_brushCollisionUnavailableLogged = false;
 	static bool g_brushCollisionStatusLogged = false;
 	static BodyID g_worldCollisionBodyID;
@@ -2464,6 +2494,506 @@ namespace
 				return static_cast<int>( i );
 		}
 		return -1;
+	}
+
+	static int NPCPhysics_FindDynamicPropByIndex( int entityIndex )
+	{
+		if( entityIndex <= 0 )
+			return -1;
+
+		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
+		{
+			const NPCPhysicsDynamicProp &prop = g_dynamicProps[i];
+			if( prop.entityIndex == entityIndex &&
+				prop.entity && !prop.entity->free &&
+				prop.entity->serialnumber == prop.serialNumber &&
+				prop.addedToPhysicsSystem &&
+				!prop.bodyID.IsInvalid() )
+				return static_cast<int>( i );
+		}
+		return -1;
+	}
+
+	struct NPCPhysicsTraceResult
+	{
+		bool hit;
+		bool startSolid;
+		bool allSolid;
+		float fraction;
+		Vec3 endPosition;
+		Vec3 planeNormal;
+		float planeDistance;
+
+		NPCPhysicsTraceResult()
+			: hit( false ),
+			  startSolid( false ),
+			  allSolid( false ),
+			  fraction( 1.0f ),
+			  endPosition( 0.0f, 0.0f, 0.0f ),
+			  planeNormal( 0.0f, 0.0f, 0.0f ),
+			  planeDistance( 0.0f )
+		{
+		}
+	};
+
+	static Ref<Shape> NPCPhysics_GetTraceHullShape( const Vec3 &requestedHalfExtents )
+	{
+		const Vec3 halfExtents(
+			(std::max)( 0.25f, (std::min)( requestedHalfExtents.GetX(), 2048.0f ) ),
+			(std::max)( 0.25f, (std::min)( requestedHalfExtents.GetY(), 2048.0f ) ),
+			(std::max)( 0.25f, (std::min)( requestedHalfExtents.GetZ(), 2048.0f ) )
+		);
+		if( !std::isfinite( halfExtents.GetX() ) ||
+			!std::isfinite( halfExtents.GetY() ) ||
+			!std::isfinite( halfExtents.GetZ() ) )
+			return Ref<Shape>();
+
+		for( size_t i = 0; i < g_traceHullShapes.size(); ++i )
+		{
+			const NPCPhysicsTraceHullShape &cached = g_traceHullShapes[i];
+			if( fabsf( cached.halfExtents.GetX() - halfExtents.GetX() ) < 0.001f &&
+				fabsf( cached.halfExtents.GetY() - halfExtents.GetY() ) < 0.001f &&
+				fabsf( cached.halfExtents.GetZ() - halfExtents.GetZ() ) < 0.001f )
+				return cached.shape;
+		}
+
+		BoxShapeSettings settings( halfExtents, 0.01f );
+		Shape::ShapeResult shapeResult = settings.Create();
+		if( !shapeResult.IsValid() || !shapeResult.Get() )
+			return Ref<Shape>();
+
+		NPCPhysicsTraceHullShape cached;
+		cached.halfExtents = halfExtents;
+		cached.shape = shapeResult.Get();
+		g_traceHullShapes.push_back( cached );
+		return cached.shape;
+	}
+
+	static Vec3 NPCPhysics_TraceContactNormal( const Vec3 &penetrationAxis, const Vec3 &displacement )
+	{
+		Vec3 normal = -penetrationAxis;
+		const float normalLength = normal.Length();
+		if( std::isfinite( normalLength ) && normalLength > 0.0001f )
+			return normal / normalLength;
+
+		const float movementLength = displacement.Length();
+		if( std::isfinite( movementLength ) && movementLength > 0.0001f )
+			return ( -displacement ) / movementLength;
+
+		return Vec3( 0.0f, 0.0f, 1.0f );
+	}
+
+	static bool NPCPhysics_TraceDynamicProp(
+		const NPCPhysicsDynamicProp &prop,
+		const float *start,
+		const float *mins,
+		const float *maxs,
+		const float *end,
+		NPCPhysicsTraceResult &trace )
+	{
+		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
+			!prop.addedToPhysicsSystem || prop.bodyID.IsInvalid() ||
+			!start || !mins || !maxs || !end )
+			return false;
+
+		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+		if( !bodyInterface.IsAdded( prop.bodyID ) )
+			return false;
+
+		float center[3];
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			if( !std::isfinite( start[axis] ) ||
+				!std::isfinite( end[axis] ) ||
+				!std::isfinite( mins[axis] ) ||
+				!std::isfinite( maxs[axis] ) ||
+				maxs[axis] < mins[axis] )
+				return false;
+
+			center[axis] = ( mins[axis] + maxs[axis] ) * 0.5f;
+		}
+		const Vec3 halfExtents(
+			( maxs[0] - mins[0] ) * 0.5f,
+			( maxs[1] - mins[1] ) * 0.5f,
+			( maxs[2] - mins[2] ) * 0.5f
+		);
+
+		Ref<Shape> movingShape = NPCPhysics_GetTraceHullShape( halfExtents );
+		if( !movingShape.GetPtr() )
+			return false;
+
+		const Vec3 displacement(
+			end[0] - start[0], end[1] - start[1], end[2] - start[2] );
+		const RVec3 startCenter(
+			start[0] + center[0], start[1] + center[1], start[2] + center[2] );
+		const RVec3 endCenter(
+			end[0] + center[0], end[1] + center[1], end[2] + center[2] );
+		const RMat44 startTransform =
+			RMat44::sRotationTranslation( Quat::sIdentity(), startCenter );
+		const RMat44 endTransform =
+			RMat44::sRotationTranslation( Quat::sIdentity(), endCenter );
+		const NPCPhysicsSingleBodyFilter bodyFilter( prop.bodyID );
+		const NarrowPhaseQuery &query = g_npcPhysics.system->GetNarrowPhaseQuery();
+
+		// Handle traces that begin inside the physbox separately. A convex
+			// target cannot be exited and re-entered by a straight translation, so
+			// the end-overlap test gives GoldSrc's startsolid/allsolid semantics.
+		CollideShapeSettings overlapSettings;
+		overlapSettings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
+		AnyHitCollisionCollector<CollideShapeCollector> startOverlap;
+		const RVec3 startBaseOffset = startTransform.GetTranslation();
+		query.CollideShape(
+			movingShape.GetPtr(),
+			Vec3::sReplicate( 1.0f ),
+			startTransform,
+			overlapSettings,
+			startBaseOffset,
+			startOverlap,
+			BroadPhaseLayerFilter(),
+			ObjectLayerFilter(),
+			bodyFilter
+		);
+
+		if( startOverlap.HadHit() && startOverlap.mHit.mPenetrationDepth > 0.001f )
+		{
+			trace.startSolid = true;
+			trace.fraction = 1.0f;
+			trace.endPosition = Vec3( end[0], end[1], end[2] );
+			trace.planeNormal = NPCPhysics_TraceContactNormal(
+				startOverlap.mHit.mPenetrationAxis, displacement );
+
+			const Vec3 contactPoint(
+				float( startBaseOffset.GetX() ) + startOverlap.mHit.mContactPointOn2.GetX(),
+				float( startBaseOffset.GetY() ) + startOverlap.mHit.mContactPointOn2.GetY(),
+				float( startBaseOffset.GetZ() ) + startOverlap.mHit.mContactPointOn2.GetZ() );
+			trace.planeDistance = trace.planeNormal.Dot( contactPoint );
+
+			AnyHitCollisionCollector<CollideShapeCollector> endOverlap;
+			const RVec3 endBaseOffset = endTransform.GetTranslation();
+			query.CollideShape(
+				movingShape.GetPtr(),
+				Vec3::sReplicate( 1.0f ),
+				endTransform,
+				overlapSettings,
+				endBaseOffset,
+				endOverlap,
+				BroadPhaseLayerFilter(),
+				ObjectLayerFilter(),
+				bodyFilter
+			);
+			trace.allSolid = endOverlap.HadHit();
+			trace.hit = trace.allSolid;
+			if( trace.allSolid )
+			{
+				trace.fraction = 0.0f;
+				trace.endPosition = Vec3( start[0], start[1], start[2] );
+			}
+			return true;
+		}
+
+		ShapeCastSettings castSettings;
+		castSettings.SetBackFaceMode( EBackFaceMode::CollideWithBackFaces );
+		castSettings.mReturnDeepestPoint = true;
+		castSettings.mActiveEdgeMovementDirection = displacement;
+		const RShapeCast shapeCast(
+			movingShape.GetPtr(),
+			Vec3::sReplicate( 1.0f ),
+			startTransform,
+			displacement
+		);
+		ClosestHitCollisionCollector<CastShapeCollector> collector;
+		query.CastShape(
+			shapeCast,
+			castSettings,
+			startBaseOffset,
+			collector,
+			BroadPhaseLayerFilter(),
+			ObjectLayerFilter(),
+			bodyFilter
+		);
+
+		if( !collector.HadHit() )
+			return true;
+
+		const ShapeCastResult &hit = collector.mHit;
+		if( !std::isfinite( hit.mFraction ) )
+			return true;
+
+		trace.hit = true;
+		trace.fraction = (std::max)( 0.0f, (std::min)( hit.mFraction, 1.0f ) );
+		trace.endPosition = Vec3(
+			start[0] + displacement.GetX() * trace.fraction,
+			start[1] + displacement.GetY() * trace.fraction,
+			start[2] + displacement.GetZ() * trace.fraction );
+		trace.planeNormal = NPCPhysics_TraceContactNormal(
+			hit.mPenetrationAxis, displacement );
+
+		const Vec3 contactPoint(
+			float( startBaseOffset.GetX() ) + hit.mContactPointOn2.GetX(),
+			float( startBaseOffset.GetY() ) + hit.mContactPointOn2.GetY(),
+			float( startBaseOffset.GetZ() ) + hit.mContactPointOn2.GetZ() );
+		trace.planeDistance = trace.planeNormal.Dot( contactPoint );
+		return true;
+	}
+
+	static bool NPCPhysics_TraceAABB(
+		const float *targetMins,
+		const float *targetMaxs,
+		const float *start,
+		const float *mins,
+		const float *maxs,
+		const float *end,
+		NPCPhysicsTraceResult &trace )
+	{
+		if( !targetMins || !targetMaxs || !start || !mins || !maxs || !end )
+			return false;
+
+		float expandedMins[3];
+		float expandedMaxs[3];
+		float delta[3];
+		bool startInside = true;
+		bool endInside = true;
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			if( !std::isfinite( targetMins[axis] ) ||
+				!std::isfinite( targetMaxs[axis] ) ||
+				!std::isfinite( start[axis] ) ||
+				!std::isfinite( end[axis] ) ||
+				!std::isfinite( mins[axis] ) ||
+				!std::isfinite( maxs[axis] ) ||
+				targetMaxs[axis] < targetMins[axis] ||
+				maxs[axis] < mins[axis] )
+				return false;
+
+			expandedMins[axis] = targetMins[axis] - maxs[axis];
+			expandedMaxs[axis] = targetMaxs[axis] - mins[axis];
+			delta[axis] = end[axis] - start[axis];
+			if( start[axis] < expandedMins[axis] - 0.0001f ||
+				start[axis] > expandedMaxs[axis] + 0.0001f )
+				startInside = false;
+			if( end[axis] < expandedMins[axis] - 0.0001f ||
+				end[axis] > expandedMaxs[axis] + 0.0001f )
+				endInside = false;
+		}
+
+		if( startInside )
+		{
+			trace.startSolid = true;
+			trace.allSolid = endInside;
+			trace.hit = endInside;
+			trace.fraction = endInside ? 0.0f : 1.0f;
+			trace.endPosition = endInside
+				? Vec3( start[0], start[1], start[2] )
+				: Vec3( end[0], end[1], end[2] );
+
+			int nearestAxis = 0;
+			bool nearestIsMin = true;
+			float nearestDistance = FLT_MAX;
+			for( int axis = 0; axis < 3; ++axis )
+			{
+				const float toMin = start[axis] - expandedMins[axis];
+				const float toMax = expandedMaxs[axis] - start[axis];
+				if( toMin < nearestDistance )
+				{
+					nearestDistance = toMin;
+					nearestAxis = axis;
+					nearestIsMin = true;
+				}
+				if( toMax < nearestDistance )
+				{
+					nearestDistance = toMax;
+					nearestAxis = axis;
+					nearestIsMin = false;
+				}
+			}
+			trace.planeNormal = Vec3(
+				nearestAxis == 0 ? ( nearestIsMin ? -1.0f : 1.0f ) : 0.0f,
+				nearestAxis == 1 ? ( nearestIsMin ? -1.0f : 1.0f ) : 0.0f,
+				nearestAxis == 2 ? ( nearestIsMin ? -1.0f : 1.0f ) : 0.0f
+			);
+			trace.planeDistance = nearestIsMin
+				? -targetMins[nearestAxis] : targetMaxs[nearestAxis];
+			return true;
+		}
+
+		float enterFraction = -FLT_MAX;
+		float leaveFraction = FLT_MAX;
+		int enterAxis = -1;
+		float enterNormal = 0.0f;
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			if( fabsf( delta[axis] ) < 0.000001f )
+			{
+				if( start[axis] < expandedMins[axis] ||
+					start[axis] > expandedMaxs[axis] )
+					return true;
+				continue;
+			}
+
+			float nearFraction;
+			float farFraction;
+			float nearNormal;
+			if( delta[axis] > 0.0f )
+			{
+				nearFraction = ( expandedMins[axis] - start[axis] ) / delta[axis];
+				farFraction = ( expandedMaxs[axis] - start[axis] ) / delta[axis];
+				nearNormal = -1.0f;
+			}
+			else
+			{
+				nearFraction = ( expandedMaxs[axis] - start[axis] ) / delta[axis];
+				farFraction = ( expandedMins[axis] - start[axis] ) / delta[axis];
+				nearNormal = 1.0f;
+			}
+
+			if( nearFraction > enterFraction )
+			{
+				enterFraction = nearFraction;
+				enterAxis = axis;
+				enterNormal = nearNormal;
+			}
+			leaveFraction = (std::min)( leaveFraction, farFraction );
+			if( enterFraction > leaveFraction )
+				return true;
+		}
+
+		if( enterAxis >= 0 && enterFraction >= 0.0f &&
+			enterFraction <= 1.0f && leaveFraction >= enterFraction )
+		{
+			trace.hit = true;
+			trace.fraction = enterFraction;
+			trace.endPosition = Vec3(
+				start[0] + delta[0] * enterFraction,
+				start[1] + delta[1] * enterFraction,
+				start[2] + delta[2] * enterFraction );
+			trace.planeNormal = Vec3(
+				enterAxis == 0 ? enterNormal : 0.0f,
+				enterAxis == 1 ? enterNormal : 0.0f,
+				enterAxis == 2 ? enterNormal : 0.0f
+			);
+			trace.planeDistance = enterNormal < 0.0f
+				? -targetMins[enterAxis] : targetMaxs[enterAxis];
+		}
+		return true;
+	}
+
+	static void NPCPhysics_WriteServerTrace(
+		xash_trace_s *trace,
+		edict_t *ent,
+		const NPCPhysicsTraceResult &result )
+	{
+		if( !trace )
+			return;
+
+		trace->allsolid = result.allSolid ? TRUE : FALSE;
+		trace->startsolid = result.startSolid ? TRUE : FALSE;
+		trace->inopen = result.allSolid ? FALSE : TRUE;
+		trace->inwater = FALSE;
+		trace->fraction = result.fraction;
+		trace->endpos[0] = result.endPosition.GetX();
+		trace->endpos[1] = result.endPosition.GetY();
+		trace->endpos[2] = result.endPosition.GetZ();
+		trace->plane.normal[0] = result.planeNormal.GetX();
+		trace->plane.normal[1] = result.planeNormal.GetY();
+		trace->plane.normal[2] = result.planeNormal.GetZ();
+		trace->plane.dist = result.planeDistance;
+		trace->ent = ( result.hit || result.startSolid ) ? ent : NULL;
+		trace->hitgroup = 0;
+	}
+
+	static void NPCPhysics_WritePMTrace(
+		pmtrace_t *trace,
+		const NPCPhysicsTraceResult &result )
+	{
+		if( !trace )
+			return;
+
+		trace->allsolid = result.allSolid ? TRUE : FALSE;
+		trace->startsolid = result.startSolid ? TRUE : FALSE;
+		trace->inopen = result.allSolid ? FALSE : TRUE;
+		trace->inwater = FALSE;
+		trace->fraction = result.fraction;
+		trace->endpos[0] = result.endPosition.GetX();
+		trace->endpos[1] = result.endPosition.GetY();
+		trace->endpos[2] = result.endPosition.GetZ();
+		trace->plane.normal[0] = result.planeNormal.GetX();
+		trace->plane.normal[1] = result.planeNormal.GetY();
+		trace->plane.normal[2] = result.planeNormal.GetZ();
+		trace->plane.dist = result.planeDistance;
+		trace->deltavelocity[0] = 0.0f;
+		trace->deltavelocity[1] = 0.0f;
+		trace->deltavelocity[2] = 0.0f;
+		trace->hitgroup = 0;
+		// The engine assigns pmtrace_t::ent as the physent-array ordinal.
+	}
+
+	static void NPCPhysics_ClipMoveToEntity(
+		edict_t *ent,
+		const float *start,
+		float *mins,
+		float *maxs,
+		const float *end,
+		xash_trace_s *trace )
+	{
+		NPCPhysicsTraceResult result;
+		if( start )
+			result.endPosition = Vec3( start[0], start[1], start[2] );
+		if( end )
+			result.endPosition = Vec3( end[0], end[1], end[2] );
+
+		bool traced = false;
+		if( ent && !ent->free && start && mins && maxs && end )
+		{
+			const int propIndex = NPCPhysics_FindDynamicProp( ent );
+			if( propIndex >= 0 )
+				traced = NPCPhysics_TraceDynamicProp(
+					g_dynamicProps[propIndex], start, mins, maxs, end, result );
+
+			if( !traced )
+				traced = NPCPhysics_TraceAABB(
+					&ent->v.absmin[0], &ent->v.absmax[0],
+					start, mins, maxs, end, result );
+		}
+		NPCPhysics_WriteServerTrace( trace, ent, result );
+	}
+
+	static void NPCPhysics_ClipPMoveToEntity(
+		physent_t *pe,
+		const float *start,
+		float *mins,
+		float *maxs,
+		const float *end,
+		pmtrace_t *trace )
+	{
+		NPCPhysicsTraceResult result;
+		if( start )
+			result.endPosition = Vec3( start[0], start[1], start[2] );
+		if( end )
+			result.endPosition = Vec3( end[0], end[1], end[2] );
+
+		bool traced = false;
+		if( pe && start && mins && maxs && end )
+		{
+			const int propIndex = NPCPhysics_FindDynamicPropByIndex( pe->info );
+			if( propIndex >= 0 )
+				traced = NPCPhysics_TraceDynamicProp(
+					g_dynamicProps[propIndex], start, mins, maxs, end, result );
+
+			if( !traced )
+			{
+				float targetMins[3];
+				float targetMaxs[3];
+				for( int axis = 0; axis < 3; ++axis )
+				{
+					targetMins[axis] = pe->origin[axis] + pe->mins[axis];
+					targetMaxs[axis] = pe->origin[axis] + pe->maxs[axis];
+				}
+				traced = NPCPhysics_TraceAABB(
+					targetMins, targetMaxs,
+					start, mins, maxs, end, result );
+			}
+		}
+		NPCPhysics_WritePMTrace( trace, result );
 	}
 
 	static bool NPCPhysics_IsActorColliderCandidate( edict_t *ent )
@@ -6572,6 +7102,8 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 	memset( physics, 0, sizeof( *physics ) );
 	physics->version = version;
 	physics->SV_PhysicsEntity = NPCPhysics_PhysicsEntity;
+	physics->ClipMoveToEntity = NPCPhysics_ClipMoveToEntity;
+	physics->ClipPMoveToEntity = NPCPhysics_ClipPMoveToEntity;
 	physics->SV_EndFrame = NPCPhysics_EndFrame;
 	return TRUE;
 }
@@ -6610,6 +7142,7 @@ void NPCPhysics_Shutdown( void )
 	NPCPhysics_DestroyActorColliders();
 	NPCPhysics_DestroyBrushColliders();
 	NPCPhysics_DestroyWorldCollider();
+	g_traceHullShapes.clear();
 
 	// PhysicsSystem owns Jolt's contact caches. Destroy it while the Jolt
 	// allocator and registered types are still alive; leaving it as a global
