@@ -154,6 +154,11 @@ int NPCPhysics_CreateDynamicProp(
 	float linearDamping,
 	float angularDamping
 );
+int NPCPhysics_ApplyImpulseToDynamicProp(
+	edict_t *targetEntity,
+	const float *impactPosition,
+	const float *impulse
+);
 int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
 int NPCPhysics_TryCreateRagdoll( edict_t *ent );
