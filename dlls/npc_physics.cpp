@@ -136,7 +136,8 @@ namespace
 			return layer == WORLD_STATIC_OBJECT_LAYER ||
 				layer == BRUSH_KINEMATIC_OBJECT_LAYER ||
 				layer == PUSHABLE_KINEMATIC_OBJECT_LAYER ||
-				layer == MOVABLE_KINEMATIC_OBJECT_LAYER;
+				layer == MOVABLE_KINEMATIC_OBJECT_LAYER ||
+				layer == DYNAMIC_PROP_OBJECT_LAYER;
 		}
 	};
 
