@@ -138,6 +138,45 @@ struct xash_brush_collision_mesh_api_s
 	);
 };
 
+
+#define XASH_BRUSH_BSP_COLLISION_API_VERSION 1
+
+struct xash_brush_bsp_plane_s
+{
+	float normal[3];
+	float dist;
+};
+
+struct xash_brush_bsp_clipnode_s
+{
+	int32_t planenum;
+	int32_t children[2];
+};
+
+struct xash_brush_bsp_collision_info_s
+{
+	uint32_t planeCount;
+	uint32_t nodeCount;
+	int32_t rootNode;
+	int32_t solidContents;
+	float mins[3];
+	float maxs[3];
+	float originOffset[3];
+};
+
+struct xash_brush_bsp_collision_api_s
+{
+	int version;
+	int (*GetInfo)( int modelIndex, xash_brush_bsp_collision_info_s *info );
+	int (*GetData)(
+		int modelIndex,
+		xash_brush_bsp_plane_s *planes,
+		uint32_t planeCapacity,
+		xash_brush_bsp_clipnode_s *nodes,
+		uint32_t nodeCapacity
+	);
+};
+
 struct xash_world_collision_mesh_api_s
 {
 	int version;
