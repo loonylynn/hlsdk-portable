@@ -86,8 +86,12 @@ void CPhysBox::Spawn( void )
 		return;
 	}
 
-	// Load the inline brush model and its original bounds before registering
-	// the dynamic body. The Jolt shape uses the model's local vertex space.
+	pev->movetype = MOVETYPE_NONE;
+	pev->solid = SOLID_BBOX;
+	pev->takedamage = DAMAGE_NO;
+
+	// Load the inline brush model after selecting its initial solid type, so
+	// SET_MODEL links it into the server's collision lists with valid bounds.
 	SET_MODEL( ENT( pev ), STRING( pev->model ) );
 	if( pev->modelindex <= 1 )
 	{
@@ -99,10 +103,6 @@ void CPhysBox::Spawn( void )
 		pev->solid = SOLID_NOT;
 		return;
 	}
-
-	pev->movetype = MOVETYPE_NONE;
-	pev->solid = SOLID_BBOX;
-	pev->takedamage = DAMAGE_NO;
 
 	if( NPCPhysics_CreateDynamicProp(
 		ENT( pev ),
@@ -125,6 +125,7 @@ void CPhysBox::Spawn( void )
 	// original GoldSrc brush behavior as a safe fallback.
 	pev->movetype = MOVETYPE_PUSH;
 	pev->solid = SOLID_BSP;
+	SET_MODEL( ENT( pev ), STRING( pev->model ) );
 	ALERT(
 		at_console,
 		"[Jolt physbox] Entity %d fell back to a stationary GoldSrc brush.\n",
