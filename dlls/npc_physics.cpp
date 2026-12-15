@@ -5346,7 +5346,12 @@ namespace
 				static_cast<float>( bodyPosition.GetY() ),
 				static_cast<float>( bodyPosition.GetZ() )
 			};
-			g_engfuncs.pfnSetOrigin( prop.entity, origin );
+			const bool originChanged =
+				fabsf( prop.entity->v.origin[0] - origin[0] ) > 0.001f ||
+				fabsf( prop.entity->v.origin[1] - origin[1] ) > 0.001f ||
+				fabsf( prop.entity->v.origin[2] - origin[2] ) > 0.001f;
+			if( originChanged )
+				g_engfuncs.pfnSetOrigin( prop.entity, origin );
 
 			// GoldSrc AngleQuaternion uses (pitch, yaw, roll), while Jolt's
 			// quaternion components follow the conventional (roll, pitch, yaw)
@@ -5410,7 +5415,18 @@ namespace
 				worldMax.GetX() - origin[0],
 				worldMax.GetY() - origin[1],
 				worldMax.GetZ() - origin[2] );
-			UTIL_SetSize( &prop.entity->v, mins, maxs );
+			bool boundsChanged = false;
+			for( int axis = 0; axis < 3; ++axis )
+			{
+				if( fabsf( prop.entity->v.mins[axis] - mins[axis] ) > 0.001f ||
+					fabsf( prop.entity->v.maxs[axis] - maxs[axis] ) > 0.001f )
+				{
+					boundsChanged = true;
+					break;
+				}
+			}
+			if( boundsChanged )
+				UTIL_SetSize( &prop.entity->v, mins, maxs );
 		}
 	}
 
