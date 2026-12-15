@@ -70,6 +70,8 @@ namespace
 	static constexpr ObjectLayer BRUSH_KINEMATIC_OBJECT_LAYER = 2;
 	static constexpr ObjectLayer PUSHABLE_KINEMATIC_OBJECT_LAYER = 3;
 	static constexpr ObjectLayer MOVABLE_KINEMATIC_OBJECT_LAYER = 4;
+	// Dynamic props are owned by Jolt, unlike GoldSrc-driven kinematic proxies.
+	static constexpr ObjectLayer DYNAMIC_PROP_OBJECT_LAYER = 5;
 	static constexpr uint32_t RAGDOLL_MAX_BODIES = 4096;
 	static constexpr uint32_t RAGDOLL_MAX_BODY_PAIRS = 8192;
 	static constexpr uint32_t RAGDOLL_MAX_CONTACT_CONSTRAINTS = 8192;
@@ -143,12 +145,15 @@ namespace
 	public:
 		bool ShouldCollide( ObjectLayer layer1, ObjectLayer layer2 ) const override
 		{
-			// The world BSP and inline brush models are triangle meshes. Jolt
-			// does not support mesh-vs-mesh contacts when one mesh is kinematic.
-			// Living actors are represented by kinematic box hulls on the same
-			// layer. Only convex articulated ragdoll bodies need contacts with
-			// environment geometry or actor hulls.
-			return layer1 == RAGDOLL_OBJECT_LAYER || layer2 == RAGDOLL_OBJECT_LAYER;
+			// World and inline brush models are triangle meshes. Keep
+			// kinematic-proxy pairs filtered out, but let physics-owned
+			// convex bodies (ragdolls and dynamic props) collide with the
+			// world, moving brushes, actor hulls and one another.
+			const bool layer1IsDynamic =
+				layer1 == RAGDOLL_OBJECT_LAYER || layer1 == DYNAMIC_PROP_OBJECT_LAYER;
+			const bool layer2IsDynamic =
+				layer2 == RAGDOLL_OBJECT_LAYER || layer2 == DYNAMIC_PROP_OBJECT_LAYER;
+			return layer1IsDynamic || layer2IsDynamic;
 		}
 	};
 
@@ -301,6 +306,29 @@ namespace
 			  wasMoving( false ),
 			  isPushable( false ),
 			  isMovableObject( false )
+		{
+		}
+	};
+
+	struct NPCPhysicsDynamicProp
+	{
+		edict_t *entity;
+		int entityIndex;
+		int serialNumber;
+		int modelIndex;
+		BodyID bodyID;
+		Ref<Shape> collisionShape;
+		bool addedToPhysicsSystem;
+		bool motionEnabled;
+
+		NPCPhysicsDynamicProp()
+			: entity( NULL ),
+			  entityIndex( -1 ),
+			  serialNumber( 0 ),
+			  modelIndex( 0 ),
+			  bodyID(),
+			  addedToPhysicsSystem( false ),
+			  motionEnabled( true )
 		{
 		}
 	};
@@ -1251,6 +1279,7 @@ namespace
 	static std::vector<NPCPhysicsBrushModelShape> g_brushModelShapes;
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
+	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
 	static bool g_brushCollisionUnavailableLogged = false;
 	static bool g_brushCollisionStatusLogged = false;
 	static BodyID g_worldCollisionBodyID;
@@ -2257,6 +2286,45 @@ namespace
 		for( size_t i = 0; i < g_actorColliders.size(); ++i )
 			NPCPhysics_DestroyActorCollider( g_actorColliders[i] );
 		g_actorColliders.clear();
+	}
+
+	static void NPCPhysics_DestroyDynamicProp( NPCPhysicsDynamicProp &prop )
+	{
+		if( !prop.bodyID.IsInvalid() && g_npcPhysics.initialized &&
+			g_npcPhysics.system )
+		{
+			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+			if( bodyInterface.IsAdded( prop.bodyID ) )
+				bodyInterface.RemoveBody( prop.bodyID );
+			bodyInterface.DestroyBody( prop.bodyID );
+		}
+
+		prop.bodyID = BodyID();
+		prop.addedToPhysicsSystem = false;
+	}
+
+	static void NPCPhysics_DestroyDynamicProps()
+	{
+		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
+			NPCPhysics_DestroyDynamicProp( g_dynamicProps[i] );
+		g_dynamicProps.clear();
+	}
+
+	static void NPCPhysics_RemoveInvalidDynamicProps()
+	{
+		for( size_t i = g_dynamicProps.size(); i > 0; --i )
+		{
+			NPCPhysicsDynamicProp &prop = g_dynamicProps[i - 1];
+			const bool entityInvalid = !prop.entity || prop.entity->free ||
+				prop.entity->serialnumber != prop.serialNumber ||
+				( prop.entity->v.flags & FL_KILLME );
+
+			if( !entityInvalid )
+				continue;
+
+			NPCPhysics_DestroyDynamicProp( prop );
+			g_dynamicProps.erase( g_dynamicProps.begin() + ( i - 1 ) );
+		}
 	}
 
 	static int NPCPhysics_FindActorCollider( int entityIndex )
@@ -5124,7 +5192,8 @@ namespace
 		NPCPhysics_UpdateRetiringCorpses();
 		NPCPhysics_RemoveGibbedRagdolls();
 		NPCPhysics_EnforceRagdollLimits();
-		if( g_ragdolls.empty() )
+		NPCPhysics_RemoveInvalidDynamicProps();
+		if( g_ragdolls.empty() && g_dynamicProps.empty() )
 		{
 			g_npcPhysics.contactListener.Clear();
 			g_projectileSweeps.clear();
@@ -5176,11 +5245,7 @@ namespace
 		NPCPhysics_ProcessContactDiagnostics();
 		NPCPhysics_ProcessCollisionDamage();
 		NPCPhysics_RemoveGibbedRagdolls();
-		if( g_ragdolls.empty() )
-		{
-			NPCPhysics_DestroyActorColliders();
-			return;
-		}
+		NPCPhysics_RemoveInvalidDynamicProps();
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
 		{
@@ -6052,6 +6117,7 @@ void NPCPhysics_ResetMap( void )
 	g_retiringCorpses.clear();
 	g_projectileSweeps.clear();
 	NPCPhysics_DestroyAllRagdolls();
+	NPCPhysics_DestroyDynamicProps();
 	NPCPhysics_DestroyActorColliders();
 	NPCPhysics_DestroyBrushColliders();
 	NPCPhysics_DestroyWorldCollider();
@@ -6076,6 +6142,7 @@ void NPCPhysics_Shutdown( void )
 		g_npcPhysics.system->SetContactListener( NULL );
 	g_npcPhysics.contactListener.Clear();
 	NPCPhysics_DestroyAllRagdolls();
+	NPCPhysics_DestroyDynamicProps();
 	NPCPhysics_DestroyActorColliders();
 	NPCPhysics_DestroyBrushColliders();
 	NPCPhysics_DestroyWorldCollider();
