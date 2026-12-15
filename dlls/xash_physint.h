@@ -145,6 +145,15 @@ static_assert(
 
 typedef xash_trace_s xash_trace_t;
 
+int NPCPhysics_CreateDynamicProp(
+	edict_t *ent,
+	float mass,
+	float density,
+	float friction,
+	float restitution,
+	float linearDamping,
+	float angularDamping
+);
 int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
 int NPCPhysics_TryCreateRagdoll( edict_t *ent );
