@@ -38,6 +38,7 @@
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Geometry/AABox.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -263,7 +264,7 @@ namespace
 		Ref<Shape> shape;
 	};
 
-	struct NPCPhysicsConvexBrushModelShape
+	struct NPCPhysicsBSPBrushModelShape
 	{
 		int modelIndex;
 		Ref<Shape> shape;
@@ -1312,8 +1313,9 @@ namespace
 	static xash_server_physics_api_s *g_serverPhysicsAPI = NULL;
 	static xash_world_collision_mesh_api_s *g_worldCollisionMeshAPI = NULL;
 	static xash_brush_collision_mesh_api_s *g_brushCollisionMeshAPI = NULL;
+	static xash_brush_bsp_collision_api_s *g_brushBSPCollisionAPI = NULL;
 	static std::vector<NPCPhysicsBrushModelShape> g_brushModelShapes;
-	static std::vector<NPCPhysicsConvexBrushModelShape> g_dynamicPropModelShapes;
+	static std::vector<NPCPhysicsBSPBrushModelShape> g_dynamicPropModelShapes;
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
@@ -2105,105 +2107,323 @@ namespace
 		return cachedShape.shape;
 	}
 
+
+	struct NPCPhysicsBSPHalfSpace
+	{
+		double normal[3];
+		double dist;
+	};
+
+	struct NPCPhysicsBSPBuildContext
+	{
+		const xash_brush_bsp_collision_info_s &info;
+		const std::vector<xash_brush_bsp_plane_s> &planes;
+		const std::vector<xash_brush_bsp_clipnode_s> &nodes;
+		StaticCompoundShapeSettings &compound;
+		std::vector<NPCPhysicsBSPHalfSpace> constraints;
+		uint32_t visitedNodes;
+		uint32_t convexPieces;
+		uint64_t intersectionTests;
+		uint64_t validationTests;
+		bool failed;
+
+		static constexpr uint32_t MAX_DEPTH = 128;
+		static constexpr uint32_t MAX_VISITED_NODES = 100000;
+		static constexpr uint32_t MAX_CONVEX_PIECES = 512;
+		static constexpr uint64_t MAX_INTERSECTION_TESTS = 4000000;
+		static constexpr uint64_t MAX_VALIDATION_TESTS = 100000000;
+
+		NPCPhysicsBSPBuildContext(
+			const xash_brush_bsp_collision_info_s &inInfo,
+			const std::vector<xash_brush_bsp_plane_s> &inPlanes,
+			const std::vector<xash_brush_bsp_clipnode_s> &inNodes,
+			StaticCompoundShapeSettings &inCompound )
+			: info( inInfo ),
+			  planes( inPlanes ),
+			  nodes( inNodes ),
+			  compound( inCompound ),
+			  visitedNodes( 0 ),
+			  convexPieces( 0 ),
+			  intersectionTests( 0 ),
+			  validationTests( 0 ),
+			  failed( false )
+		{
+			const double minimum[3] = {
+				double( info.mins[0] ), double( info.mins[1] ), double( info.mins[2] )
+			};
+			const double maximum[3] = {
+				double( info.maxs[0] ), double( info.maxs[1] ), double( info.maxs[2] )
+			};
+			for( int axis = 0; axis < 3; ++axis )
+			{
+				NPCPhysicsBSPHalfSpace upper = { { 0.0, 0.0, 0.0 }, maximum[axis] };
+				NPCPhysicsBSPHalfSpace lower = { { 0.0, 0.0, 0.0 }, -minimum[axis] };
+				upper.normal[axis] = 1.0;
+				lower.normal[axis] = -1.0;
+				constraints.push_back( upper );
+				constraints.push_back( lower );
+			}
+		}
+
+		bool BuildSolidLeaf()
+		{
+			const size_t planeCount = constraints.size();
+			if( planeCount < 6 || planeCount > MAX_DEPTH + 6 )
+				return false;
+
+			std::vector<Vec3> points;
+			points.reserve( planeCount * 2 );
+
+			for( size_t i = 0; i + 2 < planeCount; ++i )
+			{
+				for( size_t j = i + 1; j + 1 < planeCount; ++j )
+				{
+					for( size_t k = j + 1; k < planeCount; ++k )
+					{
+						if( ++intersectionTests > MAX_INTERSECTION_TESTS )
+							return false;
+
+						const NPCPhysicsBSPHalfSpace &a = constraints[i];
+						const NPCPhysicsBSPHalfSpace &b = constraints[j];
+						const NPCPhysicsBSPHalfSpace &c = constraints[k];
+
+						const double crossBC[3] = {
+							b.normal[1] * c.normal[2] - b.normal[2] * c.normal[1],
+							b.normal[2] * c.normal[0] - b.normal[0] * c.normal[2],
+							b.normal[0] * c.normal[1] - b.normal[1] * c.normal[0]
+						};
+						const double crossCA[3] = {
+							c.normal[1] * a.normal[2] - c.normal[2] * a.normal[1],
+							c.normal[2] * a.normal[0] - c.normal[0] * a.normal[2],
+							c.normal[0] * a.normal[1] - c.normal[1] * a.normal[0]
+						};
+						const double crossAB[3] = {
+							a.normal[1] * b.normal[2] - a.normal[2] * b.normal[1],
+							a.normal[2] * b.normal[0] - a.normal[0] * b.normal[2],
+							a.normal[0] * b.normal[1] - a.normal[1] * b.normal[0]
+						};
+						const double determinant =
+							a.normal[0] * crossBC[0] +
+							a.normal[1] * crossBC[1] +
+							a.normal[2] * crossBC[2];
+						if( fabs( determinant ) < 1.0e-8 )
+							continue;
+
+						const double inverseDeterminant = 1.0 / determinant;
+						const double point[3] = {
+							( a.dist * crossBC[0] + b.dist * crossCA[0] + c.dist * crossAB[0] ) * inverseDeterminant,
+							( a.dist * crossBC[1] + b.dist * crossCA[1] + c.dist * crossAB[1] ) * inverseDeterminant,
+							( a.dist * crossBC[2] + b.dist * crossCA[2] + c.dist * crossAB[2] ) * inverseDeterminant
+						};
+						if( !std::isfinite( point[0] ) || !std::isfinite( point[1] ) ||
+							!std::isfinite( point[2] ) )
+							continue;
+
+						bool inside = true;
+						for( size_t p = 0; p < planeCount; ++p )
+						{
+							if( ++validationTests > MAX_VALIDATION_TESTS )
+								return false;
+							const NPCPhysicsBSPHalfSpace &halfSpace = constraints[p];
+							const double distance =
+								halfSpace.normal[0] * point[0] +
+								halfSpace.normal[1] * point[1] +
+								halfSpace.normal[2] * point[2];
+							if( distance > halfSpace.dist + 0.025 )
+							{
+								inside = false;
+								break;
+							}
+						}
+						if( !inside )
+							continue;
+
+						const Vec3 candidate(
+							float( point[0] ), float( point[1] ), float( point[2] ) );
+						bool duplicate = false;
+						for( size_t p = 0; p < points.size(); ++p )
+						{
+							if(( points[p] - candidate ).LengthSq() < 0.0004f )
+							{
+								duplicate = true;
+								break;
+							}
+						}
+						if( !duplicate )
+							points.push_back( candidate );
+					}
+				}
+			}
+
+			if( points.size() < 4 )
+				return true; // Empty or zero-volume BSP leaf inside the model bounds.
+
+			ConvexHullShapeSettings hullSettings(
+				points.data(), static_cast<int>( points.size() ), 0.01f );
+			Shape::ShapeResult hullResult = hullSettings.Create();
+			if( !hullResult.IsValid() || !hullResult.Get() )
+				return true; // Ignore a degenerate leaf; other solid leaves can still form the prop.
+
+			const float volume = hullResult.Get()->GetVolume();
+			if( !std::isfinite( volume ) || volume <= 0.0001f )
+				return true;
+
+			if( convexPieces >= MAX_CONVEX_PIECES )
+				return false;
+
+			compound.AddShape(
+				Vec3::sZero(), Quat::sIdentity(), hullResult.GetPtr() );
+			++convexPieces;
+			return true;
+		}
+
+		bool Traverse( int32_t nodeIndex, uint32_t depth )
+		{
+			if( ++visitedNodes > MAX_VISITED_NODES || depth > MAX_DEPTH )
+				return false;
+
+			if( nodeIndex < 0 )
+				return nodeIndex != info.solidContents || BuildSolidLeaf();
+
+			if( static_cast<size_t>( nodeIndex ) >= nodes.size() )
+				return false;
+
+			const xash_brush_bsp_clipnode_s &node = nodes[static_cast<size_t>( nodeIndex )];
+			if( node.planenum < 0 || static_cast<size_t>( node.planenum ) >= planes.size() )
+				return false;
+
+			const xash_brush_bsp_plane_s &plane = planes[static_cast<size_t>( node.planenum )];
+			NPCPhysicsBSPHalfSpace front = {
+				{ -double( plane.normal[0] ), -double( plane.normal[1] ), -double( plane.normal[2] ) },
+				-double( plane.dist )
+			};
+			const size_t previousSize = constraints.size();
+			constraints.push_back( front );
+			const bool frontOK = Traverse( node.children[0], depth + 1 );
+			constraints.resize( previousSize );
+			if( !frontOK )
+				return false;
+
+			NPCPhysicsBSPHalfSpace back = {
+				{ double( plane.normal[0] ), double( plane.normal[1] ), double( plane.normal[2] ) },
+				double( plane.dist )
+			};
+			constraints.push_back( back );
+			const bool backOK = Traverse( node.children[1], depth + 1 );
+			constraints.resize( previousSize );
+			return backOK;
+		}
+	};
+
 	static Ref<Shape> NPCPhysics_GetDynamicPropShape( int modelIndex )
 	{
 		for( size_t i = 0; i < g_dynamicPropModelShapes.size(); ++i )
 			if( g_dynamicPropModelShapes[i].modelIndex == modelIndex )
 				return g_dynamicPropModelShapes[i].shape;
 
-		if( !g_brushCollisionMeshAPI ||
-			g_brushCollisionMeshAPI->version != XASH_BRUSH_COLLISION_MESH_API_VERSION ||
-			!g_brushCollisionMeshAPI->GetMeshInfo ||
-			!g_brushCollisionMeshAPI->GetMeshData )
+		if( !g_brushBSPCollisionAPI ||
+			g_brushBSPCollisionAPI->version != XASH_BRUSH_BSP_COLLISION_API_VERSION ||
+			!g_brushBSPCollisionAPI->GetInfo ||
+			!g_brushBSPCollisionAPI->GetData )
 			return Ref<Shape>();
 
-		uint32_t vertexCount = 0;
-		uint32_t indexCount = 0;
-		if( !g_brushCollisionMeshAPI->GetMeshInfo( modelIndex, &vertexCount, &indexCount ) ||
-			vertexCount < 4 || vertexCount > 500000u ||
-			indexCount < 3 || ( indexCount % 3 ) != 0 ||
-			indexCount > 3000000u )
+		xash_brush_bsp_collision_info_s info;
+		memset( &info, 0, sizeof( info ) );
+		if( !g_brushBSPCollisionAPI->GetInfo( modelIndex, &info ) ||
+			info.planeCount < 4 || info.planeCount > 100000u ||
+			info.nodeCount == 0 || info.nodeCount > 1000000u ||
+			info.rootNode < 0 || static_cast<uint32_t>( info.rootNode ) >= info.nodeCount ||
+			info.solidContents >= 0 )
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Invalid or oversized brush collision mesh: model=%d vertices=%u indices=%u.\n",
-				modelIndex, vertexCount, indexCount
-			);
-			return Ref<Shape>();
-		}
-
-		std::vector<float> sourceVertices( static_cast<size_t>( vertexCount ) * 3 );
-		std::vector<uint32_t> sourceIndices( indexCount );
-		if( !g_brushCollisionMeshAPI->GetMeshData(
-			modelIndex,
-			sourceVertices.data(),
-			vertexCount,
-			sourceIndices.data(),
-			indexCount ) )
-			return Ref<Shape>();
-
-		// The engine exposes a shared BSP vertex pool for inline models.
-		// Only indices referenced by this model's triangles belong to this
-		// brush; using the entire pool would make the hull span unrelated map
-		// geometry. Mark referenced vertices first, then copy only those points.
-		std::vector<uint8_t> usedVertices( vertexCount, 0 );
-		uint32_t referencedVertexCount = 0;
-		for( uint32_t i = 0; i < indexCount; ++i )
-		{
-			const uint32_t vertexIndex = sourceIndices[i];
-			if( vertexIndex >= vertexCount )
-				return Ref<Shape>();
-			if( !usedVertices[vertexIndex] )
-			{
-				usedVertices[vertexIndex] = 1;
-				++referencedVertexCount;
-			}
-		}
-		if( referencedVertexCount < 4 )
-			return Ref<Shape>();
-
-		std::vector<Vec3> points;
-		points.reserve( referencedVertexCount );
-		for( uint32_t i = 0; i < vertexCount; ++i )
-		{
-			if( !usedVertices[i] )
-				continue;
-
-			const float x = sourceVertices[i * 3 + 0];
-			const float y = sourceVertices[i * 3 + 1];
-			const float z = sourceVertices[i * 3 + 2];
-			if( !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) )
-				return Ref<Shape>();
-			points.emplace_back( x, y, z );
-		}
-
-		// Jolt builds its hull from points and ignores the original triangle
-		// topology. A single convex hull is appropriate for simple crate-like
-		// physboxes, but fills concave recesses in more complex brush models.
-		ConvexHullShapeSettings hullSettings(
-			points.data(), static_cast<int>( points.size() ), 0.05f );
-		Shape::ShapeResult result = hullSettings.Create();
-		if( !result.IsValid() || !result.Get() ||
-			!std::isfinite( result.Get()->GetVolume() ) ||
-			result.Get()->GetVolume() <= 0.0001f )
-		{
-			ALERT(
-				at_console,
-				"[Jolt physbox] Could not create a valid convex hull for brush model %d.\n",
+				"[Jolt physbox] Invalid BSP collision tree for model %d.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
 		}
 
-		NPCPhysicsConvexBrushModelShape cachedShape;
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			if( !std::isfinite( info.mins[axis] ) || !std::isfinite( info.maxs[axis] ) ||
+				!std::isfinite( info.originOffset[axis] ) ||
+				info.maxs[axis] <= info.mins[axis] ||
+				info.maxs[axis] - info.mins[axis] > 65536.0f )
+				return Ref<Shape>();
+		}
+
+		std::vector<xash_brush_bsp_plane_s> planes( info.planeCount );
+		std::vector<xash_brush_bsp_clipnode_s> nodes( info.nodeCount );
+		if( !g_brushBSPCollisionAPI->GetData(
+			modelIndex, planes.data(), info.planeCount, nodes.data(), info.nodeCount ) )
+			return Ref<Shape>();
+
+		const double originOffset[3] = {
+			double( info.originOffset[0] ),
+			double( info.originOffset[1] ),
+			double( info.originOffset[2] )
+		};
+		for( size_t i = 0; i < planes.size(); ++i )
+		{
+			xash_brush_bsp_plane_s &plane = planes[i];
+			if( !std::isfinite( plane.normal[0] ) || !std::isfinite( plane.normal[1] ) ||
+				!std::isfinite( plane.normal[2] ) || !std::isfinite( plane.dist ) )
+				return Ref<Shape>();
+			const double normalLengthSq =
+				double( plane.normal[0] ) * plane.normal[0] +
+				double( plane.normal[1] ) * plane.normal[1] +
+				double( plane.normal[2] ) * plane.normal[2];
+			if( normalLengthSq < 0.5 || normalLengthSq > 1.5 )
+				return Ref<Shape>();
+			plane.dist = float(
+				double( plane.dist ) -
+				double( plane.normal[0] ) * originOffset[0] -
+				double( plane.normal[1] ) * originOffset[1] -
+				double( plane.normal[2] ) * originOffset[2] );
+		}
+
+		StaticCompoundShapeSettings compoundSettings;
+		NPCPhysicsBSPBuildContext build(
+			info, planes, nodes, compoundSettings );
+		if( !build.Traverse( info.rootNode, 0 ) || build.convexPieces == 0 )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] BSP convex decomposition failed for model %d (visited=%u pieces=%u intersections=%llu).\n",
+				modelIndex,
+				build.visitedNodes,
+				build.convexPieces,
+				static_cast<unsigned long long>( build.intersectionTests )
+			);
+			return Ref<Shape>();
+		}
+
+		Shape::ShapeResult compoundResult = compoundSettings.Create();
+		if( !compoundResult.IsValid() || !compoundResult.Get() ||
+			!std::isfinite( compoundResult.Get()->GetVolume() ) ||
+			compoundResult.Get()->GetVolume() <= 0.0001f )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Jolt could not create compound collision shape for model %d.\n",
+				modelIndex
+			);
+			return Ref<Shape>();
+		}
+
+		NPCPhysicsBSPBrushModelShape cachedShape;
 		cachedShape.modelIndex = modelIndex;
-		cachedShape.shape = result.Get();
+		cachedShape.shape = compoundResult.Get();
 		g_dynamicPropModelShapes.push_back( cachedShape );
 
 		ALERT(
 			at_console,
-			"[Jolt physbox] Cached convex brush model %d: %u referenced vertices from %u BSP vertices, volume %.2f source-units^3.\n",
-			modelIndex, referencedVertexCount, vertexCount, cachedShape.shape->GetVolume()
+			"[Jolt physbox] Cached BSP compound model %d: %u planes, %u nodes, %u convex pieces, volume %.2f source-units^3.\n",
+			modelIndex,
+			info.planeCount,
+			info.nodeCount,
+			build.convexPieces,
+			cachedShape.shape->GetVolume()
 		);
 		return cachedShape.shape;
 	}
@@ -7026,6 +7246,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 	g_serverPhysicsAPI = reinterpret_cast<xash_server_physics_api_s *>( serverAPI );
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
+	g_brushBSPCollisionAPI = NULL;
 	g_brushCollisionUnavailableLogged = false;
 	g_brushCollisionStatusLogged = false;
 
@@ -7082,6 +7303,24 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 		{
 			ALERT( at_console, "[NPC physics] Brush mesh API lookup returned NULL.\n" );
 		}
+
+		void *brushBSPObject = g_serverPhysicsAPI->pfnGetNativeObject( "xash_brush_bsp_collision_v1" );
+		g_brushBSPCollisionAPI = reinterpret_cast<xash_brush_bsp_collision_api_s *>( brushBSPObject );
+		const bool bspVersionOK = g_brushBSPCollisionAPI &&
+			g_brushBSPCollisionAPI->version == XASH_BRUSH_BSP_COLLISION_API_VERSION;
+		const bool bspCallbacksOK = bspVersionOK &&
+			g_brushBSPCollisionAPI->GetInfo && g_brushBSPCollisionAPI->GetData;
+		ALERT(
+			at_console,
+			"[NPC physics] Brush BSP API lookup: ptr=%p version=%d expected=%d callbacks=%d/%d.\n",
+			brushBSPObject,
+			g_brushBSPCollisionAPI ? g_brushBSPCollisionAPI->version : -1,
+			XASH_BRUSH_BSP_COLLISION_API_VERSION,
+			g_brushBSPCollisionAPI && g_brushBSPCollisionAPI->GetInfo ? 1 : 0,
+			g_brushBSPCollisionAPI && g_brushBSPCollisionAPI->GetData ? 1 : 0
+		);
+		if( !bspCallbacksOK )
+			g_brushBSPCollisionAPI = NULL;
 	}
 	else
 	{
