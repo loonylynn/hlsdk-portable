@@ -2125,7 +2125,6 @@ namespace
 		uint32_t convexPieces;
 		uint64_t intersectionTests;
 		uint64_t validationTests;
-		bool failed;
 
 		static constexpr uint32_t MAX_DEPTH = 128;
 		static constexpr uint32_t MAX_VISITED_NODES = 100000;
@@ -2145,8 +2144,7 @@ namespace
 			  visitedNodes( 0 ),
 			  convexPieces( 0 ),
 			  intersectionTests( 0 ),
-			  validationTests( 0 ),
-			  failed( false )
+			  validationTests( 0 )
 		{
 			const double minimum[3] = {
 				double( info.mins[0] ), double( info.mins[1] ), double( info.mins[2] )
@@ -2258,15 +2256,58 @@ namespace
 			if( points.size() < 4 )
 				return true; // Empty or zero-volume BSP leaf inside the model bounds.
 
+			if( points.size() > 256u )
+				return false; // Jolt ConvexHullShape has a hard 256-point input limit.
+
+			// Reject a coplanar or otherwise zero-volume cell before asking
+			// Jolt to build its convex hull.
+			const Vec3 base = points[0];
+			Vec3 longestDirection = Vec3::sZero();
+			float longestLengthSq = 0.0f;
+			for( size_t i = 1; i < points.size(); ++i )
+			{
+				const Vec3 direction = points[i] - base;
+				const float lengthSq = direction.LengthSq();
+				if( lengthSq > longestLengthSq )
+				{
+					longestLengthSq = lengthSq;
+					longestDirection = direction;
+				}
+			}
+			if( longestLengthSq <= 1.0e-8f )
+				return true;
+
+			Vec3 widestCross = Vec3::sZero();
+			float widestAreaSq = 0.0f;
+			for( size_t i = 1; i < points.size(); ++i )
+			{
+				const Vec3 area = longestDirection.Cross( points[i] - base );
+				const float areaSq = area.LengthSq();
+				if( areaSq > widestAreaSq )
+				{
+					widestAreaSq = areaSq;
+					widestCross = area;
+				}
+			}
+			if( widestAreaSq <= 1.0e-8f )
+				return true;
+
+			float maximumVolumeSix = 0.0f;
+			for( size_t i = 1; i < points.size(); ++i )
+				maximumVolumeSix = (std::max)(
+					maximumVolumeSix, fabsf( widestCross.Dot( points[i] - base ) ) );
+			if( maximumVolumeSix <= 1.0e-4f )
+				return true;
+
 			ConvexHullShapeSettings hullSettings(
 				points.data(), static_cast<int>( points.size() ), 0.01f );
 			Shape::ShapeResult hullResult = hullSettings.Create();
 			if( !hullResult.IsValid() || !hullResult.Get() )
-				return true; // Ignore a degenerate leaf; other solid leaves can still form the prop.
+				return false;
 
 			const float volume = hullResult.Get()->GetVolume();
 			if( !std::isfinite( volume ) || volume <= 0.0001f )
-				return true;
+				return false;
 
 			if( convexPieces >= MAX_CONVEX_PIECES )
 				return false;
@@ -7126,7 +7167,7 @@ int NPCPhysics_CreateDynamicProp(
 	{
 		ALERT(
 			at_console,
-			"[Jolt physbox] Refusing entity %d: no valid convex collision shape for model %d.\n",
+			"[Jolt physbox] Refusing entity %d: no valid BSP compound collision shape for model %d.\n",
 			ENTINDEX( ent ), ent->v.modelindex
 		);
 		return FALSE;
