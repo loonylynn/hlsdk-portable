@@ -244,6 +244,12 @@ namespace
 		Ref<Shape> shape;
 	};
 
+	struct NPCPhysicsConvexBrushModelShape
+	{
+		int modelIndex;
+		Ref<Shape> shape;
+	};
+
 	struct NPCPhysicsBrushCollider
 	{
 		int entityIndex;
@@ -1277,6 +1283,7 @@ namespace
 	static xash_world_collision_mesh_api_s *g_worldCollisionMeshAPI = NULL;
 	static xash_brush_collision_mesh_api_s *g_brushCollisionMeshAPI = NULL;
 	static std::vector<NPCPhysicsBrushModelShape> g_brushModelShapes;
+	static std::vector<NPCPhysicsConvexBrushModelShape> g_dynamicPropModelShapes;
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
@@ -1974,6 +1981,7 @@ namespace
 			NPCPhysics_DestroyBrushCollider( g_brushColliders[i] );
 		g_brushColliders.clear();
 		g_brushModelShapes.clear();
+		g_dynamicPropModelShapes.clear();
 	}
 
 	static int NPCPhysics_FindBrushCollider( int entityIndex )
@@ -2062,6 +2070,86 @@ namespace
 			modelIndex,
 			vertexCount,
 			indexCount / 3
+		);
+		return cachedShape.shape;
+	}
+
+	static Ref<Shape> NPCPhysics_GetDynamicPropShape( int modelIndex )
+	{
+		for( size_t i = 0; i < g_dynamicPropModelShapes.size(); ++i )
+			if( g_dynamicPropModelShapes[i].modelIndex == modelIndex )
+				return g_dynamicPropModelShapes[i].shape;
+
+		if( !g_brushCollisionMeshAPI ||
+			g_brushCollisionMeshAPI->version != XASH_BRUSH_COLLISION_MESH_API_VERSION ||
+			!g_brushCollisionMeshAPI->GetMeshInfo ||
+			!g_brushCollisionMeshAPI->GetMeshData )
+			return Ref<Shape>();
+
+		uint32_t vertexCount = 0;
+		uint32_t indexCount = 0;
+		if( !g_brushCollisionMeshAPI->GetMeshInfo( modelIndex, &vertexCount, &indexCount ) ||
+			vertexCount < 4 || vertexCount > 65536u ||
+			indexCount < 3 || ( indexCount % 3 ) != 0 ||
+			indexCount > 3000000u )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Invalid or oversized brush collision mesh: model=%d vertices=%u indices=%u.\n",
+				modelIndex, vertexCount, indexCount
+			);
+			return Ref<Shape>();
+		}
+
+		std::vector<float> sourceVertices( static_cast<size_t>( vertexCount ) * 3 );
+		std::vector<uint32_t> sourceIndices( indexCount );
+		if( !g_brushCollisionMeshAPI->GetMeshData(
+			modelIndex,
+			sourceVertices.data(),
+			vertexCount,
+			sourceIndices.data(),
+			indexCount ) )
+			return Ref<Shape>();
+
+		std::vector<Vec3> points;
+		points.reserve( vertexCount );
+		for( uint32_t i = 0; i < vertexCount; ++i )
+		{
+			const float x = sourceVertices[i * 3 + 0];
+			const float y = sourceVertices[i * 3 + 1];
+			const float z = sourceVertices[i * 3 + 2];
+			if( !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) )
+				return Ref<Shape>();
+			points.emplace_back( x, y, z );
+		}
+
+		// Jolt builds its hull from points and ignores the original triangle
+		// topology. A single convex hull is appropriate for simple crate-like
+		// physboxes, but fills concave recesses in more complex brush models.
+		ConvexHullShapeSettings hullSettings(
+			points.data(), static_cast<int>( points.size() ), 0.05f );
+		Shape::ShapeResult result = hullSettings.Create();
+		if( !result.IsValid() || !result.Get() ||
+			!std::isfinite( result.Get()->GetVolume() ) ||
+			result.Get()->GetVolume() <= 0.0001f )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Could not create a valid convex hull for brush model %d.\n",
+				modelIndex
+			);
+			return Ref<Shape>();
+		}
+
+		NPCPhysicsConvexBrushModelShape cachedShape;
+		cachedShape.modelIndex = modelIndex;
+		cachedShape.shape = result.Get();
+		g_dynamicPropModelShapes.push_back( cachedShape );
+
+		ALERT(
+			at_console,
+			"[Jolt physbox] Cached convex brush model %d: %u source vertices, volume %.2f source-units^3.\n",
+			modelIndex, vertexCount, cachedShape.shape->GetVolume()
 		);
 		return cachedShape.shape;
 	}
@@ -2332,6 +2420,25 @@ namespace
 		for( size_t i = 0; i < g_actorColliders.size(); ++i )
 			if( g_actorColliders[i].entityIndex == entityIndex )
 				return static_cast<int>( i );
+		return -1;
+	}
+
+	static int NPCPhysics_FindDynamicProp( edict_t *ent )
+	{
+		if( !ent || ent->free )
+			return -1;
+
+		const int entityIndex = ENTINDEX( ent );
+		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
+		{
+			const NPCPhysicsDynamicProp &prop = g_dynamicProps[i];
+			if( prop.entityIndex == entityIndex &&
+				prop.entity == ent &&
+				prop.serialNumber == ent->serialnumber &&
+				prop.addedToPhysicsSystem &&
+				!prop.bodyID.IsInvalid() )
+				return static_cast<int>( i );
+		}
 		return -1;
 	}
 
@@ -4496,8 +4603,37 @@ namespace
 				ENTINDEX( ent ), ragdoll->studioBoneCount, ragdoll->bodyCount );
 	}
 
+	static bool NPCPhysics_RunDynamicPropThink( edict_t *ent )
+	{
+		if( !ent || ent->free || ( ent->v.flags & FL_KILLME ) )
+			return false;
+
+		if( !gpGlobals )
+			return true;
+
+		const float thinkTime = ent->v.nextthink;
+		if( thinkTime <= 0.0f || thinkTime > gpGlobals->time + gpGlobals->frametime )
+			return true;
+
+		const float dispatchTime = thinkTime < gpGlobals->time
+			? static_cast<float>( gpGlobals->time ) : thinkTime;
+		ent->v.nextthink = 0.0f;
+		gpGlobals->time = dispatchTime;
+
+		CBaseEntity *entity = CBaseEntity::Instance( ent );
+		if( entity )
+			entity->Think();
+
+		return !ent->free && !( ent->v.flags & FL_KILLME );
+	}
+
 	static int NPCPhysics_PhysicsEntity( edict_t *ent )
 	{
+		// Jolt owns physbox movement. Still dispatch the entity's normal Think
+		// callback, since the engine returns before its built-in SV_RunThink path.
+		if( NPCPhysics_FindDynamicProp( ent ) >= 0 )
+			return NPCPhysics_RunDynamicPropThink( ent ) ? 1 : 0;
+
 		// Capture live animation transforms only. Return 0 so GoldSrc remains the
 		// sole owner of living NPC movement, AI, contacts and collision.
 		NPCPhysics_CaptureLivePose( ent );
@@ -5181,6 +5317,102 @@ namespace
 		}
 	}
 
+	static void NPCPhysics_UpdateDynamicProps()
+	{
+		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
+			!g_engfuncs.pfnSetOrigin )
+			return;
+
+		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+		const float radiansToDegrees = 57.29577951308232f;
+
+		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
+		{
+			NPCPhysicsDynamicProp &prop = g_dynamicProps[i];
+			if( !prop.entity || prop.entity->free ||
+				prop.entity->serialnumber != prop.serialNumber ||
+				!prop.addedToPhysicsSystem || prop.bodyID.IsInvalid() ||
+				!bodyInterface.IsAdded( prop.bodyID ) ||
+				!prop.collisionShape.GetPtr() )
+				continue;
+
+			RVec3 bodyPosition;
+			Quat bodyRotation;
+			bodyInterface.GetPositionAndRotation( prop.bodyID, bodyPosition, bodyRotation );
+
+			const float origin[3] = {
+				static_cast<float>( bodyPosition.GetX() ),
+				static_cast<float>( bodyPosition.GetY() ),
+				static_cast<float>( bodyPosition.GetZ() )
+			};
+			g_engfuncs.pfnSetOrigin( prop.entity, origin );
+
+			// GoldSrc AngleQuaternion uses (pitch, yaw, roll), while Jolt's
+			// quaternion components follow the conventional (roll, pitch, yaw)
+			// XYZ composition. Convert explicitly to avoid an axis swap.
+			const float qx = bodyRotation.GetX();
+			const float qy = bodyRotation.GetY();
+			const float qz = bodyRotation.GetZ();
+			const float qw = bodyRotation.GetW();
+			const float sinRoll = 2.0f * ( qw * qx + qy * qz );
+			const float cosRoll = 1.0f - 2.0f * ( qx * qx + qy * qy );
+			const float sinPitch = 2.0f * ( qw * qy - qz * qx );
+			const float clampedSinPitch = (std::max)( -1.0f, (std::min)( 1.0f, sinPitch ) );
+			const float sinYaw = 2.0f * ( qw * qz + qx * qy );
+			const float cosYaw = 1.0f - 2.0f * ( qy * qy + qz * qz );
+
+			prop.entity->v.angles[0] =
+				( std::asin( clampedSinPitch ) ) * radiansToDegrees;
+			prop.entity->v.angles[1] =
+				( std::atan2( sinYaw, cosYaw ) ) * radiansToDegrees;
+			prop.entity->v.angles[2] =
+				( std::atan2( sinRoll, cosRoll ) ) * radiansToDegrees;
+
+			const Vec3 linearVelocity = bodyInterface.GetLinearVelocity( prop.bodyID );
+			const Vec3 angularVelocity = bodyInterface.GetAngularVelocity( prop.bodyID );
+			for( int axis = 0; axis < 3; ++axis )
+			{
+				prop.entity->v.velocity[axis] = linearVelocity[axis];
+				prop.entity->v.avelocity[axis] = angularVelocity[axis] * radiansToDegrees;
+			}
+
+			// Shape local bounds are relative to its center of mass. Add the
+			// shape COM offset back to recover model-origin-relative vertices.
+			const AABox localBounds = prop.collisionShape->GetLocalBounds();
+			const Vec3 centerOfMass = prop.collisionShape->GetCenterOfMass();
+			const Vec3 localMin = localBounds.mMin + centerOfMass;
+			const Vec3 localMax = localBounds.mMax + centerOfMass;
+			const Vec3 worldOrigin( origin[0], origin[1], origin[2] );
+			Vec3 worldMin( FLT_MAX, FLT_MAX, FLT_MAX );
+			Vec3 worldMax( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+
+			for( int corner = 0; corner < 8; ++corner )
+			{
+				const Vec3 localCorner(
+					( corner & 1 ) ? localMax.GetX() : localMin.GetX(),
+					( corner & 2 ) ? localMax.GetY() : localMin.GetY(),
+					( corner & 4 ) ? localMax.GetZ() : localMin.GetZ()
+				);
+				const Vec3 worldCorner = worldOrigin + bodyRotation * localCorner;
+				for( int axis = 0; axis < 3; ++axis )
+				{
+					worldMin[axis] = (std::min)( worldMin[axis], worldCorner[axis] );
+					worldMax[axis] = (std::max)( worldMax[axis], worldCorner[axis] );
+				}
+			}
+
+			const Vector mins(
+				worldMin.GetX() - origin[0],
+				worldMin.GetY() - origin[1],
+				worldMin.GetZ() - origin[2] );
+			const Vector maxs(
+				worldMax.GetX() - origin[0],
+				worldMax.GetY() - origin[1],
+				worldMax.GetZ() - origin[2] );
+			UTIL_SetSize( prop.entity->v, mins, maxs );
+		}
+	}
+
 	static void NPCPhysics_EndFrame( void )
 	{
 		if( !g_npcPhysics.initialized || !gpGlobals )
@@ -5246,6 +5478,7 @@ namespace
 		NPCPhysics_ProcessCollisionDamage();
 		NPCPhysics_RemoveGibbedRagdolls();
 		NPCPhysics_RemoveInvalidDynamicProps();
+		NPCPhysics_UpdateDynamicProps();
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
 		{
@@ -6002,6 +6235,133 @@ int NPCPhysics_TryCreateRagdoll( edict_t *ent )
 		return FALSE;
 	}
 
+	return TRUE;
+}
+
+int NPCPhysics_CreateDynamicProp(
+	edict_t *ent,
+	float mass,
+	float density,
+	float friction,
+	float restitution,
+	float linearDamping,
+	float angularDamping )
+{
+	if( !ent || ent->free || ent->v.modelindex <= 1 ||
+		!NPCPhysics_Initialize() )
+		return FALSE;
+
+	if( NPCPhysics_FindDynamicProp( ent ) >= 0 )
+		return TRUE;
+
+	if( !NPCPhysics_EnsureWorldCollider() )
+	{
+		ALERT(
+			at_console,
+			"[Jolt physbox] Refusing dynamic prop entity %d: world collision is unavailable.\n",
+			ENTINDEX( ent )
+		);
+		return FALSE;
+	}
+
+	NPCPhysics_UpdateBrushColliders();
+
+	Ref<Shape> shape = NPCPhysics_GetDynamicPropShape( ent->v.modelindex );
+	if( !shape.GetPtr() )
+	{
+		ALERT(
+			at_console,
+			"[Jolt physbox] Refusing entity %d: no valid convex collision shape for model %d.\n",
+			ENTINDEX( ent ), ent->v.modelindex
+		);
+		return FALSE;
+	}
+
+	if( !std::isfinite( density ) || density <= 0.0f )
+		density = 100.0f;
+	if( !std::isfinite( friction ) )
+		friction = 0.65f;
+	if( !std::isfinite( restitution ) )
+		restitution = 0.0f;
+	if( !std::isfinite( linearDamping ) )
+		linearDamping = 0.05f;
+	if( !std::isfinite( angularDamping ) )
+		angularDamping = 0.10f;
+
+	friction = (std::max)( 0.0f, (std::min)( friction, 2.0f ) );
+	restitution = (std::max)( 0.0f, (std::min)( restitution, 1.0f ) );
+	linearDamping = (std::max)( 0.0f, (std::min)( linearDamping, 5.0f ) );
+	angularDamping = (std::max)( 0.0f, (std::min)( angularDamping, 5.0f ) );
+
+	const float volume = shape->GetVolume();
+	if( !std::isfinite( volume ) || volume <= 0.0001f )
+		return FALSE;
+
+	if( !std::isfinite( mass ) || mass <= 0.0f )
+	{
+		// Shape volume is in GoldSrc cubic inches. Convert to cubic metres
+		// before applying density in kg/m^3.
+		const float cubicInchesPerCubicMeter =
+			RAGDOLL_SOURCE_UNITS_PER_METER *
+			RAGDOLL_SOURCE_UNITS_PER_METER *
+			RAGDOLL_SOURCE_UNITS_PER_METER;
+		mass = volume * density / cubicInchesPerCubicMeter;
+	}
+	mass = (std::max)( 0.5f, (std::min)( mass, 10000.0f ) );
+
+	const Vector origin(
+		ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
+	const Quat rotation = NPCPhysics_AnglesToQuaternion( Vector(
+		ent->v.angles[0], ent->v.angles[1], ent->v.angles[2] ) );
+
+	BodyCreationSettings bodySettings(
+		shape.GetPtr(),
+		RVec3( origin[0], origin[1], origin[2] ),
+		rotation,
+		EMotionType::Dynamic,
+		DYNAMIC_PROP_OBJECT_LAYER
+	);
+	bodySettings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+	bodySettings.mMassPropertiesOverride.mMass = mass;
+	bodySettings.mFriction = friction;
+	bodySettings.mRestitution = restitution;
+	bodySettings.mLinearDamping = linearDamping;
+	bodySettings.mAngularDamping = angularDamping;
+	bodySettings.mMaxLinearVelocity = RAGDOLL_VELOCITY_LIMIT;
+	bodySettings.mMaxAngularVelocity = RAGDOLL_ANGULAR_VELOCITY_LIMIT;
+	bodySettings.mMotionQuality = EMotionQuality::LinearCast;
+	bodySettings.mEnhancedInternalEdgeRemoval = true;
+	bodySettings.mUserData = static_cast<uint64_t>( ENTINDEX( ent ) );
+
+	BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+	const BodyID bodyID = bodyInterface.CreateAndAddBody(
+		bodySettings, EActivation::Activate );
+	if( bodyID.IsInvalid() )
+	{
+		ALERT(
+			at_console,
+			"[Jolt physbox] Jolt failed to create rigid body for entity %d (model %d).\n",
+			ENTINDEX( ent ), ent->v.modelindex
+		);
+		return FALSE;
+	}
+
+	NPCPhysicsDynamicProp prop;
+	prop.entity = ent;
+	prop.entityIndex = ENTINDEX( ent );
+	prop.serialNumber = ent->serialnumber;
+	prop.modelIndex = ent->v.modelindex;
+	prop.bodyID = bodyID;
+	prop.collisionShape = shape;
+	prop.addedToPhysicsSystem = true;
+	prop.motionEnabled = true;
+	g_dynamicProps.push_back( prop );
+
+	ALERT(
+		at_console,
+		"[Jolt physbox] Created dynamic brush prop: entity=%d model=%d mass=%.2f kg friction=%.2f restitution=%.2f.\n",
+		prop.entityIndex, prop.modelIndex, mass, friction, restitution
+	);
 	return TRUE;
 }
 
