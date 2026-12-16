@@ -7639,8 +7639,8 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 		ALERT(
 			at_console,
 			throwObject
-				? "[Jolt physbox] Player threw entity %d.\\n"
-				: "[Jolt physbox] Player released entity %d.\\n",
+				? "[Jolt physbox] Player threw entity %d.\n"
+				: "[Jolt physbox] Player released entity %d.\n",
 			entityIndex
 		);
 		return TRUE;
