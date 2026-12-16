@@ -542,7 +542,7 @@ namespace
 				IsFinite( model.centerOfMass.y ) &&
 				IsFinite( model.centerOfMass.z );
 		}
-	}
+	};
 
 	static bool ParseBSP(
 		const std::vector<unsigned char> &bytes,
