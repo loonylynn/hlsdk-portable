@@ -75,6 +75,10 @@ struct xash_physics_interface_s
  */
 typedef void (*xash_server_api_reserved_fn)( void );
 typedef void *(*xash_get_native_object_fn)( const char *object );
+typedef int (*xash_server_check_lump_fn)( const char *filename, int lump, int *lumpSize );
+typedef int (*xash_server_read_lump_fn)( const char *filename, int lump, void **lumpData, int *lumpSize );
+typedef int (*xash_server_save_lump_fn)( const char *filename, int lump, void *lumpData, int lumpSize );
+typedef int (*xash_server_save_file_fn)( const char *filename, const void *data, int length );
 
 struct xash_trace_plane_s
 {
@@ -109,7 +113,15 @@ struct xash_server_physics_api_s
 	xash_server_api_reserved_fn reserved[21];
 	xash_trace_fn pfnTrace;
 	xash_trace_fn pfnTraceNoEnts;
-	xash_server_api_reserved_fn reservedTail[8];
+	/* Slots 23-24: pfnBoxInPVS and pfnWriteBytes. */
+	xash_server_api_reserved_fn reservedBeforeFileIO[2];
+	/* Slots 25-28 mirror server_physics_api_t in engine/physint.h. */
+	xash_server_check_lump_fn pfnCheckLump;
+	xash_server_read_lump_fn pfnReadLump;
+	xash_server_save_lump_fn pfnSaveLump;
+	xash_server_save_file_fn pfnSaveFile;
+	/* Slots 29-30: pfnLoadImagePixels and pfnGetModelName. */
+	xash_server_api_reserved_fn reservedAfterFileIO[2];
 	xash_get_native_object_fn pfnGetNativeObject;
 };
 
@@ -160,6 +172,10 @@ static_assert(
 static_assert(
 	offsetof( xash_server_physics_api_s, pfnTraceNoEnts ) == sizeof(void *) * 22,
 	"Xash server physics API trace-no-entities callback offset mismatch"
+);
+static_assert(
+	offsetof( xash_server_physics_api_s, pfnSaveFile ) == sizeof(void *) * 28,
+	"Xash server physics API save-file callback offset mismatch"
 );
 static_assert(
 	offsetof( xash_server_physics_api_s, pfnGetNativeObject ) == sizeof(void *) * 31,

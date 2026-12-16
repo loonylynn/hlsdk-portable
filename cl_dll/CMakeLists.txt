@@ -83,6 +83,7 @@ set (CLDLL_SOURCES
 	battery.cpp
 	cdll_int.cpp
 	physbox_clip.cpp
+	../common/xash_jphys_builder.cpp
 	com_weapons.cpp
 	death.cpp
 	demo.cpp

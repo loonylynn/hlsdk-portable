@@ -11,6 +11,7 @@
 #include "enginecallback.h"
 #include "xash_physint.h"
 #include "xash_jphys.h"
+#include "xash_jphys_builder.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -2113,6 +2114,49 @@ namespace
 	}
 
 
+	static bool NPCPhysics_TryLoadJphysFile(
+		const char *path,
+		uint32_t bspLength,
+		uint32_t bspCRC )
+	{
+		if( !g_engfuncs.pfnLoadFileForMe || !g_engfuncs.pfnFreeFile )
+			return false;
+
+		int sidecarLength = 0;
+		byte *sidecarBytes = LOAD_FILE_FOR_ME( const_cast<char *>( path ), &sidecarLength );
+		if( !sidecarBytes )
+			return false;
+		if( sidecarLength < static_cast<int>( XASH_JPHYS_HEADER_SIZE ) ||
+			static_cast<uint32_t>( sidecarLength ) > XASH_JPHYS_MAX_FILE_BYTES )
+		{
+			FREE_FILE( sidecarBytes );
+			ALERT( at_console, "[Jolt physbox] Ignoring invalid collision cache %s.\n", path );
+			return false;
+		}
+
+		std::vector<unsigned char> candidate(
+			sidecarBytes, sidecarBytes + static_cast<size_t>( sidecarLength ) );
+		FREE_FILE( sidecarBytes );
+		if( !XASH_Jphys_Validate(
+			candidate.data(), candidate.size(), bspLength, bspCRC ) )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Ignoring stale/incompatible collision cache %s.\n",
+				path
+			);
+			return false;
+		}
+
+		g_jphysSidecarData.swap( candidate );
+		ALERT(
+			at_console,
+			"[Jolt physbox] Loaded collision data %s (%d bytes; BSP CRC 0x%08x).\n",
+			path, sidecarLength, bspCRC
+		);
+		return true;
+	}
+
 	static bool NPCPhysics_LoadJphysSidecar()
 	{
 		if( !g_jphysSidecarData.empty() )
@@ -2151,15 +2195,17 @@ namespace
 				( c >= '0' && c <= '9' ) ||
 				c == '_' || c == '-' ) )
 			{
-				ALERT( at_console, "[Jolt physbox] Refusing unsafe map name for sidecar lookup.\n" );
+				ALERT( at_console, "[Jolt physbox] Refusing unsafe map name for collision cache.\n" );
 				return false;
 			}
 		}
 
 		char bspPath[96];
 		char sidecarPath[96];
+		char cachePath[112];
 		snprintf( bspPath, sizeof( bspPath ), "maps/%s.bsp", mapName.c_str() );
 		snprintf( sidecarPath, sizeof( sidecarPath ), "maps/%s.jphys", mapName.c_str() );
+		snprintf( cachePath, sizeof( cachePath ), "cache/maps/%s.jphys", mapName.c_str() );
 
 		int bspLength = 0;
 		byte *bspBytes = LOAD_FILE_FOR_ME( bspPath, &bspLength );
@@ -2170,53 +2216,57 @@ namespace
 				FREE_FILE( bspBytes );
 			ALERT(
 				at_console,
-				"[Jolt physbox] Could not read %s; bake the map with xash_jphys_baker first.\n",
+				"[Jolt physbox] Could not read %s; automatic collision generation is unavailable.\n",
 				bspPath
 			);
 			return false;
 		}
+
+		const uint32_t bspByteSize = static_cast<uint32_t>( bspLength );
 		const uint32_t bspCRC = XASH_Jphys_CRC32(
 			bspBytes, static_cast<size_t>( bspLength ) );
-		FREE_FILE( bspBytes );
 
-		int sidecarLength = 0;
-		byte *sidecarBytes = LOAD_FILE_FOR_ME( sidecarPath, &sidecarLength );
-		if( !sidecarBytes || sidecarLength < static_cast<int>( XASH_JPHYS_HEADER_SIZE ) ||
-			static_cast<uint32_t>( sidecarLength ) > XASH_JPHYS_MAX_FILE_BYTES )
+		/* Prefer packaged data, then reuse the writable cache. */
+		if( NPCPhysics_TryLoadJphysFile( sidecarPath, bspByteSize, bspCRC ) ||
+			NPCPhysics_TryLoadJphysFile( cachePath, bspByteSize, bspCRC ) )
 		{
-			if( sidecarBytes )
-				FREE_FILE( sidecarBytes );
+			FREE_FILE( bspBytes );
+			return true;
+		}
+
+		std::vector<unsigned char> generatedData;
+		std::string diagnostic;
+		const bool generated = XASH_Jphys_BuildFromBSP(
+			bspBytes, static_cast<size_t>( bspLength ), generatedData, diagnostic );
+		FREE_FILE( bspBytes );
+		if( !generated ||
+			!XASH_Jphys_Validate(
+				generatedData.data(), generatedData.size(), bspByteSize, bspCRC ) )
+		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Missing or invalid %s; generate it with xash_jphys_baker.\n",
-				sidecarPath
+				"[Jolt physbox] Automatic BSP collision generation failed; dynamic brush physics will fall back.\n%s",
+				diagnostic.empty() ? "No builder diagnostic was returned.\n" : diagnostic.c_str()
 			);
 			return false;
 		}
 
-		g_jphysSidecarData.assign(
-			sidecarBytes, sidecarBytes + static_cast<size_t>( sidecarLength ) );
-		FREE_FILE( sidecarBytes );
-
-		if( !XASH_Jphys_Validate(
-			g_jphysSidecarData.data(),
-			g_jphysSidecarData.size(),
-			static_cast<uint32_t>( bspLength ),
-			bspCRC ) )
+		g_jphysSidecarData.swap( generatedData );
+		bool cached = false;
+		if( g_serverPhysicsAPI && g_serverPhysicsAPI->pfnSaveFile &&
+			g_jphysSidecarData.size() <= 0x7FFFFFFFu )
 		{
-			g_jphysSidecarData.clear();
-			ALERT(
-				at_console,
-				"[Jolt physbox] %s does not match the active BSP (size/CRC or format mismatch). Re-bake this map.\n",
-				sidecarPath
-			);
-			return false;
+			cached = g_serverPhysicsAPI->pfnSaveFile(
+				cachePath,
+				g_jphysSidecarData.data(),
+				static_cast<int>( g_jphysSidecarData.size() ) ) != 0;
 		}
 
 		ALERT(
 			at_console,
-			"[Jolt physbox] Loaded prebuilt collision sidecar %s (%d bytes; BSP CRC 0x%08x).\n",
-			sidecarPath, sidecarLength, bspCRC
+			"[Jolt physbox] Generated collision data from BSP30 (%u bytes, BSP CRC 0x%08x); persistent cache %s at %s.\n",
+			static_cast<unsigned int>( g_jphysSidecarData.size() ),
+			bspCRC, cached ? "written" : "unavailable", cachePath
 		);
 		return true;
 	}

@@ -1,9 +1,9 @@
 /*
- * Offline Jolt collision sidecar format for GoldSrc inline brush models.
+ * Versioned Jolt collision cache format for GoldSrc inline brush models.
  *
- * The .jphys file is generated from a compiled BSP before the map is shipped.
- * Runtime code consumes convex point sets and their polygon boundaries; it
- * never walks the BSP tree or reconstructs brush geometry during entity spawn.
+ * The .jphys file is derived from a compiled BSP. It can be prebuilt for
+ * distribution or generated transparently by server/client DLLs from the
+ * active BSP using common/xash_jphys_builder.cpp.
  */
 #pragma once
 
@@ -12,7 +12,8 @@
 #include <string.h>
 #include <math.h>
 
-#define XASH_JPHYS_VERSION 2u
+/* Bump when the on-disk layout or convex decomposition semantics change. */
+#define XASH_JPHYS_VERSION 3u
 #define XASH_JPHYS_HEADER_SIZE 24u
 #define XASH_JPHYS_MODEL_HEADER_SIZE 56u
 #define XASH_JPHYS_PIECE_HEADER_SIZE 8u
@@ -72,7 +73,7 @@ static inline uint32_t XASH_Jphys_CRC32( const void *data, size_t length )
  * Piece:  point count, face count, point xyz records, then face records.
  * Face:   vertex count, normal xyz, plane distance, point-index array.
  *
- * The BSP size + CRC bind the sidecar to the exact map that was baked.
+ * The BSP size + CRC bind the sidecar to the exact map used to build it.
  */
 static inline int XASH_Jphys_Validate(
 	const unsigned char *data,
@@ -80,7 +81,7 @@ static inline int XASH_Jphys_Validate(
 	uint32_t expectedBspSize,
 	uint32_t expectedBspCRC )
 {
-	static const unsigned char magic[8] = { 'X', 'J', 'P', 'H', 'Y', 'S', '2', 0 };
+	static const unsigned char magic[8] = { 'X', 'J', 'P', 'H', 'Y', 'S', '3', 0 };
 	unsigned char seen[XASH_JPHYS_MAX_MODELS];
 	uint32_t modelCount;
 	size_t cursor;
