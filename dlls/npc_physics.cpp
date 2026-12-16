@@ -3104,69 +3104,101 @@ namespace
 		const NPCPhysicsSingleBodyFilter bodyFilter( prop.bodyID );
 		const NarrowPhaseQuery &query = g_npcPhysics.system->GetNarrowPhaseQuery();
 
-		// PMove can begin the next frame with a very small overlap at a
-		// supporting surface. Do not convert that normal contact into a
-		// permanent startsolid/allsolid result: move the temporary sweep
-		// origin just outside shallow contacts and then perform the sweep.
-		// Deep penetrations retain GoldSrc startsolid/allsolid semantics.
+		// GoldSrc PMove deliberately traces the player hull down to stay
+		// grounded. Its next horizontal move (and stationary endpoint re-test)
+		// can start a few units inside a Jolt physbox. Treat a shallow upward
+		// support overlap as ground, not as a startsolid/allsolid player trap.
 		CollideShapeSettings overlapSettings;
 		overlapSettings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
-		AnyHitCollisionCollector<CollideShapeCollector> startOverlap;
+		AllHitCollisionCollector<CollideShapeCollector> startOverlap;
 		const RVec3 startBaseOffset = startTransform.GetTranslation();
 		query.CollideShape(
-			movingShape.GetPtr(),
-			Vec3::sReplicate( 1.0f ),
-			startTransform,
-			overlapSettings,
-			startBaseOffset,
-			startOverlap,
-			BroadPhaseLayerFilter(),
-			ObjectLayerFilter(),
-			bodyFilter
+			movingShape.GetPtr(), Vec3::sReplicate( 1.0f ),
+			startTransform, overlapSettings, startBaseOffset,
+			startOverlap, BroadPhaseLayerFilter(), ObjectLayerFilter(), bodyFilter
 		);
 
 		RVec3 castStartCenter = startCenter;
-		if( startOverlap.HadHit() && startOverlap.mHit.mPenetrationDepth > 0.001f )
+		const CollideShapeResult *deepestOverlap = NULL;
+		const CollideShapeResult *supportOverlap = NULL;
+		float deepestDepth = 0.0f;
+		float supportDepth = 0.0f;
+		Vec3 supportNormal = Vec3::sZero();
+		for( size_t i = 0; i < startOverlap.mHits.size(); ++i )
 		{
-			const float penetrationDepth = startOverlap.mHit.mPenetrationDepth;
-			if( penetrationDepth <= 1.0f )
+			const CollideShapeResult &hit = startOverlap.mHits[i];
+			if( hit.mPenetrationDepth <= 0.001f )
+				continue;
+			if( hit.mPenetrationDepth > deepestDepth )
 			{
-				const Vec3 contactNormal = NPCPhysics_TraceContactNormal(
-					startOverlap.mHit.mPenetrationAxis, displacement );
-				const float correctionDistance = penetrationDepth + 0.02f;
-				castStartCenter = RVec3(
-					startCenter.GetX() + contactNormal.GetX() * correctionDistance,
-					startCenter.GetY() + contactNormal.GetY() * correctionDistance,
-					startCenter.GetZ() + contactNormal.GetZ() * correctionDistance
-				);
+				deepestDepth = hit.mPenetrationDepth;
+				deepestOverlap = &hit;
 			}
-			else
+			const Vec3 normal = NPCPhysics_TraceContactNormal(
+				hit.mPenetrationAxis, displacement );
+			if( normal.GetZ() > 0.70f && hit.mPenetrationDepth > supportDepth )
+			{
+				supportDepth = hit.mPenetrationDepth;
+				supportOverlap = &hit;
+				supportNormal = normal;
+			}
+		}
+
+		const bool shallowSupport = supportOverlap && supportDepth <= 4.0f &&
+			( !deepestOverlap || deepestDepth <= supportDepth + 0.001f );
+		if( shallowSupport )
+		{
+			const Vec3 contactPoint(
+				float( startBaseOffset.GetX() ) + supportOverlap->mContactPointOn2.GetX(),
+				float( startBaseOffset.GetY() ) + supportOverlap->mContactPointOn2.GetY(),
+				float( startBaseOffset.GetZ() ) + supportOverlap->mContactPointOn2.GetZ() );
+			if( displacement.GetZ() < -0.001f )
+			{
+				// A downward support probe should hit the top at fraction zero,
+				// but must not report the player as trapped in an allsolid volume.
+				trace.hit = true;
+				trace.startSolid = true;
+				trace.allSolid = false;
+				trace.fraction = 0.0f;
+				trace.endPosition = Vec3( start[0], start[1], start[2] );
+				trace.planeNormal = supportNormal;
+				trace.planeDistance = supportNormal.Dot( contactPoint );
+				trace.contactPoint = contactPoint;
+				return true;
+			}
+			// For horizontal, upward and stationary re-tests, move only the
+			// temporary sweep origin beyond the support plane. Keep the trace
+			// end position measured from the original GoldSrc start.
+			const float correction = supportDepth + 0.02f;
+			castStartCenter = RVec3(
+				startCenter.GetX() + supportNormal.GetX() * correction,
+				startCenter.GetY() + supportNormal.GetY() * correction,
+				startCenter.GetZ() + supportNormal.GetZ() * correction
+			);
+		}
+		else if( deepestOverlap )
+		{
+			const Vec3 normal = NPCPhysics_TraceContactNormal(
+				deepestOverlap->mPenetrationAxis, displacement );
+			const Vec3 contactPoint(
+				float( startBaseOffset.GetX() ) + deepestOverlap->mContactPointOn2.GetX(),
+				float( startBaseOffset.GetY() ) + deepestOverlap->mContactPointOn2.GetY(),
+				float( startBaseOffset.GetZ() ) + deepestOverlap->mContactPointOn2.GetZ() );
+			if( deepestDepth > 1.0f )
 			{
 				trace.startSolid = true;
 				trace.fraction = 1.0f;
 				trace.endPosition = Vec3( end[0], end[1], end[2] );
-				trace.planeNormal = NPCPhysics_TraceContactNormal(
-					startOverlap.mHit.mPenetrationAxis, displacement );
-
-				const Vec3 contactPoint(
-					float( startBaseOffset.GetX() ) + startOverlap.mHit.mContactPointOn2.GetX(),
-					float( startBaseOffset.GetY() ) + startOverlap.mHit.mContactPointOn2.GetY(),
-					float( startBaseOffset.GetZ() ) + startOverlap.mHit.mContactPointOn2.GetZ() );
-				trace.planeDistance = trace.planeNormal.Dot( contactPoint );
+				trace.planeNormal = normal;
+				trace.planeDistance = normal.Dot( contactPoint );
 				trace.contactPoint = contactPoint;
 
 				AnyHitCollisionCollector<CollideShapeCollector> endOverlap;
 				const RVec3 endBaseOffset = endTransform.GetTranslation();
 				query.CollideShape(
-					movingShape.GetPtr(),
-					Vec3::sReplicate( 1.0f ),
-					endTransform,
-					overlapSettings,
-					endBaseOffset,
-					endOverlap,
-					BroadPhaseLayerFilter(),
-					ObjectLayerFilter(),
-					bodyFilter
+					movingShape.GetPtr(), Vec3::sReplicate( 1.0f ),
+					endTransform, overlapSettings, endBaseOffset,
+					endOverlap, BroadPhaseLayerFilter(), ObjectLayerFilter(), bodyFilter
 				);
 				trace.allSolid = endOverlap.HadHit() &&
 					endOverlap.mHit.mPenetrationDepth > 0.001f;
@@ -3178,6 +3210,12 @@ namespace
 				}
 				return true;
 			}
+			const float correction = deepestDepth + 0.02f;
+			castStartCenter = RVec3(
+				startCenter.GetX() + normal.GetX() * correction,
+				startCenter.GetY() + normal.GetY() * correction,
+				startCenter.GetZ() + normal.GetZ() * correction
+			);
 		}
 
 		const RMat44 castStartTransform =
@@ -6674,8 +6712,7 @@ namespace
 			}
 		}
 
-		g_npcPhysics.system->GetBodyInterface().ActivateBody(
-			grab.bodyID, EActivation::Activate );
+		g_npcPhysics.system->GetBodyInterface().ActivateBody( grab.bodyID );
 		return true;
 	}
 
@@ -7019,8 +7056,11 @@ namespace
 				grab.contactAmount = (std::max)(
 					targetContactAmount, grab.contactAmount - contactAmountStep );
 
-			Quat rotationError =
-				grab.targetRotation * bodyInterface.GetRotation( grab.bodyID ).Conjugated();
+			const Quat currentRotation = bodyInterface.GetRotation( grab.bodyID );
+			// Source QuaternionDiff is current^-1 * target in object-local
+			// angular coordinates. Convert Jolt's world angular velocity into
+			// that frame, update it, then transform it back.
+			Quat rotationError = currentRotation.Conjugated() * grab.targetRotation;
 			if( rotationError.GetW() < 0.0f )
 				rotationError = Quat(
 					-rotationError.GetX(), -rotationError.GetY(),
@@ -7028,7 +7068,8 @@ namespace
 			Vec3 rotationAxis;
 			float rotationAngle = 0.0f;
 			rotationError.GetAxisAngle( rotationAxis, rotationAngle );
-			Vec3 angularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
+			Vec3 worldAngularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
+			Vec3 angularVelocity = currentRotation.Conjugated() * worldAngularVelocity;
 			Vec3 angularCorrection = rotationAxis * ( rotationAngle * scaleDelta );
 			const float maximumAngularSpeed =
 				62.8318531f * grab.contactAmount * grab.contactAmount * grab.contactAmount;
@@ -7046,6 +7087,7 @@ namespace
 			if( angularDampingSpeed > 62.8318531f )
 				angularDamping *= 62.8318531f / angularDampingSpeed;
 			angularVelocity += angularCorrection + angularDamping;
+			worldAngularVelocity = currentRotation * angularVelocity;
 
 			// PhysComputeSlideDirection projects the held body's velocity away
 			// from each static/heavier contact. Source deliberately leaves the
@@ -7058,7 +7100,7 @@ namespace
 			}
 
 			bodyInterface.SetLinearAndAngularVelocity(
-				grab.bodyID, linearVelocity, angularVelocity );
+				grab.bodyID, linearVelocity, worldAngularVelocity );
 
 		}
 	}
