@@ -403,7 +403,7 @@ namespace
 		Vec3 targetVelocity;
 		Vec3 maximumSpeed;
 		Vec3 lastImpulse;
-		Vec3 preContactVelocity;
+		Vec3 preContactControllerImpulse;
 		float secondsToArrival;
 		float nextPushDebugTime;
 		bool wasMoving;
@@ -428,7 +428,7 @@ namespace
 			  targetVelocity( 0.0f, 0.0f, 0.0f ),
 			  maximumSpeed( 0.0f, 0.0f, 0.0f ),
 			  lastImpulse( 0.0f, 0.0f, 0.0f ),
-			  preContactVelocity( 0.0f, 0.0f, 0.0f ),
+			  preContactControllerImpulse( 0.0f, 0.0f, 0.0f ),
 			  secondsToArrival( 0.0f ),
 			  nextPushDebugTime( 0.0f ),
 			  wasMoving( false ),
@@ -4081,23 +4081,28 @@ namespace
 				}
 			}
 
-			// Contact planes come from the last completed Jolt substep.
-			// Apply their unilateral speed limits now, before the next solver
-			// integration, so blocked movement does not accumulate one extra
-			// step of penetration or drift.
+			// Contact planes limit Source's controller impulse, not the
+			// player's complete movement velocity. PMove already supplies the
+			// baseline walk/run/jump velocity; clamping nextWorldVelocity here
+			// would cap the player at the prop push-speed limit (or zero against
+			// immovable geometry), producing the sluggish movement regression.
+			// Project only the controller's added correction onto the feasible
+			// multi-plane contact region, then retain the full PMove velocity.
 			Vec3 contactVelocityChange = Vec3::sZero();
-			if( !collider.contactPlanes.empty() )
+			if( controllerUpdated && !collider.contactPlanes.empty() )
 			{
-				const Vec3 correctedVelocity =
+				const Vec3 correctedControllerImpulse =
 					NPCPhysics_ClampPlayerVelocityToContactPlanes(
-						nextWorldVelocity, collider.contactPlanes );
-				if( !std::isfinite( correctedVelocity.GetX() ) ||
-					!std::isfinite( correctedVelocity.GetY() ) ||
-					!std::isfinite( correctedVelocity.GetZ() ) )
+						controllerAcceleration, collider.contactPlanes );
+				if( !std::isfinite( correctedControllerImpulse.GetX() ) ||
+					!std::isfinite( correctedControllerImpulse.GetY() ) ||
+					!std::isfinite( correctedControllerImpulse.GetZ() ) )
 					continue;
 
-				contactVelocityChange = correctedVelocity - nextWorldVelocity;
-				nextWorldVelocity = correctedVelocity;
+				contactVelocityChange =
+					correctedControllerImpulse - controllerAcceleration;
+				controllerAcceleration = correctedControllerImpulse;
+				nextWorldVelocity += contactVelocityChange;
 			}
 
 			if( !std::isfinite( nextWorldVelocity.GetX() ) ||
@@ -4105,13 +4110,15 @@ namespace
 				!std::isfinite( nextWorldVelocity.GetZ() ) )
 				continue;
 
-			// Preserve the exact shadow velocity entering this Jolt substep.
-			// OnContactSolved is dispatched after the velocity solver, so the
-			// body velocity there already includes the reported contact impulse.
-			collider.preContactVelocity = nextWorldVelocity;
+			// Source's m_lastImpulse is the controller acceleration after its
+			// contact-plane clamp. OnContactSolved runs after Jolt's velocity
+			// solver, so keep this pre-solver impulse separate from body velocity
+			// and add the reported normal impulse exactly once in the callback.
+			collider.preContactControllerImpulse =
+				controllerUpdated ? controllerAcceleration : Vec3::sZero();
 
 			if( controllerUpdated || contactVelocityChange.LengthSq() > 1.0e-6f )
-				collider.lastImpulse = controllerAcceleration + contactVelocityChange;
+				collider.lastImpulse = controllerAcceleration;
 
 			if( ( nextWorldVelocity - currentWorldVelocity ).LengthSq() > 1.0e-6f )
 				bodyInterface.SetLinearVelocity( collider.bodyID, nextWorldVelocity );
@@ -6562,7 +6569,8 @@ namespace
 				// Jolt calls OnContactSolved after applying the solver impulses;
 				// its live body velocity would already contain this delta.
 				// Values use GoldSrc inches; do not divide by the fixed step.
-				const float pushSpeed = collider.preContactVelocity.Dot( normal );
+				const float pushSpeed =
+					collider.preContactControllerImpulse.Dot( normal );
 				const float contactVelocity = candidate.normalImpulse * candidate.playerInverseMass;
 				const float pushTotal = pushSpeed + contactVelocity;
 				if( !std::isfinite( pushTotal ) || pushTotal <= candidateLimit )
