@@ -6090,15 +6090,15 @@ namespace
 			Quat bodyRotation;
 			bodyInterface.GetPositionAndRotation( prop.bodyID, bodyPosition, bodyRotation );
 
-			/* Jolt stores body transforms at the compound's centre of mass,
-			 * while GoldSrc stores the model/entity origin. Convert back before
-			 * updating the edict and the client-visible collision bounds. */
-			const Vec3 worldCOMOffset =
-				bodyRotation * prop.collisionShape->GetCenterOfMass();
+			/*
+			 * GetPositionAndRotation returns Jolt's shape-origin transform.
+			 * It already matches GoldSrc's model/entity origin. Only
+			 * GetCenterOfMassPosition returns the shifted COM coordinate.
+			 */
 			const float origin[3] = {
-				static_cast<float>( bodyPosition.GetX() ) - worldCOMOffset.GetX(),
-				static_cast<float>( bodyPosition.GetY() ) - worldCOMOffset.GetY(),
-				static_cast<float>( bodyPosition.GetZ() ) - worldCOMOffset.GetZ()
+				static_cast<float>( bodyPosition.GetX() ),
+				static_cast<float>( bodyPosition.GetY() ),
+				static_cast<float>( bodyPosition.GetZ() )
 			};
 			const bool originChanged =
 				fabsf( prop.entity->v.origin[0] - origin[0] ) > 0.001f ||
@@ -7049,7 +7049,8 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 	if( !bodyInterface.IsAdded( prop.bodyID ) )
 		return FALSE;
 
-	const RVec3 bodyPosition = bodyInterface.GetPosition( prop.bodyID );
+	/* Impulse torque is measured around the true world-space COM. */
+	const RVec3 bodyPosition = bodyInterface.GetCenterOfMassPosition( prop.bodyID );
 	Vec3 leverArm(
 		requestedPoint.GetX() - float( bodyPosition.GetX() ),
 		requestedPoint.GetY() - float( bodyPosition.GetY() ),
@@ -7159,14 +7160,14 @@ int NPCPhysics_CreateDynamicProp(
 		ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
 	const Quat rotation = NPCPhysics_AnglesToQuaternion( ::Vector(
 		ent->v.angles[0], ent->v.angles[1], ent->v.angles[2] ) );
-	const Vec3 worldCOMOffset = rotation * shape->GetCenterOfMass();
-
+	/*
+	 * BodyCreationSettings::mPosition is the shape/model origin, not
+	 * its center of mass. Jolt applies the shape COM internally. Adding
+	 * the COM offset here would translate the collision geometry twice.
+	 */
 	BodyCreationSettings bodySettings(
 		shape.GetPtr(),
-		RVec3(
-			origin[0] + worldCOMOffset.GetX(),
-			origin[1] + worldCOMOffset.GetY(),
-			origin[2] + worldCOMOffset.GetZ() ),
+		RVec3( origin[0], origin[1], origin[2] ),
 		rotation,
 		EMotionType::Dynamic,
 		DYNAMIC_PROP_OBJECT_LAYER
