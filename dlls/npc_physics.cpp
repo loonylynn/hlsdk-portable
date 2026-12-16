@@ -10,6 +10,7 @@
 #include "eiface.h"
 #include "enginecallback.h"
 #include "xash_physint.h"
+#include "xash_jphys.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -268,6 +269,7 @@ namespace
 	{
 		int modelIndex;
 		Ref<Shape> shape;
+		Vec3 centerOfMass;
 	};
 
 	struct NPCPhysicsBrushCollider
@@ -1313,7 +1315,8 @@ namespace
 	static xash_server_physics_api_s *g_serverPhysicsAPI = NULL;
 	static xash_world_collision_mesh_api_s *g_worldCollisionMeshAPI = NULL;
 	static xash_brush_collision_mesh_api_s *g_brushCollisionMeshAPI = NULL;
-	static xash_brush_bsp_collision_api_s *g_brushBSPCollisionAPI = NULL;
+	static std::vector<unsigned char> g_jphysSidecarData;
+	static bool g_jphysSidecarLoadAttempted = false;
 	static std::vector<NPCPhysicsBrushModelShape> g_brushModelShapes;
 	static std::vector<NPCPhysicsBSPBrushModelShape> g_dynamicPropModelShapes;
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
@@ -2108,253 +2111,113 @@ namespace
 	}
 
 
-	struct NPCPhysicsBSPHalfSpace
+	static bool NPCPhysics_LoadJphysSidecar()
 	{
-		double normal[3];
-		double dist;
-	};
-
-	struct NPCPhysicsBSPBuildContext
-	{
-		const xash_brush_bsp_collision_info_s &info;
-		const std::vector<xash_brush_bsp_plane_s> &planes;
-		const std::vector<xash_brush_bsp_clipnode_s> &nodes;
-		StaticCompoundShapeSettings &compound;
-		std::vector<NPCPhysicsBSPHalfSpace> constraints;
-		uint32_t visitedNodes;
-		uint32_t convexPieces;
-		uint64_t intersectionTests;
-		uint64_t validationTests;
-
-		static constexpr uint32_t MAX_DEPTH = 128;
-		static constexpr uint32_t MAX_VISITED_NODES = 100000;
-		static constexpr uint32_t MAX_CONVEX_PIECES = 512;
-		static constexpr uint64_t MAX_INTERSECTION_TESTS = 4000000;
-		static constexpr uint64_t MAX_VALIDATION_TESTS = 100000000;
-
-		NPCPhysicsBSPBuildContext(
-			const xash_brush_bsp_collision_info_s &inInfo,
-			const std::vector<xash_brush_bsp_plane_s> &inPlanes,
-			const std::vector<xash_brush_bsp_clipnode_s> &inNodes,
-			StaticCompoundShapeSettings &inCompound )
-			: info( inInfo ),
-			  planes( inPlanes ),
-			  nodes( inNodes ),
-			  compound( inCompound ),
-			  visitedNodes( 0 ),
-			  convexPieces( 0 ),
-			  intersectionTests( 0 ),
-			  validationTests( 0 )
-		{
-			const double minimum[3] = {
-				double( info.mins[0] ), double( info.mins[1] ), double( info.mins[2] )
-			};
-			const double maximum[3] = {
-				double( info.maxs[0] ), double( info.maxs[1] ), double( info.maxs[2] )
-			};
-			for( int axis = 0; axis < 3; ++axis )
-			{
-				NPCPhysicsBSPHalfSpace upper = { { 0.0, 0.0, 0.0 }, maximum[axis] };
-				NPCPhysicsBSPHalfSpace lower = { { 0.0, 0.0, 0.0 }, -minimum[axis] };
-				upper.normal[axis] = 1.0;
-				lower.normal[axis] = -1.0;
-				constraints.push_back( upper );
-				constraints.push_back( lower );
-			}
-		}
-
-		bool BuildSolidLeaf()
-		{
-			const size_t planeCount = constraints.size();
-			if( planeCount < 6 || planeCount > MAX_DEPTH + 6 )
-				return false;
-
-			std::vector<Vec3> points;
-			points.reserve( planeCount * 2 );
-
-			for( size_t i = 0; i + 2 < planeCount; ++i )
-			{
-				for( size_t j = i + 1; j + 1 < planeCount; ++j )
-				{
-					for( size_t k = j + 1; k < planeCount; ++k )
-					{
-						if( ++intersectionTests > MAX_INTERSECTION_TESTS )
-							return false;
-
-						const NPCPhysicsBSPHalfSpace &a = constraints[i];
-						const NPCPhysicsBSPHalfSpace &b = constraints[j];
-						const NPCPhysicsBSPHalfSpace &c = constraints[k];
-
-						const double crossBC[3] = {
-							b.normal[1] * c.normal[2] - b.normal[2] * c.normal[1],
-							b.normal[2] * c.normal[0] - b.normal[0] * c.normal[2],
-							b.normal[0] * c.normal[1] - b.normal[1] * c.normal[0]
-						};
-						const double crossCA[3] = {
-							c.normal[1] * a.normal[2] - c.normal[2] * a.normal[1],
-							c.normal[2] * a.normal[0] - c.normal[0] * a.normal[2],
-							c.normal[0] * a.normal[1] - c.normal[1] * a.normal[0]
-						};
-						const double crossAB[3] = {
-							a.normal[1] * b.normal[2] - a.normal[2] * b.normal[1],
-							a.normal[2] * b.normal[0] - a.normal[0] * b.normal[2],
-							a.normal[0] * b.normal[1] - a.normal[1] * b.normal[0]
-						};
-						const double determinant =
-							a.normal[0] * crossBC[0] +
-							a.normal[1] * crossBC[1] +
-							a.normal[2] * crossBC[2];
-						if( fabs( determinant ) < 1.0e-8 )
-							continue;
-
-						const double inverseDeterminant = 1.0 / determinant;
-						const double point[3] = {
-							( a.dist * crossBC[0] + b.dist * crossCA[0] + c.dist * crossAB[0] ) * inverseDeterminant,
-							( a.dist * crossBC[1] + b.dist * crossCA[1] + c.dist * crossAB[1] ) * inverseDeterminant,
-							( a.dist * crossBC[2] + b.dist * crossCA[2] + c.dist * crossAB[2] ) * inverseDeterminant
-						};
-						if( !std::isfinite( point[0] ) || !std::isfinite( point[1] ) ||
-							!std::isfinite( point[2] ) )
-							continue;
-
-						bool inside = true;
-						for( size_t p = 0; p < planeCount; ++p )
-						{
-							if( ++validationTests > MAX_VALIDATION_TESTS )
-								return false;
-							const NPCPhysicsBSPHalfSpace &halfSpace = constraints[p];
-							const double distance =
-								halfSpace.normal[0] * point[0] +
-								halfSpace.normal[1] * point[1] +
-								halfSpace.normal[2] * point[2];
-							if( distance > halfSpace.dist + 0.025 )
-							{
-								inside = false;
-								break;
-							}
-						}
-						if( !inside )
-							continue;
-
-						const Vec3 candidate(
-							float( point[0] ), float( point[1] ), float( point[2] ) );
-						bool duplicate = false;
-						for( size_t p = 0; p < points.size(); ++p )
-						{
-							if(( points[p] - candidate ).LengthSq() < 0.0004f )
-							{
-								duplicate = true;
-								break;
-							}
-						}
-						if( !duplicate )
-							points.push_back( candidate );
-					}
-				}
-			}
-
-			if( points.size() < 4 )
-				return true; // Empty or zero-volume BSP leaf inside the model bounds.
-
-			if( points.size() > 256u )
-				return false; // Jolt ConvexHullShape has a hard 256-point input limit.
-
-			// Reject a coplanar or otherwise zero-volume cell before asking
-			// Jolt to build its convex hull.
-			const Vec3 base = points[0];
-			Vec3 longestDirection = Vec3::sZero();
-			float longestLengthSq = 0.0f;
-			for( size_t i = 1; i < points.size(); ++i )
-			{
-				const Vec3 direction = points[i] - base;
-				const float lengthSq = direction.LengthSq();
-				if( lengthSq > longestLengthSq )
-				{
-					longestLengthSq = lengthSq;
-					longestDirection = direction;
-				}
-			}
-			if( longestLengthSq <= 1.0e-8f )
-				return true;
-
-			Vec3 widestCross = Vec3::sZero();
-			float widestAreaSq = 0.0f;
-			for( size_t i = 1; i < points.size(); ++i )
-			{
-				const Vec3 area = longestDirection.Cross( points[i] - base );
-				const float areaSq = area.LengthSq();
-				if( areaSq > widestAreaSq )
-				{
-					widestAreaSq = areaSq;
-					widestCross = area;
-				}
-			}
-			if( widestAreaSq <= 1.0e-8f )
-				return true;
-
-			float maximumVolumeSix = 0.0f;
-			for( size_t i = 1; i < points.size(); ++i )
-				maximumVolumeSix = (std::max)(
-					maximumVolumeSix, fabsf( widestCross.Dot( points[i] - base ) ) );
-			if( maximumVolumeSix <= 1.0e-4f )
-				return true;
-
-			ConvexHullShapeSettings hullSettings(
-				points.data(), static_cast<int>( points.size() ), 0.01f );
-			Shape::ShapeResult hullResult = hullSettings.Create();
-			if( !hullResult.IsValid() || !hullResult.Get() )
-				return false;
-
-			const float volume = hullResult.Get()->GetVolume();
-			if( !std::isfinite( volume ) || volume <= 0.0001f )
-				return false;
-
-			if( convexPieces >= MAX_CONVEX_PIECES )
-				return false;
-
-			compound.AddShape(
-				Vec3::sZero(), Quat::sIdentity(), hullResult.GetPtr() );
-			++convexPieces;
+		if( !g_jphysSidecarData.empty() )
 			return true;
-		}
+		if( g_jphysSidecarLoadAttempted )
+			return false;
+		g_jphysSidecarLoadAttempted = true;
 
-		bool Traverse( int32_t nodeIndex, uint32_t depth )
+		if( !gpGlobals || !g_engfuncs.pfnLoadFileForMe || !g_engfuncs.pfnFreeFile )
 		{
-			if( ++visitedNodes > MAX_VISITED_NODES || depth > MAX_DEPTH )
-				return false;
-
-			if( nodeIndex < 0 )
-				return nodeIndex != info.solidContents || BuildSolidLeaf();
-
-			if( static_cast<size_t>( nodeIndex ) >= nodes.size() )
-				return false;
-
-			const xash_brush_bsp_clipnode_s &node = nodes[static_cast<size_t>( nodeIndex )];
-			if( node.planenum < 0 || static_cast<size_t>( node.planenum ) >= planes.size() )
-				return false;
-
-			const xash_brush_bsp_plane_s &plane = planes[static_cast<size_t>( node.planenum )];
-			NPCPhysicsBSPHalfSpace front = {
-				{ -double( plane.normal[0] ), -double( plane.normal[1] ), -double( plane.normal[2] ) },
-				-double( plane.dist )
-			};
-			const size_t previousSize = constraints.size();
-			constraints.push_back( front );
-			const bool frontOK = Traverse( node.children[0], depth + 1 );
-			constraints.resize( previousSize );
-			if( !frontOK )
-				return false;
-
-			NPCPhysicsBSPHalfSpace back = {
-				{ double( plane.normal[0] ), double( plane.normal[1] ), double( plane.normal[2] ) },
-				double( plane.dist )
-			};
-			constraints.push_back( back );
-			const bool backOK = Traverse( node.children[1], depth + 1 );
-			constraints.resize( previousSize );
-			return backOK;
+			ALERT( at_console, "[Jolt physbox] Map-file loading callbacks are unavailable.\n" );
+			return false;
 		}
-	};
+
+		const char *mapNameText = STRING( gpGlobals->mapname );
+		if( !mapNameText || !mapNameText[0] )
+		{
+			ALERT( at_console, "[Jolt physbox] Current map name is unavailable.\n" );
+			return false;
+		}
+
+		std::string mapName( mapNameText );
+		const size_t separator = mapName.find_last_of( "/\\" );
+		if( separator != std::string::npos )
+			mapName = mapName.substr( separator + 1 );
+		const size_t extension = mapName.find_last_of( '.' );
+		if( extension != std::string::npos )
+			mapName.resize( extension );
+		if( mapName.empty() || mapName.size() >= 64 )
+			return false;
+		for( size_t i = 0; i < mapName.size(); ++i )
+		{
+			const unsigned char c = static_cast<unsigned char>( mapName[i] );
+			if( !( ( c >= 'a' && c <= 'z' ) ||
+				( c >= 'A' && c <= 'Z' ) ||
+				( c >= '0' && c <= '9' ) ||
+				c == '_' || c == '-' ) )
+			{
+				ALERT( at_console, "[Jolt physbox] Refusing unsafe map name for sidecar lookup.\n" );
+				return false;
+			}
+		}
+
+		char bspPath[96];
+		char sidecarPath[96];
+		snprintf( bspPath, sizeof( bspPath ), "maps/%s.bsp", mapName.c_str() );
+		snprintf( sidecarPath, sizeof( sidecarPath ), "maps/%s.jphys", mapName.c_str() );
+
+		int bspLength = 0;
+		byte *bspBytes = LOAD_FILE_FOR_ME( bspPath, &bspLength );
+		if( !bspBytes || bspLength <= 0 ||
+			static_cast<uint64_t>( bspLength ) > 0xFFFFFFFFu )
+		{
+			if( bspBytes )
+				FREE_FILE( bspBytes );
+			ALERT(
+				at_console,
+				"[Jolt physbox] Could not read %s; bake the map with xash_jphys_baker first.\n",
+				bspPath
+			);
+			return false;
+		}
+		const uint32_t bspCRC = XASH_Jphys_CRC32(
+			bspBytes, static_cast<size_t>( bspLength ) );
+		FREE_FILE( bspBytes );
+
+		int sidecarLength = 0;
+		byte *sidecarBytes = LOAD_FILE_FOR_ME( sidecarPath, &sidecarLength );
+		if( !sidecarBytes || sidecarLength < static_cast<int>( XASH_JPHYS_HEADER_SIZE ) ||
+			static_cast<uint32_t>( sidecarLength ) > XASH_JPHYS_MAX_FILE_BYTES )
+		{
+			if( sidecarBytes )
+				FREE_FILE( sidecarBytes );
+			ALERT(
+				at_console,
+				"[Jolt physbox] Missing or invalid %s; generate it with xash_jphys_baker.\n",
+				sidecarPath
+			);
+			return false;
+		}
+
+		g_jphysSidecarData.assign(
+			sidecarBytes, sidecarBytes + static_cast<size_t>( sidecarLength ) );
+		FREE_FILE( sidecarBytes );
+
+		if( !XASH_Jphys_Validate(
+			g_jphysSidecarData.data(),
+			g_jphysSidecarData.size(),
+			static_cast<uint32_t>( bspLength ),
+			bspCRC ) )
+		{
+			g_jphysSidecarData.clear();
+			ALERT(
+				at_console,
+				"[Jolt physbox] %s does not match the active BSP (size/CRC or format mismatch). Re-bake this map.\n",
+				sidecarPath
+			);
+			return false;
+		}
+
+		ALERT(
+			at_console,
+			"[Jolt physbox] Loaded prebuilt collision sidecar %s (%d bytes; BSP CRC 0x%08x).\n",
+			sidecarPath, sidecarLength, bspCRC
+		);
+		return true;
+	}
 
 	static Ref<Shape> NPCPhysics_GetDynamicPropShape( int modelIndex )
 	{
@@ -2362,81 +2225,79 @@ namespace
 			if( g_dynamicPropModelShapes[i].modelIndex == modelIndex )
 				return g_dynamicPropModelShapes[i].shape;
 
-		if( !g_brushBSPCollisionAPI ||
-			g_brushBSPCollisionAPI->version != XASH_BRUSH_BSP_COLLISION_API_VERSION ||
-			!g_brushBSPCollisionAPI->GetInfo ||
-			!g_brushBSPCollisionAPI->GetData )
+		if( modelIndex <= 0 || !NPCPhysics_LoadJphysSidecar() )
 			return Ref<Shape>();
 
-		xash_brush_bsp_collision_info_s info;
-		memset( &info, 0, sizeof( info ) );
-		if( !g_brushBSPCollisionAPI->GetInfo( modelIndex, &info ) ||
-			info.planeCount < 4 || info.planeCount > 100000u ||
-			info.nodeCount == 0 || info.nodeCount > 1000000u ||
-			info.rootNode < 0 || static_cast<uint32_t>( info.rootNode ) >= info.nodeCount ||
-			info.solidContents != CONTENTS_SOLID )
+		uint32_t pieceCount = 0;
+		const unsigned char *modelHeader = NULL;
+		const unsigned char *pieceData = XASH_Jphys_FindModel(
+			g_jphysSidecarData.data(),
+			g_jphysSidecarData.size(),
+			static_cast<uint32_t>( modelIndex ),
+			&pieceCount,
+			&modelHeader
+		);
+		if( !pieceData || !modelHeader || pieceCount == 0 ||
+			pieceCount > XASH_JPHYS_MAX_PIECES_PER_MODEL )
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Invalid BSP collision tree for model %d.\n",
+				"[Jolt physbox] Sidecar contains no valid convex collision for inline model *%d.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
 		}
 
-		for( int axis = 0; axis < 3; ++axis )
-		{
-			if( !std::isfinite( info.mins[axis] ) || !std::isfinite( info.maxs[axis] ) ||
-				!std::isfinite( info.originOffset[axis] ) ||
-				info.maxs[axis] <= info.mins[axis] ||
-				info.maxs[axis] - info.mins[axis] > 65536.0f )
-				return Ref<Shape>();
-		}
-
-		std::vector<xash_brush_bsp_plane_s> planes( info.planeCount );
-		std::vector<xash_brush_bsp_clipnode_s> nodes( info.nodeCount );
-		if( !g_brushBSPCollisionAPI->GetData(
-			modelIndex, planes.data(), info.planeCount, nodes.data(), info.nodeCount ) )
-			return Ref<Shape>();
-
-		const double originOffset[3] = {
-			double( info.originOffset[0] ),
-			double( info.originOffset[1] ),
-			double( info.originOffset[2] )
-		};
-		for( size_t i = 0; i < planes.size(); ++i )
-		{
-			xash_brush_bsp_plane_s &plane = planes[i];
-			if( !std::isfinite( plane.normal[0] ) || !std::isfinite( plane.normal[1] ) ||
-				!std::isfinite( plane.normal[2] ) || !std::isfinite( plane.dist ) )
-				return Ref<Shape>();
-			const double normalLengthSq =
-				double( plane.normal[0] ) * plane.normal[0] +
-				double( plane.normal[1] ) * plane.normal[1] +
-				double( plane.normal[2] ) * plane.normal[2];
-			if( normalLengthSq < 0.5 || normalLengthSq > 1.5 )
-				return Ref<Shape>();
-			plane.dist = float(
-				double( plane.dist ) -
-				double( plane.normal[0] ) * originOffset[0] -
-				double( plane.normal[1] ) * originOffset[1] -
-				double( plane.normal[2] ) * originOffset[2] );
-		}
-
 		StaticCompoundShapeSettings compoundSettings;
-		NPCPhysicsBSPBuildContext build(
-			info, planes, nodes, compoundSettings );
-		if( !build.Traverse( info.rootNode, 0 ) || build.convexPieces == 0 )
+		const unsigned char *cursor = pieceData;
+		for( uint32_t pieceIndex = 0; pieceIndex < pieceCount; ++pieceIndex )
 		{
-			ALERT(
-				at_console,
-				"[Jolt physbox] BSP convex decomposition failed for model %d (visited=%u pieces=%u intersections=%llu).\n",
-				modelIndex,
-				build.visitedNodes,
-				build.convexPieces,
-				static_cast<unsigned long long>( build.intersectionTests )
-			);
-			return Ref<Shape>();
+			const uint32_t pointCount = XASH_Jphys_ReadU32LE( cursor );
+			const uint32_t faceCount = XASH_Jphys_ReadU32LE( cursor + 4 );
+			cursor += XASH_JPHYS_PIECE_HEADER_SIZE;
+
+			std::vector<Vec3> points;
+			points.reserve( pointCount );
+			for( uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex )
+			{
+				points.emplace_back(
+					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 0 ),
+					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 4 ),
+					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 8 )
+				);
+			}
+			cursor += static_cast<size_t>( pointCount ) * 12u;
+
+			ConvexHullShapeSettings hullSettings(
+				points.data(), static_cast<int>( points.size() ), 0.01f );
+			Shape::ShapeResult hullResult = hullSettings.Create();
+			if( !hullResult.IsValid() || !hullResult.Get() ||
+				!std::isfinite( hullResult.Get()->GetVolume() ) ||
+				hullResult.Get()->GetVolume() <= 0.0001f )
+			{
+				ALERT(
+					at_console,
+					"[Jolt physbox] Jolt rejected baked convex %u/%u for model *%d.\n",
+					pieceIndex + 1, pieceCount, modelIndex
+				);
+				return Ref<Shape>();
+			}
+
+			/*
+			 * Jolt's convex shape retains its source-space COM offset. A
+			 * zero-position child preserves the baked vertices in model space;
+			 * StaticCompoundShape then computes and recentres the complete
+			 * disconnected/concave assembly around its weighted COM.
+			 */
+			compoundSettings.AddShape(
+				Vec3::sZero(), Quat::sIdentity(), hullResult.GetPtr() );
+
+			for( uint32_t faceIndex = 0; faceIndex < faceCount; ++faceIndex )
+			{
+				const uint32_t faceVertexCount = XASH_Jphys_ReadU32LE( cursor );
+				cursor += XASH_JPHYS_FACE_HEADER_SIZE +
+					static_cast<size_t>( faceVertexCount ) * 4u;
+			}
 		}
 
 		Shape::ShapeResult compoundResult = compoundSettings.Create();
@@ -2446,29 +2307,50 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Jolt could not create compound collision shape for model %d.\n",
+				"[Jolt physbox] Jolt could not create prebuilt compound for model *%d.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
 		}
 
+		const Vec3 centerOfMass = compoundResult.Get()->GetCenterOfMass();
+		if( !std::isfinite( centerOfMass.GetX() ) ||
+			!std::isfinite( centerOfMass.GetY() ) ||
+			!std::isfinite( centerOfMass.GetZ() ) )
+			return Ref<Shape>();
+
+		const Vec3 bakedCenterOfMass(
+			XASH_Jphys_ReadF32LE( modelHeader + 44 ),
+			XASH_Jphys_ReadF32LE( modelHeader + 48 ),
+			XASH_Jphys_ReadF32LE( modelHeader + 52 ) );
+		const float centerDifference = ( centerOfMass - bakedCenterOfMass ).Length();
+		if( !std::isfinite( centerDifference ) || centerDifference > 1.0f )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Baked COM mismatch for model *%d (Jolt %.2f %.2f %.2f; bake %.2f %.2f %.2f).\n",
+				modelIndex,
+				centerOfMass.GetX(), centerOfMass.GetY(), centerOfMass.GetZ(),
+				bakedCenterOfMass.GetX(), bakedCenterOfMass.GetY(), bakedCenterOfMass.GetZ()
+			);
+		}
+
 		NPCPhysicsBSPBrushModelShape cachedShape;
 		cachedShape.modelIndex = modelIndex;
 		cachedShape.shape = compoundResult.Get();
+		cachedShape.centerOfMass = centerOfMass;
 		g_dynamicPropModelShapes.push_back( cachedShape );
 
 		ALERT(
 			at_console,
-			"[Jolt physbox] Cached BSP compound model %d: %u planes, %u nodes, %u convex pieces, volume %.2f source-units^3.\n",
+			"[Jolt physbox] Loaded baked model *%d: %u convex pieces, volume %.2f, COM (%.2f %.2f %.2f).\n",
 			modelIndex,
-			info.planeCount,
-			info.nodeCount,
-			build.convexPieces,
-			cachedShape.shape->GetVolume()
+			pieceCount,
+			cachedShape.shape->GetVolume(),
+			centerOfMass.GetX(), centerOfMass.GetY(), centerOfMass.GetZ()
 		);
 		return cachedShape.shape;
 	}
-
 	static bool NPCPhysics_QuaternionsDiffer( const Quat &a, const Quat &b )
 	{
 		const float epsilon = 0.0001f;
@@ -7287,7 +7169,8 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 	g_serverPhysicsAPI = reinterpret_cast<xash_server_physics_api_s *>( serverAPI );
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
-	g_brushBSPCollisionAPI = NULL;
+	g_jphysSidecarData.clear();
+	g_jphysSidecarLoadAttempted = false;
 	g_brushCollisionUnavailableLogged = false;
 	g_brushCollisionStatusLogged = false;
 
@@ -7345,24 +7228,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 			ALERT( at_console, "[NPC physics] Brush mesh API lookup returned NULL.\n" );
 		}
 
-		void *brushBSPObject = g_serverPhysicsAPI->pfnGetNativeObject( "xash_brush_bsp_collision_v1" );
-		g_brushBSPCollisionAPI = reinterpret_cast<xash_brush_bsp_collision_api_s *>( brushBSPObject );
-		const bool bspVersionOK = g_brushBSPCollisionAPI &&
-			g_brushBSPCollisionAPI->version == XASH_BRUSH_BSP_COLLISION_API_VERSION;
-		const bool bspCallbacksOK = bspVersionOK &&
-			g_brushBSPCollisionAPI->GetInfo && g_brushBSPCollisionAPI->GetData;
-		ALERT(
-			at_console,
-			"[NPC physics] Brush BSP API lookup: ptr=%p version=%d expected=%d callbacks=%d/%d.\n",
-			brushBSPObject,
-			g_brushBSPCollisionAPI ? g_brushBSPCollisionAPI->version : -1,
-			XASH_BRUSH_BSP_COLLISION_API_VERSION,
-			g_brushBSPCollisionAPI && g_brushBSPCollisionAPI->GetInfo ? 1 : 0,
-			g_brushBSPCollisionAPI && g_brushBSPCollisionAPI->GetData ? 1 : 0
-		);
-		if( !bspCallbacksOK )
-			g_brushBSPCollisionAPI = NULL;
-	}
+BSP API init block	}
 	else
 	{
 		ALERT( at_console, "[NPC physics] Native-object bridge has no getter callback.\n" );
@@ -7399,6 +7265,8 @@ void NPCPhysics_ResetMap( void )
 	NPCPhysics_DestroyBrushColliders();
 	NPCPhysics_DestroyWorldCollider();
 	g_npcPhysics.contactListener.Clear();
+	g_jphysSidecarData.clear();
+	g_jphysSidecarLoadAttempted = false;
 	for( size_t i = 0; i < g_livePoses.size(); ++i )
 	{
 		g_livePoses[i].serialNumber = -1;
