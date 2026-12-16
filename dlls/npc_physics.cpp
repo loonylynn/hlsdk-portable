@@ -7926,7 +7926,11 @@ namespace
 				supportDirection,
 				supportOffset ) )
 			{
-				radial = targetRotation * supportOffset;
+				// Support points are expressed relative to the entity origin.
+				// Measure the carry radius from the same WorldSpaceCenter pivot
+				// that the target solver keeps in front of the player.
+				radial = targetRotation *
+					( supportOffset - grab.localCenterFromOrigin );
 			}
 			else
 			{
@@ -7940,7 +7944,8 @@ namespace
 					grab.localCenterFromOrigin.GetZ() +
 						( localDirection.GetZ() >= 0.0f ? grab.localHalfExtents.GetZ() : -grab.localHalfExtents.GetZ() )
 				);
-				radial = targetRotation * localSupport;
+				radial = targetRotation *
+					( localSupport - grab.localCenterFromOrigin );
 			}
 			const float propRadius = fabsf(
 				forward.x * radial.GetX() +
@@ -7951,9 +7956,8 @@ namespace
 				player->v.maxs[1] * player->v.maxs[1] );
 			const float radius = playerRadius + propRadius;
 
-			// CGrabController::UpdateObject uses distance = 24 + 2*radius.
-			// The brush-only trace shortens this only when the obstruction is
-			// inside the first half of that ray.
+			// Preserve Source's size-relative stand-off distance. The desired
+			// pose is then constrained by a sweep of the complete prop shape.
 			const float distance = 24.0f + radius * 2.0f;
 			const float carryDistance = distance - radius;
 			::Vector targetCenter = eye + forward * carryDistance;
@@ -7979,9 +7983,9 @@ namespace
 				targetCenter = nearest + playerToTarget;
 			}
 
-			// The entity origin, not its COM, is the pose controlled by
-			// Source's shadow controller. Include both Jolt's shape COM offset
-			// and the bounds centre to preserve that same geometric anchor.
+			// The entity origin, not its COM, is controlled by the shadow
+			// controller. Convert the desired world-space bounds centre back
+			// into the entity-origin pose using the captured local pivot.
 			const Vec3 targetOriginVector(
 				targetCenter.x, targetCenter.y, targetCenter.z );
 			const Vec3 desiredTargetOrigin =
@@ -9056,10 +9060,8 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		( playerYaw.Conjugated() * currentBodyRotation ).Normalized();
 	const Quat alignedRotation =
 		NPCPhysics_AlignCarryRotation( rotationInPlayerSpace );
-	// Jolt's bounds are COM-relative. Source stores WorldSpaceCenter relative
-	// to entity origin; the equivalent anchor is the COM offset plus the
-	// bounds centre. This lets the shadow controller drive the same origin
-	// transform that Source's ComputeShadowControlIVP measures.
+	// Capture a stable WorldSpaceCenter-equivalent pivot for this exact
+	// collision pose. The pivot remains object-local while the player moves.
 	if( !prop.collisionShape.GetPtr() )
 		return FALSE;
 	const AABox shapeBounds = prop.collisionShape->GetLocalBounds();
