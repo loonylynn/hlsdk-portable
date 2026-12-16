@@ -755,6 +755,7 @@ namespace
 		float frictionImpulse2;
 		float angularFrictionImpulse;
 		uint32_t numContactPoints;
+		bool isSimulatedPhysicsContact;
 
 		NPCPhysicsPendingPlayerControllerContact()
 			: playerEntityIndex( 0 ),
@@ -766,7 +767,8 @@ namespace
 			  frictionImpulse1( 0.0f ),
 			  frictionImpulse2( 0.0f ),
 			  angularFrictionImpulse( 0.0f ),
-			  numContactPoints( 0 )
+			  numContactPoints( 0 ),
+			  isSimulatedPhysicsContact( false )
 		{
 		}
 	};
@@ -1403,16 +1405,12 @@ namespace
 			const Body &playerBody = body1IsPlayer ? body1 : body2;
 			const Body &otherBody = body1IsPlayer ? body2 : body1;
 
-			// Source CPlayerController::IsInContact deliberately ignores static
-			// world/brush geometry and game-controlled collision proxies. Only
-			// real movable physics bodies should trigger player-shadow
-			// reconciliation; otherwise ordinary floor contact makes PMove
-			// follow the Jolt shadow and inherit its contact-friction response.
-			const ObjectLayer otherLayer = otherBody.GetObjectLayer();
-			if( playerBody.GetMotionType() == EMotionType::Dynamic &&
-				otherBody.GetMotionType() == EMotionType::Dynamic &&
-				( otherLayer == DYNAMIC_PROP_OBJECT_LAYER ||
-				  otherLayer == RAGDOLL_OBJECT_LAYER ) )
+			// Source's controller needs the complete contact set here: static
+			// world, brush proxies and simulated bodies all contribute contact
+			// planes that constrain the controller impulse. Whether a contact
+			// should trigger IsInContact-style player-shadow reconciliation is
+			// classified separately when the solved contact is queued.
+			if( playerBody.GetMotionType() == EMotionType::Dynamic )
 				settings.mReportContactSolved = true;
 		}
 
@@ -1430,15 +1428,18 @@ namespace
 
 			const Body &playerBody = body1IsPlayer ? body1 : body2;
 			const Body &otherBody = body1IsPlayer ? body2 : body1;
-			const ObjectLayer otherLayer = otherBody.GetObjectLayer();
-
-			// Keep the solved-contact queue consistent with the Source
-			// IsInContact filter, even if another caller requests reporting.
-			if( playerBody.GetMotionType() != EMotionType::Dynamic ||
-				otherBody.GetMotionType() != EMotionType::Dynamic ||
-				( otherLayer != DYNAMIC_PROP_OBJECT_LAYER &&
-				  otherLayer != RAGDOLL_OBJECT_LAYER ) )
+			if( playerBody.GetMotionType() != EMotionType::Dynamic )
 				return;
+
+			// Queue every solved player contact for Source-style controller
+			// impulse clipping. Only genuinely simulated, independently moving
+			// physboxes/ragdolls satisfy Source's IsInContact() policy and may
+			// request player-shadow reconciliation.
+			const ObjectLayer otherLayer = otherBody.GetObjectLayer();
+			const bool isSimulatedPhysicsContact =
+				otherBody.GetMotionType() == EMotionType::Dynamic &&
+				( otherLayer == DYNAMIC_PROP_OBJECT_LAYER ||
+				  otherLayer == RAGDOLL_OBJECT_LAYER );
 
 			const int playerEntityIndex = static_cast<int>( playerBody.GetUserData() );
 			if( playerEntityIndex <= 0 || !gpGlobals ||
@@ -1465,6 +1466,7 @@ namespace
 			event.playerBodyID = playerBody.GetID();
 			event.otherBodyID = otherBody.GetID();
 			event.pushDirection = pushDirection;
+			event.isSimulatedPhysicsContact = isSimulatedPhysicsContact;
 			const MotionProperties *playerMotion = playerBody.GetMotionProperties();
 			if( !playerMotion )
 				return;
@@ -6531,10 +6533,6 @@ namespace
 				!( player->v.flags & FL_CLIENT ) )
 				continue;
 
-			// This flag allows end-of-frame reconciliation even when the
-			// current contact did not need a velocity correction.
-			collider.touchedPhysics = true;
-
 			const auto getAllowedSpeed = [&]( const BodyID &otherID ) -> float
 			{
 				if( otherID.IsInvalid() || !bodyInterface.IsAdded( otherID ) ||
@@ -6566,6 +6564,13 @@ namespace
 					candidate.otherBodyID.IsInvalid() ||
 					!bodyInterface.IsAdded( candidate.otherBodyID ) )
 					continue;
+
+				// This mirrors Source CPlayerController::IsInContact(), but is
+				// deliberately independent of the contact-plane path below.
+				// Static/kinematic contacts still constrain controller impulses;
+				// only a real dynamic physbox or ragdoll triggers reconciliation.
+				if( candidate.isSimulatedPhysicsContact )
+					collider.touchedPhysics = true;
 
 				Vec3 normal = candidate.pushDirection;
 				const float normalLength = normal.Length();
