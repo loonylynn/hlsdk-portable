@@ -173,28 +173,33 @@ namespace
 		bool ShouldCollide( ObjectLayer layer ) const override
 		{
 			return layer == WORLD_STATIC_OBJECT_LAYER ||
-				layer == BRUSH_KINEMATIC_OBJECT_LAYER ||
-				layer == PUSHABLE_KINEMATIC_OBJECT_LAYER;
+				layer == BRUSH_KINEMATIC_OBJECT_LAYER;
 		}
 	};
 
 	class NPCPhysicsCarryTraceBodyFilter final : public BodyFilter
 	{
 	public:
-		NPCPhysicsCarryTraceBodyFilter( const BodyID &heldBody, const BodyID &playerBody )
-			: m_heldBody( heldBody ), m_playerBody( playerBody )
+		NPCPhysicsCarryTraceBodyFilter(
+			const BodyID &heldBody,
+			const std::vector<BodyID> &ignoredActorBodies )
+			: m_heldBody( heldBody ), m_ignoredActorBodies( ignoredActorBodies )
 		{
 		}
 
 		bool ShouldCollide( const BodyID &bodyID ) const override
 		{
-			return bodyID != m_heldBody &&
-				( m_playerBody.IsInvalid() || bodyID != m_playerBody );
+			if( bodyID == m_heldBody )
+				return false;
+			for( size_t i = 0; i < m_ignoredActorBodies.size(); ++i )
+				if( bodyID == m_ignoredActorBodies[i] )
+					return false;
+			return true;
 		}
 
 	private:
 		BodyID m_heldBody;
-		BodyID m_playerBody;
+		const std::vector<BodyID> &m_ignoredActorBodies;
 	};
 
 	class RagdollObjectLayerFilter final : public ObjectLayerPairFilter
@@ -6402,6 +6407,11 @@ namespace
 		if( deltaTime <= 0.0f )
 			return;
 
+		std::vector<BodyID> ignoredActorBodies;
+		ignoredActorBodies.reserve( g_actorColliders.size() );
+		for( size_t actor = 0; actor < g_actorColliders.size(); ++actor )
+			ignoredActorBodies.push_back( g_actorColliders[actor].bodyID );
+
 		for( size_t i = g_playerGrabs.size(); i > 0; --i )
 		{
 			NPCPhysicsPlayerGrab &grab = g_playerGrabs[i - 1];
@@ -6473,24 +6483,13 @@ namespace
 			// Trace against BSP/world collision only, like Source's
 			// MASK_SOLID_BRUSHONLY carry trace. Ignore the held body and the
 			// player's own Jolt hull so the ray can start at eye position.
-			BodyID playerBodyID;
-			for( size_t actor = 0; actor < g_actorColliders.size(); ++actor )
-			{
-				const NPCPhysicsActorCollider &collider = g_actorColliders[actor];
-				if( collider.entityIndex == grab.playerEntityIndex &&
-					collider.serialNumber == grab.playerSerialNumber )
-				{
-					playerBodyID = collider.bodyID;
-					break;
-				}
-			}
 			const RRayCast carryRay(
 				RVec3( eye.x, eye.y, eye.z ),
 				Vec3( forward.x, forward.y, forward.z ) * traceDistance
 			);
 			RayCastResult carryHit;
 			const NPCPhysicsCarryTraceObjectLayerFilter carryLayerFilter;
-			const NPCPhysicsCarryTraceBodyFilter carryBodyFilter( grab.bodyID, playerBodyID );
+			const NPCPhysicsCarryTraceBodyFilter carryBodyFilter( grab.bodyID, ignoredActorBodies );
 			if( g_npcPhysics.system->GetNarrowPhaseQuery().CastRay(
 				carryRay, carryHit, BroadPhaseLayerFilter(),
 				carryLayerFilter, carryBodyFilter ) )
