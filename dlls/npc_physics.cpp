@@ -164,6 +164,39 @@ namespace
 		BodyID m_bodyID;
 	};
 
+	// Source's player carry trace ignores dynamic props and actor hulls except
+	// for the player performing the pickup. Only world and inline BSP brushes
+	// should shorten the carry distance.
+	class NPCPhysicsCarryTraceObjectLayerFilter final : public ObjectLayerFilter
+	{
+	public:
+		bool ShouldCollide( ObjectLayer layer ) const override
+		{
+			return layer == WORLD_STATIC_OBJECT_LAYER ||
+				layer == BRUSH_KINEMATIC_OBJECT_LAYER ||
+				layer == PUSHABLE_KINEMATIC_OBJECT_LAYER;
+		}
+	};
+
+	class NPCPhysicsCarryTraceBodyFilter final : public BodyFilter
+	{
+	public:
+		NPCPhysicsCarryTraceBodyFilter( const BodyID &heldBody, const BodyID &playerBody )
+			: m_heldBody( heldBody ), m_playerBody( playerBody )
+		{
+		}
+
+		bool ShouldCollide( const BodyID &bodyID ) const override
+		{
+			return bodyID != m_heldBody &&
+				( m_playerBody.IsInvalid() || bodyID != m_playerBody );
+		}
+
+	private:
+		BodyID m_heldBody;
+		BodyID m_playerBody;
+	};
+
 	class RagdollObjectLayerFilter final : public ObjectLayerPairFilter
 	{
 	public:
@@ -376,6 +409,11 @@ namespace
 		int propSerialNumber;
 		BodyID bodyID;
 		float holdDistance;
+		Quat relativeRotation;
+		Vec3 localCenterFromCOM;
+		Vec3 localHalfExtents;
+		Vec3 previousTargetCOM;
+		bool hasPreviousTarget;
 
 		NPCPhysicsPlayerGrab()
 			: playerEntityIndex( -1 ),
@@ -383,7 +421,12 @@ namespace
 			  propEntityIndex( -1 ),
 			  propSerialNumber( 0 ),
 			  bodyID(),
-			  holdDistance( 56.0f )
+			  holdDistance( 56.0f ),
+			  relativeRotation( Quat::sIdentity() ),
+			  localCenterFromCOM( Vec3::sZero() ),
+			  localHalfExtents( Vec3::sZero() ),
+			  previousTargetCOM( Vec3::sZero() ),
+			  hasPreviousTarget( false )
 		{
 		}
 	};
@@ -6393,28 +6436,111 @@ namespace
 				continue;
 			}
 
-			UTIL_MakeVectors( player->v.v_angle );
+			// Source's CGrabController ignores relative pitch when carrying an
+			// object: yaw turns the prop, while the carry point follows the view.
+			::Vector holdAngles = player->v.v_angle;
+			if( holdAngles[0] > 180.0f )
+				holdAngles[0] -= 360.0f;
+			holdAngles[0] = (std::max)( -75.0f, (std::min)( holdAngles[0], 75.0f ) );
+			UTIL_MakeVectors( holdAngles );
 			const ::Vector eye = player->v.origin + player->v.view_ofs;
 			const ::Vector forward(
 				gpGlobals->v_forward[0],
 				gpGlobals->v_forward[1],
 				gpGlobals->v_forward[2] );
-			const ::Vector target = eye + forward * grab.holdDistance +
+
+			const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
+				::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
+			const Quat targetRotation =
+				( playerYaw * grab.relativeRotation ).Normalized();
+
+			// Match Source's size-aware carry distance. The projected half-width
+			// is measured along the viewing direction in the prop's local frame.
+			const Vec3 localForward = bodyInterface.GetRotation( grab.bodyID ).Conjugated() *
+				Vec3( forward.x, forward.y, forward.z );
+			const float propRadius =
+				fabsf( localForward.GetX() ) * grab.localHalfExtents.GetX() +
+				fabsf( localForward.GetY() ) * grab.localHalfExtents.GetY() +
+				fabsf( localForward.GetZ() ) * grab.localHalfExtents.GetZ();
+			const float playerRadius = sqrtf(
+				player->v.maxs[0] * player->v.maxs[0] +
+				player->v.maxs[1] * player->v.maxs[1] );
+			const float radius = playerRadius + propRadius;
+			const float traceDistance = (std::max)( 32.0f,
+				(std::min)( 24.0f + radius * 2.0f, 256.0f ) );
+			float carryDistance = 24.0f + radius;
+
+			// Trace against BSP/world collision only, like Source's
+			// MASK_SOLID_BRUSHONLY carry trace. Ignore the held body and the
+			// player's own Jolt hull so the ray can start at eye position.
+			BodyID playerBodyID;
+			for( size_t actor = 0; actor < g_actorColliders.size(); ++actor )
+			{
+				const NPCPhysicsActorCollider &collider = g_actorColliders[actor];
+				if( collider.entityIndex == grab.playerEntityIndex &&
+					collider.serialNumber == grab.playerSerialNumber )
+				{
+					playerBodyID = collider.bodyID;
+					break;
+				}
+			}
+			const RRayCast carryRay(
+				RVec3( eye.x, eye.y, eye.z ),
+				Vec3( forward.x, forward.y, forward.z ) * traceDistance
+			);
+			RayCastResult carryHit;
+			const NPCPhysicsCarryTraceObjectLayerFilter carryLayerFilter;
+			const NPCPhysicsCarryTraceBodyFilter carryBodyFilter( grab.bodyID, playerBodyID );
+			if( g_npcPhysics.system->GetNarrowPhaseQuery().CastRay(
+				carryRay, carryHit, BroadPhaseLayerFilter(),
+				carryLayerFilter, carryBodyFilter ) )
+			{
+				const float hitDistance = carryHit.mFraction * traceDistance;
+				carryDistance = (std::min)( carryDistance,
+					(std::max)( radius * 0.5f, hitDistance - propRadius - 4.0f ) );
+			}
+
+			const ::Vector targetCenter = eye + forward * carryDistance +
 				::Vector( 0.0f, 0.0f, -8.0f );
+			const RVec3 centerR = bodyInterface.GetCenterOfMassPosition( grab.bodyID );
+			const Vec3 currentCOM(
+				float( centerR.GetX() ), float( centerR.GetY() ), float( centerR.GetZ() ) );
+			const Vec3 targetCenterVector(
+				targetCenter.x, targetCenter.y, targetCenter.z );
+			const Vec3 targetCOM = targetCenterVector -
+				targetRotation * grab.localCenterFromCOM;
 
-			const RVec3 center = bodyInterface.GetCenterOfMassPosition( grab.bodyID );
-			const Vec3 error(
-				target.x - float( center.GetX() ),
-				target.y - float( center.GetY() ),
-				target.z - float( center.GetZ() ) );
-			const Vec3 velocity = bodyInterface.GetLinearVelocity( grab.bodyID );
+			// Include motion of the player's carry target so turning/walking does
+			// not leave the object trailing behind. Limit target velocity to the
+			// same order of magnitude as Source's shadow-controller max speed.
+			Vec3 targetVelocity = Vec3::sZero();
+			if( grab.hasPreviousTarget )
+			{
+				targetVelocity = ( targetCOM - grab.previousTargetCOM ) / deltaTime;
+				const float targetSpeed = targetVelocity.Length();
+				if( !std::isfinite( targetSpeed ) )
+					continue;
+				if( targetSpeed > 800.0f )
+					targetVelocity *= 800.0f / targetSpeed;
+			}
+			grab.previousTargetCOM = targetCOM;
+			grab.hasPreviousTarget = true;
 
-			// Critically damped-style spring approximation. This applies force,
-			// never teleports the body or changes its motion type, so contacts
-			// with walls/floors continue to be resolved by Jolt.
-			Vec3 acceleration = error * 24.0f - velocity * 9.0f;
+			const Vec3 currentVelocity = bodyInterface.GetLinearVelocity( grab.bodyID );
+			const Vec3 positionError = targetCOM - currentCOM;
+			Vec3 desiredVelocity = positionError * 14.0f;
+			const float desiredSpeed = desiredVelocity.Length();
+			if( !std::isfinite( desiredSpeed ) )
+				continue;
+			if( desiredSpeed > 1000.0f )
+				desiredVelocity *= 1000.0f / desiredSpeed;
+
+			// Source-style shadow control: a high-response velocity servo with
+			// bounded acceleration, rather than the former low-gain COM spring.
+			Vec3 acceleration =
+				( desiredVelocity + targetVelocity - currentVelocity ) * 16.0f;
 			const float accelerationLength = acceleration.Length();
-			const float maximumAcceleration = 1600.0f;
+			const float maximumAcceleration = 8000.0f;
 			if( !std::isfinite( accelerationLength ) )
 				continue;
 			if( accelerationLength > maximumAcceleration )
@@ -6423,21 +6549,49 @@ namespace
 			const float mass = g_dynamicProps[propIndex].mass;
 			if( !std::isfinite( mass ) || mass <= 0.0f )
 				continue;
-
 			bodyInterface.AddForce(
 				grab.bodyID,
 				acceleration * mass,
 				EActivation::Activate
 			);
 
-			// Dampen unwanted spin while held without forcing an orientation.
+			// Servo the prop's orientation to its original yaw-relative carry
+			// pose. Approximate its mean moment of inertia from its local bounds;
+			// this converts angular acceleration into a physically scaled torque.
+			Quat rotationError = targetRotation *
+				bodyInterface.GetRotation( grab.bodyID ).Conjugated();
+			if( rotationError.GetW() < 0.0f )
+				rotationError = Quat(
+					-rotationError.GetX(), -rotationError.GetY(),
+					-rotationError.GetZ(), -rotationError.GetW() );
+			Vec3 rotationAxis;
+			float rotationAngle = 0.0f;
+			rotationError.GetAxisAngle( rotationAxis, rotationAngle );
+			Vec3 desiredAngularVelocity = rotationAxis * ( rotationAngle * 16.0f );
+			const float maximumAngularSpeed = 30.0f;
+			const float desiredAngularSpeed = desiredAngularVelocity.Length();
+			if( std::isfinite( desiredAngularSpeed ) &&
+				desiredAngularSpeed > maximumAngularSpeed )
+				desiredAngularVelocity *= maximumAngularSpeed / desiredAngularSpeed;
+
 			const Vec3 angularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
-			const float angularDamping = expf( -5.0f * deltaTime );
-			bodyInterface.SetAngularVelocity(
-				grab.bodyID, angularVelocity * angularDamping );
+			Vec3 angularAcceleration =
+				( desiredAngularVelocity - angularVelocity ) * 14.0f;
+			const float angularAccelerationLength = angularAcceleration.Length();
+			const float maximumAngularAcceleration = 160.0f;
+			if( !std::isfinite( angularAccelerationLength ) )
+				continue;
+			if( angularAccelerationLength > maximumAngularAcceleration )
+				angularAcceleration *= maximumAngularAcceleration / angularAccelerationLength;
+			const float meanInertia = (std::max)( 1.0f,
+				mass * ( grab.localHalfExtents.LengthSq() ) * 0.2222222f );
+			bodyInterface.AddTorque(
+				grab.bodyID,
+				angularAcceleration * meanInertia,
+				EActivation::Activate
+			);
 		}
 	}
-
 	static void NPCPhysics_EndFrame( void )
 	{
 		if( !g_npcPhysics.initialized || !gpGlobals )
@@ -7361,7 +7515,12 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		if( g_playerGrabs[i].playerEntityIndex == playerIndex &&
 			g_playerGrabs[i].playerSerialNumber == player->serialnumber )
 		{
-			// A player may hold only one physbox at a time.
+			return FALSE;
+		}
+		if( g_playerGrabs[i].propEntityIndex == ENTINDEX( targetEntity ) &&
+			g_playerGrabs[i].propSerialNumber == targetEntity->serialnumber )
+		{
+			// A single dynamic body cannot be controlled by two players.
 			return FALSE;
 		}
 	}
@@ -7370,17 +7529,20 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	if( !bodyInterface.IsAdded( prop.bodyID ) )
 		return FALSE;
 
-	UTIL_MakeVectors( player->v.v_angle );
-	const ::Vector eye = player->v.origin + player->v.view_ofs;
-	const RVec3 center = bodyInterface.GetCenterOfMassPosition( prop.bodyID );
-	const Vec3 offset(
-		float( center.GetX() ) - eye.x,
-		float( center.GetY() ) - eye.y,
-		float( center.GetZ() ) - eye.z );
-	float holdDistance = offset.Length();
-	if( !std::isfinite( holdDistance ) )
-		return FALSE;
-	holdDistance = (std::max)( 36.0f, (std::min)( holdDistance, 80.0f ) );
+	const Quat bodyRotation = bodyInterface.GetRotation( prop.bodyID );
+	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
+		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
+	const RVec3 bodyOriginR = bodyInterface.GetPosition( prop.bodyID );
+	const RVec3 bodyCOMR = bodyInterface.GetCenterOfMassPosition( prop.bodyID );
+	const Vec3 localBoundsCenter(
+		( targetEntity->v.mins[0] + targetEntity->v.maxs[0] ) * 0.5f,
+		( targetEntity->v.mins[1] + targetEntity->v.maxs[1] ) * 0.5f,
+		( targetEntity->v.mins[2] + targetEntity->v.maxs[2] ) * 0.5f );
+	const Vec3 worldCenterOffset = bodyRotation * localBoundsCenter;
+	const Vec3 centerFromCOM(
+		float( bodyOriginR.GetX() ) + worldCenterOffset.GetX() - float( bodyCOMR.GetX() ),
+		float( bodyOriginR.GetY() ) + worldCenterOffset.GetY() - float( bodyCOMR.GetY() ),
+		float( bodyOriginR.GetZ() ) + worldCenterOffset.GetZ() - float( bodyCOMR.GetZ() ) );
 
 	NPCPhysicsPlayerGrab grab;
 	grab.playerEntityIndex = playerIndex;
@@ -7388,18 +7550,26 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propEntityIndex = ENTINDEX( targetEntity );
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.bodyID;
-	grab.holdDistance = holdDistance;
+	grab.relativeRotation = ( playerYaw.Conjugated() * bodyRotation ).Normalized();
+	grab.localCenterFromCOM = bodyRotation.Conjugated() * centerFromCOM;
+	grab.localHalfExtents = Vec3(
+		( targetEntity->v.maxs[0] - targetEntity->v.mins[0] ) * 0.5f,
+		( targetEntity->v.maxs[1] - targetEntity->v.mins[1] ) * 0.5f,
+		( targetEntity->v.maxs[2] - targetEntity->v.mins[2] ) * 0.5f
+	);
+	grab.holdDistance = 56.0f;
+	grab.previousTargetCOM = Vec3::sZero();
+	grab.hasPreviousTarget = false;
 	g_playerGrabs.push_back( grab );
 	bodyInterface.ActivateBody( prop.bodyID );
 
 	ALERT(
 		at_console,
-		"[Jolt physbox] Player grabbed entity %d (%.1f kg; hold distance %.1f). Press E again to drop.\n",
-		prop.entityIndex, prop.mass, holdDistance
+		"[Jolt physbox] Player grabbed entity %d (%.1f kg). Source-style dynamic carry engaged; press E again to drop.\n",
+		prop.entityIndex, prop.mass
 	);
 	return TRUE;
 }
-
 int NPCPhysics_HandlePlayerUse( edict_t *player )
 {
 	if( !player || player->free )
@@ -7413,6 +7583,27 @@ int NPCPhysics_HandlePlayerUse( edict_t *player )
 			continue;
 
 		const int entityIndex = g_playerGrabs[i].propEntityIndex;
+		const BodyID bodyID = g_playerGrabs[i].bodyID;
+		if( g_npcPhysics.initialized && g_npcPhysics.system &&
+			!bodyID.IsInvalid() )
+		{
+			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+			if( bodyInterface.IsAdded( bodyID ) )
+			{
+				// Match Source's drop safety: preserve momentum, but prevent a
+				// carried prop from inheriting extreme controller velocities.
+				Vec3 linear = bodyInterface.GetLinearVelocity( bodyID );
+				Vec3 angular = bodyInterface.GetAngularVelocity( bodyID );
+				const float linearSpeed = linear.Length();
+				const float angularSpeed = angular.Length();
+				if( std::isfinite( linearSpeed ) && linearSpeed > 480.0f )
+					linear *= 480.0f / linearSpeed;
+				if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
+					angular *= 12.5663706f / angularSpeed;
+				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
+				bodyInterface.ActivateBody( bodyID );
+			}
+		}
 		g_playerGrabs.erase( g_playerGrabs.begin() + i );
 		ALERT(
 			at_console,
@@ -7423,7 +7614,6 @@ int NPCPhysics_HandlePlayerUse( edict_t *player )
 	}
 	return FALSE;
 }
-
 int NPCPhysics_CreateDynamicProp(
 	edict_t *ent,
 	float mass,
