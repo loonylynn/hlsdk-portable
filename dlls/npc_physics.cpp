@@ -7546,7 +7546,6 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	if( !bodyInterface.IsAdded( prop.bodyID ) )
 		return FALSE;
 
-	const Quat bodyRotation = bodyInterface.GetRotation( prop.bodyID );
 	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
 		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
 	// Jolt's shape bounds are expressed relative to the true COM. Unlike
