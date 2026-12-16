@@ -164,6 +164,23 @@ namespace
 		BodyID m_bodyID;
 	};
 
+	class NPCPhysicsExcludeBodyFilter final : public BodyFilter
+	{
+	public:
+		explicit NPCPhysicsExcludeBodyFilter( const BodyID &bodyID )
+			: m_bodyID( bodyID )
+		{
+		}
+
+		bool ShouldCollide( const BodyID &bodyID ) const override
+		{
+			return bodyID != m_bodyID;
+		}
+
+	private:
+		BodyID m_bodyID;
+	};
+
 	// Source's player carry trace ignores dynamic props and actor hulls except
 	// for the player performing the pickup. Only world and inline BSP brushes
 	// should shorten the carry distance.
@@ -418,6 +435,9 @@ namespace
 		Vec3 localCenterFromCOM;
 		Vec3 localHalfExtents;
 		Vec3 previousTargetCOM;
+		Vec3 targetVelocity;
+		float lastTargetUpdateTime;
+		float contactAmount;
 		bool hasPreviousTarget;
 
 		NPCPhysicsPlayerGrab()
@@ -431,6 +451,9 @@ namespace
 			  localCenterFromCOM( Vec3::sZero() ),
 			  localHalfExtents( Vec3::sZero() ),
 			  previousTargetCOM( Vec3::sZero() ),
+			  targetVelocity( Vec3::sZero() ),
+			  lastTargetUpdateTime( -1.0f ),
+			  contactAmount( 0.0f ),
 			  hasPreviousTarget( false )
 		{
 		}
@@ -1429,6 +1452,7 @@ namespace
 	static cvar_t g_svNpcVPhysicsImpactDamageScale = { "sv_npc_vphysics_impact_damage_scale", "0.25", FCVAR_SERVER };
 	static cvar_t g_svNpcVPhysicsPlayerPushMass = { "sv_npc_vphysics_player_push_mass", "350", FCVAR_SERVER };
 	static cvar_t g_svNpcVPhysicsPlayerPushSpeed = { "sv_npc_vphysics_player_push_speed", "50", FCVAR_SERVER };
+	static cvar_t g_svNpcVPhysicsPlayerThrowForce = { "sv_npc_vphysics_player_throw_force", "1000", FCVAR_SERVER | FCVAR_ARCHIVE };
 	static cvar_t g_svNpcVPhysicsSleepAfterTime = { "sv_npc_vphysics_sleep_after_time", "5.0", FCVAR_SERVER };
 	static cvar_t g_svNpcVPhysicsMaxRagdolls = { "sv_npc_vphysics_max_ragdolls", "8", FCVAR_SERVER | FCVAR_ARCHIVE };
 	static cvar_t g_svNpcVPhysicsMaxImportantRagdolls = { "sv_npc_vphysics_max_important_ragdolls", "2", FCVAR_SERVER };
@@ -3070,9 +3094,11 @@ namespace
 		const NPCPhysicsSingleBodyFilter bodyFilter( prop.bodyID );
 		const NarrowPhaseQuery &query = g_npcPhysics.system->GetNarrowPhaseQuery();
 
-		// Handle traces that begin inside the physbox separately. A convex
-		// target cannot be exited and re-entered by a straight translation, so
-		// the end-overlap test gives GoldSrc's startsolid/allsolid semantics.
+		// PMove can begin the next frame with a very small overlap at a
+		// supporting surface. Do not convert that normal contact into a
+		// permanent startsolid/allsolid result: move the temporary sweep
+		// origin just outside shallow contacts and then perform the sweep.
+		// Deep penetrations retain GoldSrc startsolid/allsolid semantics.
 		CollideShapeSettings overlapSettings;
 		overlapSettings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
 		AnyHitCollisionCollector<CollideShapeCollector> startOverlap;
@@ -3089,44 +3115,64 @@ namespace
 			bodyFilter
 		);
 
+		RVec3 castStartCenter = startCenter;
 		if( startOverlap.HadHit() && startOverlap.mHit.mPenetrationDepth > 0.001f )
 		{
-			trace.startSolid = true;
-			trace.fraction = 1.0f;
-			trace.endPosition = Vec3( end[0], end[1], end[2] );
-			trace.planeNormal = NPCPhysics_TraceContactNormal(
-				startOverlap.mHit.mPenetrationAxis, displacement );
-
-			const Vec3 contactPoint(
-				float( startBaseOffset.GetX() ) + startOverlap.mHit.mContactPointOn2.GetX(),
-				float( startBaseOffset.GetY() ) + startOverlap.mHit.mContactPointOn2.GetY(),
-				float( startBaseOffset.GetZ() ) + startOverlap.mHit.mContactPointOn2.GetZ() );
-			trace.planeDistance = trace.planeNormal.Dot( contactPoint );
-			trace.contactPoint = contactPoint;
-
-			AnyHitCollisionCollector<CollideShapeCollector> endOverlap;
-			const RVec3 endBaseOffset = endTransform.GetTranslation();
-			query.CollideShape(
-				movingShape.GetPtr(),
-				Vec3::sReplicate( 1.0f ),
-				endTransform,
-				overlapSettings,
-				endBaseOffset,
-				endOverlap,
-				BroadPhaseLayerFilter(),
-				ObjectLayerFilter(),
-				bodyFilter
-			);
-			trace.allSolid = endOverlap.HadHit() &&
-				endOverlap.mHit.mPenetrationDepth > 0.001f;
-			trace.hit = trace.allSolid;
-			if( trace.allSolid )
+			const float penetrationDepth = startOverlap.mHit.mPenetrationDepth;
+			if( penetrationDepth <= 1.0f )
 			{
-				trace.fraction = 0.0f;
-				trace.endPosition = Vec3( start[0], start[1], start[2] );
+				const Vec3 contactNormal = NPCPhysics_TraceContactNormal(
+					startOverlap.mHit.mPenetrationAxis, displacement );
+				const float correctionDistance = penetrationDepth + 0.02f;
+				castStartCenter = RVec3(
+					startCenter.GetX() + contactNormal.GetX() * correctionDistance,
+					startCenter.GetY() + contactNormal.GetY() * correctionDistance,
+					startCenter.GetZ() + contactNormal.GetZ() * correctionDistance
+				);
 			}
-			return true;
+			else
+			{
+				trace.startSolid = true;
+				trace.fraction = 1.0f;
+				trace.endPosition = Vec3( end[0], end[1], end[2] );
+				trace.planeNormal = NPCPhysics_TraceContactNormal(
+					startOverlap.mHit.mPenetrationAxis, displacement );
+
+				const Vec3 contactPoint(
+					float( startBaseOffset.GetX() ) + startOverlap.mHit.mContactPointOn2.GetX(),
+					float( startBaseOffset.GetY() ) + startOverlap.mHit.mContactPointOn2.GetY(),
+					float( startBaseOffset.GetZ() ) + startOverlap.mHit.mContactPointOn2.GetZ() );
+				trace.planeDistance = trace.planeNormal.Dot( contactPoint );
+				trace.contactPoint = contactPoint;
+
+				AnyHitCollisionCollector<CollideShapeCollector> endOverlap;
+				const RVec3 endBaseOffset = endTransform.GetTranslation();
+				query.CollideShape(
+					movingShape.GetPtr(),
+					Vec3::sReplicate( 1.0f ),
+					endTransform,
+					overlapSettings,
+					endBaseOffset,
+					endOverlap,
+					BroadPhaseLayerFilter(),
+					ObjectLayerFilter(),
+					bodyFilter
+				);
+				trace.allSolid = endOverlap.HadHit() &&
+					endOverlap.mHit.mPenetrationDepth > 0.001f;
+				trace.hit = trace.allSolid;
+				if( trace.allSolid )
+				{
+					trace.fraction = 0.0f;
+					trace.endPosition = Vec3( start[0], start[1], start[2] );
+				}
+				return true;
+			}
 		}
+
+		const RMat44 castStartTransform =
+			RMat44::sRotationTranslation( Quat::sIdentity(), castStartCenter );
+		const RVec3 castStartBaseOffset = castStartTransform.GetTranslation();
 
 		ShapeCastSettings castSettings;
 		castSettings.SetBackFaceMode( EBackFaceMode::CollideWithBackFaces );
@@ -3135,14 +3181,14 @@ namespace
 		const RShapeCast shapeCast(
 			movingShape.GetPtr(),
 			Vec3::sReplicate( 1.0f ),
-			startTransform,
+			castStartTransform,
 			displacement
 		);
 		ClosestHitCollisionCollector<CastShapeCollector> collector;
 		query.CastShape(
 			shapeCast,
 			castSettings,
-			startBaseOffset,
+			castStartBaseOffset,
 			collector,
 			BroadPhaseLayerFilter(),
 			ObjectLayerFilter(),
@@ -3166,9 +3212,9 @@ namespace
 			hit.mPenetrationAxis, displacement );
 
 		const Vec3 contactPoint(
-			float( startBaseOffset.GetX() ) + hit.mContactPointOn2.GetX(),
-			float( startBaseOffset.GetY() ) + hit.mContactPointOn2.GetY(),
-			float( startBaseOffset.GetZ() ) + hit.mContactPointOn2.GetZ() );
+			float( castStartBaseOffset.GetX() ) + hit.mContactPointOn2.GetX(),
+			float( castStartBaseOffset.GetY() ) + hit.mContactPointOn2.GetY(),
+			float( castStartBaseOffset.GetZ() ) + hit.mContactPointOn2.GetZ() );
 		trace.planeDistance = trace.planeNormal.Dot( contactPoint );
 		trace.contactPoint = contactPoint;
 		return true;
@@ -3481,15 +3527,20 @@ namespace
 		frameTime = (std::min)( frameTime, 0.1f );
 
 		/*
-		 * The GoldSrc trace plane faces away from the prop. Flatten it so
-		 * walking/jogging pushes horizontally rather than launching a crate
-		 * when the player's hull catches a top/bottom bevel.
+		 * Only side contacts should push a prop. A tiny horizontal component
+		 * from a top/bottom bevel must not become a full-strength sideways
+		 * impulse when a player is simply standing or walking on the box.
 		 */
 		const Vec3 traceNormal = -trace.planeNormal;
+		if( !std::isfinite( traceNormal.GetX() ) ||
+			!std::isfinite( traceNormal.GetY() ) ||
+			!std::isfinite( traceNormal.GetZ() ) ||
+			fabsf( traceNormal.GetZ() ) > 0.70f )
+			return;
 		Vec3 pushDirection(
 			traceNormal.GetX(), traceNormal.GetY(), 0.0f );
 		const float normalLength = pushDirection.Length();
-		if( !std::isfinite( normalLength ) || normalLength < 0.05f )
+		if( !std::isfinite( normalLength ) || normalLength < 0.25f )
 			return;
 		pushDirection = pushDirection / normalLength;
 
@@ -3643,10 +3694,13 @@ namespace
 				ent->v.origin[2] + centerOffset.GetZ() );
 
 			int colliderIndex = NPCPhysics_FindActorCollider( entityIndex );
+			bool playerHullResized = false;
 			if( colliderIndex >= 0 )
 			{
 				NPCPhysicsActorCollider &existing = g_actorColliders[colliderIndex];
 				const Vec3 extentDelta = halfExtents - existing.halfExtents;
+				playerHullResized = ( ent->v.flags & FL_CLIENT ) &&
+					extentDelta.LengthSq() > 0.0001f;
 				if( existing.serialNumber != ent->serialnumber ||
 					existing.isPushable != isPushable ||
 					existing.isMovableObject != isMovableObject ||
@@ -3695,6 +3749,22 @@ namespace
 				collider.isPushable = isPushable;
 				collider.isMovableObject = isMovableObject;
 				g_actorColliders.push_back( collider );
+
+				// Replacing a player's standing hull with the crouched hull can
+				// remove the support contact of a sleeping prop on their head.
+				// Wake dynamic props so gravity is re-evaluated against the new
+				// smaller kinematic player collider on the next physics step.
+				if( playerHullResized )
+				{
+					for( size_t p = 0; p < g_dynamicProps.size(); ++p )
+					{
+						NPCPhysicsDynamicProp &dynamicProp = g_dynamicProps[p];
+						if( dynamicProp.addedToPhysicsSystem &&
+							!dynamicProp.bodyID.IsInvalid() &&
+							bodyInterface.IsAdded( dynamicProp.bodyID ) )
+							bodyInterface.ActivateBody( dynamicProp.bodyID );
+					}
+				}
 
 				ALERT(
 					at_console,
@@ -6548,6 +6618,66 @@ namespace
 		}
 	}
 
+	static bool NPCPhysics_HasExternalContact(
+		const NPCPhysicsDynamicProp &prop,
+		bool heavyOnly )
+	{
+		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
+			prop.bodyID.IsInvalid() || !prop.collisionShape.GetPtr() )
+			return false;
+
+		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+		if( !bodyInterface.IsAdded( prop.bodyID ) )
+			return false;
+
+		// Query the prop's actual shape in world space. A small separation
+		// tolerance includes resting contacts that Source's VPhysics reports.
+		const RMat44 transform = bodyInterface.GetWorldTransform( prop.bodyID );
+		const RVec3 baseOffset = transform.GetTranslation();
+		CollideShapeSettings settings;
+		settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
+		settings.mMaxSeparationDistance = 0.05f;
+
+		AllHitCollisionCollector<CollideShapeCollector> collector;
+		const NPCPhysicsExcludeBodyFilter bodyFilter( prop.bodyID );
+		g_npcPhysics.system->GetNarrowPhaseQuery().CollideShape(
+			prop.collisionShape.GetPtr(),
+			Vec3::sReplicate( 1.0f ),
+			transform,
+			settings,
+			baseOffset,
+			collector,
+			BroadPhaseLayerFilter(),
+			RagdollEnvironmentObjectLayerFilter(),
+			bodyFilter
+		);
+
+		for( size_t i = 0; i < collector.mHits.size(); ++i )
+		{
+			const BodyID otherBodyID = collector.mHits[i].mBodyID2;
+			if( otherBodyID.IsInvalid() ||
+				collector.mHits[i].mPenetrationDepth < -0.05f )
+				continue;
+
+			if( !heavyOnly )
+				return true;
+
+			const EMotionType motionType = bodyInterface.GetMotionType( otherBodyID );
+			if( motionType != EMotionType::Dynamic ||
+				bodyInterface.GetObjectLayer( otherBodyID ) == RAGDOLL_OBJECT_LAYER )
+				return true;
+
+			for( size_t p = 0; p < g_dynamicProps.size(); ++p )
+			{
+				if( g_dynamicProps[p].bodyID == otherBodyID &&
+					g_dynamicProps[p].mass > prop.mass )
+					return true;
+			}
+		}
+
+		return false;
+	}
+
 	static void NPCPhysics_UpdatePlayerGrabs(
 		BodyInterface &bodyInterface,
 		float deltaTime )
@@ -6664,21 +6794,39 @@ namespace
 			const Vec3 targetCOM = targetCenterVector -
 				targetRotation * grab.localCenterFromCOM;
 
-			// Include motion of the player's carry target so turning/walking does
-			// not leave the object trailing behind. Limit target velocity to the
-			// same order of magnitude as Source's shadow-controller max speed.
-			Vec3 targetVelocity = Vec3::sZero();
-			if( grab.hasPreviousTarget )
+			// The player target updates once per server frame, while Jolt can
+			// simulate several 120 Hz substeps. Differentiate by server frametime
+			// once per frame and reuse that velocity for every fixed substep;
+			// dividing one mouse movement by 1/120 s caused the jelly-like kick.
+			if( !grab.hasPreviousTarget )
 			{
-				targetVelocity = ( targetCOM - grab.previousTargetCOM ) / deltaTime;
-				const float targetSpeed = targetVelocity.Length();
-				if( !std::isfinite( targetSpeed ) )
-					continue;
-				if( targetSpeed > 800.0f )
-					targetVelocity *= 800.0f / targetSpeed;
+				grab.previousTargetCOM = targetCOM;
+				grab.lastTargetUpdateTime = gpGlobals->time;
+				grab.targetVelocity = Vec3::sZero();
+				grab.hasPreviousTarget = true;
 			}
-			grab.previousTargetCOM = targetCOM;
-			grab.hasPreviousTarget = true;
+			else if( gpGlobals->time > grab.lastTargetUpdateTime + 0.000001f )
+			{
+				const float targetFrameTime = gpGlobals->frametime;
+				if( std::isfinite( targetFrameTime ) &&
+					targetFrameTime > 0.0001f && targetFrameTime <= 0.1f )
+				{
+					grab.targetVelocity =
+						( targetCOM - grab.previousTargetCOM ) / targetFrameTime;
+					const float targetSpeed = grab.targetVelocity.Length();
+					if( !std::isfinite( targetSpeed ) )
+						grab.targetVelocity = Vec3::sZero();
+					else if( targetSpeed > 1000.0f )
+						grab.targetVelocity *= 1000.0f / targetSpeed;
+				}
+				else
+				{
+					grab.targetVelocity = Vec3::sZero();
+				}
+				grab.previousTargetCOM = targetCOM;
+				grab.lastTargetUpdateTime = gpGlobals->time;
+			}
+			const Vec3 targetVelocity = grab.targetVelocity;
 
 			const Vec3 currentVelocity = bodyInterface.GetLinearVelocity( grab.bodyID );
 			const Vec3 positionError = targetCOM - currentCOM;
@@ -6694,7 +6842,7 @@ namespace
 			Vec3 acceleration =
 				( desiredVelocity + targetVelocity - currentVelocity ) * 16.0f;
 			const float accelerationLength = acceleration.Length();
-			const float maximumAcceleration = 8000.0f;
+			const float maximumAcceleration = 4000.0f;
 			if( !std::isfinite( accelerationLength ) )
 				continue;
 			if( accelerationLength > maximumAcceleration )
@@ -6709,9 +6857,24 @@ namespace
 				EActivation::Activate
 			);
 
-			// Servo the prop's orientation to its original yaw-relative carry
-			// pose. Approximate its mean moment of inertia from its local bounds;
-			// this converts angular acceleration into a physically scaled torque.
+			// Source reduces angular authority while the held object contacts
+			// static or heavier bodies, then smoothly restores it when clear.
+			const bool touchingHeavyObject =
+				NPCPhysics_HasExternalContact( g_dynamicProps[propIndex], true );
+			const float targetContactAmount = touchingHeavyObject ? 0.1f : 1.0f;
+			const float contactAmountStep = deltaTime * 2.0f;
+			if( grab.contactAmount < targetContactAmount )
+				grab.contactAmount = (std::min)(
+					targetContactAmount, grab.contactAmount + contactAmountStep );
+			else
+				grab.contactAmount = (std::max)(
+					targetContactAmount, grab.contactAmount - contactAmountStep );
+			const float angularAuthority =
+				grab.contactAmount * grab.contactAmount * grab.contactAmount;
+
+			// Servo the prop's orientation to its yaw-relative carry pose.
+			// Source's player-pickup controller allows 3600 degrees/second;
+			// the contact blend above limits that authority near heavy obstacles.
 			Quat rotationError = targetRotation *
 				bodyInterface.GetRotation( grab.bodyID ).Conjugated();
 			if( rotationError.GetW() < 0.0f )
@@ -6722,7 +6885,7 @@ namespace
 			float rotationAngle = 0.0f;
 			rotationError.GetAxisAngle( rotationAxis, rotationAngle );
 			Vec3 desiredAngularVelocity = rotationAxis * ( rotationAngle * 16.0f );
-			const float maximumAngularSpeed = 30.0f;
+			const float maximumAngularSpeed = 62.8318531f * angularAuthority;
 			const float desiredAngularSpeed = desiredAngularVelocity.Length();
 			if( std::isfinite( desiredAngularSpeed ) &&
 				desiredAngularSpeed > maximumAngularSpeed )
@@ -7734,9 +7897,13 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 
 		const int entityIndex = g_playerGrabs[i].propEntityIndex;
 		const BodyID bodyID = g_playerGrabs[i].bodyID;
+		const Vec3 localHalfExtents = g_playerGrabs[i].localHalfExtents;
+		const int propIndex = NPCPhysics_FindDynamicPropByIndex( entityIndex );
 		if( g_npcPhysics.initialized && g_npcPhysics.system &&
-			!bodyID.IsInvalid() )
+			!bodyID.IsInvalid() && propIndex >= 0 &&
+			g_dynamicProps[propIndex].bodyID == bodyID )
 		{
+			NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
 			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
 			if( bodyInterface.IsAdded( bodyID ) )
 			{
@@ -7747,32 +7914,56 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 				if( !std::isfinite( angular.LengthSq() ) )
 					angular = Vec3::sZero();
 
+				// Source DetachEntity clears residual motion if the prop touches
+				// another body. Otherwise it caps release speed at
+				// hl2_normspeed * 1.5 (190 * 1.5 by default).
+				if( NPCPhysics_HasExternalContact( prop, false ) )
+				{
+					linear = Vec3::sZero();
+					angular = Vec3::sZero();
+				}
+				else
+				{
+					const float linearSpeed = linear.Length();
+					const float angularSpeed = angular.Length();
+					if( std::isfinite( linearSpeed ) && linearSpeed > 285.0f )
+						linear *= 285.0f / linearSpeed;
+					if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
+						angular *= 12.5663706f / angularSpeed;
+				}
+
+				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
+
 				if( throwObject && gpGlobals )
 				{
-					// Apply a direct, mass-independent throw speed along the
-					// player's view. Existing carry momentum is retained.
+					// HL1's player pickup uses player_throwforce=1000 and scales
+					// the impulse by a mass factor remapped from [0.5,15] to
+					// [0.5,4]. This is deliberately an impulse, not a fixed
+					// +800 units/second velocity change.
 					UTIL_MakeVectors( player->v.v_angle );
 					Vec3 throwDirection(
 						gpGlobals->v_forward[0],
 						gpGlobals->v_forward[1],
 						gpGlobals->v_forward[2] );
 					const float directionLength = throwDirection.Length();
-					if( std::isfinite( directionLength ) && directionLength > 0.001f )
+					float throwForce = NPCPhysics_GetCvar(
+						"sv_npc_vphysics_player_throw_force", 1000.0f );
+					if( !std::isfinite( throwForce ) || throwForce < 0.0f )
+						throwForce = 1000.0f;
+
+					if( std::isfinite( directionLength ) && directionLength > 0.001f &&
+						throwForce > 0.0f && std::isfinite( prop.mass ) )
 					{
 						throwDirection *= 1.0f / directionLength;
-						linear += throwDirection * 800.0f;
+						const float clampedMass = (std::max)(
+							0.5f, (std::min)( prop.mass, 15.0f ) );
+						const float massFactor =
+							0.5f + ( clampedMass - 0.5f ) * ( 3.5f / 14.5f );
+						bodyInterface.AddImpulse(
+							bodyID, throwDirection * ( throwForce * massFactor ) );
 					}
 				}
 
-				const float linearSpeed = linear.Length();
-				const float angularSpeed = angular.Length();
-				const float maximumLinearSpeed = throwObject ? 1600.0f : 480.0f;
-				if( std::isfinite( linearSpeed ) && linearSpeed > maximumLinearSpeed )
-					linear *= maximumLinearSpeed / linearSpeed;
-				if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
-					angular *= 12.5663706f / angularSpeed;
-
-				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 				bodyInterface.ActivateBody( bodyID );
 			}
 		}
@@ -8028,6 +8219,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 	CVAR_REGISTER( &g_svNpcVPhysicsImpactDamageScale );
 	CVAR_REGISTER( &g_svNpcVPhysicsPlayerPushMass );
 	CVAR_REGISTER( &g_svNpcVPhysicsPlayerPushSpeed );
+	CVAR_REGISTER( &g_svNpcVPhysicsPlayerThrowForce );
 	CVAR_REGISTER( &g_svNpcVPhysicsSleepAfterTime );
 	CVAR_REGISTER( &g_svNpcVPhysicsMaxRagdolls );
 	CVAR_REGISTER( &g_svNpcVPhysicsMaxImportantRagdolls );
