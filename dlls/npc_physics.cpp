@@ -3161,6 +3161,12 @@ namespace
 		NPCPhysics_WriteServerTrace( trace, ent, result );
 	}
 
+	static void NPCPhysics_ApplyPlayerPushToDynamicProp(
+		NPCPhysicsDynamicProp &prop,
+		const NPCPhysicsTraceResult &trace,
+		const float *start,
+		const float *end );
+
 	static void NPCPhysics_ClipPMoveToEntity(
 		physent_t *pe,
 		const float *start,
@@ -3245,8 +3251,9 @@ namespace
 		 * walking/jogging pushes horizontally rather than launching a crate
 		 * when the player's hull catches a top/bottom bevel.
 		 */
-		Vec3 pushDirection = -trace.planeNormal;
-		pushDirection.SetZ( 0.0f );
+		const Vec3 traceNormal = -trace.planeNormal;
+		Vec3 pushDirection(
+			traceNormal.GetX(), traceNormal.GetY(), 0.0f );
 		const float normalLength = pushDirection.Length();
 		if( !std::isfinite( normalLength ) || normalLength < 0.05f )
 			return;
