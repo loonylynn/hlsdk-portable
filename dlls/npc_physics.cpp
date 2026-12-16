@@ -7916,23 +7916,14 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 				if( !std::isfinite( angular.LengthSq() ) )
 					angular = Vec3::sZero();
 
-				// Source DetachEntity clears residual motion if the prop touches
-				// another body. Otherwise it caps release speed at
-				// hl2_normspeed * 1.5 (190 * 1.5 by default).
-				if( NPCPhysics_HasExternalContact( prop, false ) )
-				{
-					linear = Vec3::sZero();
-					angular = Vec3::sZero();
-				}
-				else
-				{
-					const float linearSpeed = linear.Length();
-					const float angularSpeed = angular.Length();
-					if( std::isfinite( linearSpeed ) && linearSpeed > 285.0f )
-						linear *= 285.0f / linearSpeed;
-					if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
-						angular *= 12.5663706f / angularSpeed;
-				}
+				// HL1's normal player-pickup detach preserves motion and clamps
+				// it to hl2_normspeed * 1.5 and 2 * 360 degrees/second.
+				const float linearSpeed = linear.Length();
+				const float angularSpeed = angular.Length();
+				if( std::isfinite( linearSpeed ) && linearSpeed > 285.0f )
+					linear *= 285.0f / linearSpeed;
+				if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
+					angular *= 12.5663706f / angularSpeed;
 
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 
@@ -7963,6 +7954,20 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 							0.5f + ( clampedMass - 0.5f ) * ( 3.5f / 14.5f );
 						bodyInterface.AddImpulse(
 							bodyID, throwDirection * ( throwForce * massFactor ) );
+
+						// Source adds a random angular impulse in degrees/s.
+						// Convert that to radians/s and scale by the body's
+						// approximate mean inertia for Jolt's angular impulse.
+						const float meanInertia = (std::max)( 1.0f,
+							prop.mass * localHalfExtents.LengthSq() * 0.2222222f );
+						Vec3 randomAngularVelocity(
+							RANDOM_FLOAT( -10.0f, 10.0f ),
+							RANDOM_FLOAT( -10.0f, 10.0f ),
+							RANDOM_FLOAT( -10.0f, 10.0f ) );
+						randomAngularVelocity *=
+							massFactor * 0.0174532925f;
+						bodyInterface.AddAngularImpulse(
+							bodyID, randomAngularVelocity * meanInertia );
 					}
 				}
 
