@@ -361,6 +361,14 @@ namespace
 		q[1] = cr * sp * cy + sr * cp * sy;
 		q[2] = cr * cp * sy - sr * sp * cy;
 		q[3] = cr * cp * cy + sr * sp * sy;
+		const float lengthSq =
+			q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+		if( std::isfinite( lengthSq ) && lengthSq > 1.0e-12f )
+		{
+			const float inverseLength = 1.0f / std::sqrt( lengthSq );
+			for( int axis = 0; axis < 4; ++axis )
+				q[axis] *= inverseLength;
+		}
 	}
 
 	static HUDVec3 HUD_RotateByQuaternion( const float q[4], const HUDVec3 &value )
