@@ -50,6 +50,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <cfloat>
 #include <iomanip>
 #include <mutex>
@@ -7148,7 +7150,7 @@ int NPCPhysics_CreateDynamicProp(
 	prop.entity = ent;
 	prop.entityIndex = ENTINDEX( ent );
 	prop.serialNumber = ent->serialnumber;
-	prop.modelIndex = ent->v.modelindex;
+	prop.modelIndex = static_cast<int>( bspModelIndex );
 	prop.bodyID = bodyID;
 	prop.collisionShape = shape;
 	prop.addedToPhysicsSystem = true;
