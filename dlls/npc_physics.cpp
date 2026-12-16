@@ -397,6 +397,7 @@ namespace
 		Vec3 targetVelocity;
 		Vec3 maximumSpeed;
 		Vec3 lastImpulse;
+		Vec3 preContactVelocity;
 		float secondsToArrival;
 		float nextPushDebugTime;
 		bool wasMoving;
@@ -419,6 +420,7 @@ namespace
 			  targetVelocity( 0.0f, 0.0f, 0.0f ),
 			  maximumSpeed( 0.0f, 0.0f, 0.0f ),
 			  lastImpulse( 0.0f, 0.0f, 0.0f ),
+			  preContactVelocity( 0.0f, 0.0f, 0.0f ),
 			  secondsToArrival( 0.0f ),
 			  nextPushDebugTime( 0.0f ),
 			  wasMoving( false ),
@@ -738,7 +740,6 @@ namespace
 		BodyID playerBodyID;
 		BodyID otherBodyID;
 		Vec3 pushDirection;
-		Vec3 playerVelocity;
 		float playerInverseMass;
 		float normalImpulse;
 		float frictionImpulse1;
@@ -751,7 +752,6 @@ namespace
 			  playerBodyID(),
 			  otherBodyID(),
 			  pushDirection( 0.0f, 0.0f, 0.0f ),
-			  playerVelocity( 0.0f, 0.0f, 0.0f ),
 			  playerInverseMass( 0.0f ),
 			  normalImpulse( 0.0f ),
 			  frictionImpulse1( 0.0f ),
@@ -1422,9 +1422,6 @@ namespace
 				!( player->v.flags & FL_CLIENT ) )
 				return;
 
-			const MotionProperties *playerMotion = playerBody.GetMotionProperties();
-			if( !playerMotion )
-				return;
 
 			// The manifold normal points from body 1 toward body 2. Orient it
 			// from the player shadow into the contacted object, as Source's
@@ -1441,7 +1438,9 @@ namespace
 			event.playerBodyID = playerBody.GetID();
 			event.otherBodyID = otherBody.GetID();
 			event.pushDirection = pushDirection;
-			event.playerVelocity = playerMotion->GetLinearVelocity();
+			const MotionProperties *playerMotion = playerBody.GetMotionProperties();
+			if( !playerMotion )
+				return;
 			event.playerInverseMass = playerMotion->GetInverseMass();
 			event.numContactPoints = impulses.mNumContactPoints;
 			for( uint32_t i = 0; i < impulses.mNumContactPoints &&
@@ -1458,10 +1457,7 @@ namespace
 			event.angularFrictionImpulse = std::isfinite( impulses.mAngularFrictionImpulse )
 			? impulses.mAngularFrictionImpulse : 0.0f;
 
-			if( !std::isfinite( event.playerVelocity.GetX() ) ||
-				!std::isfinite( event.playerVelocity.GetY() ) ||
-				!std::isfinite( event.playerVelocity.GetZ() ) ||
-				!std::isfinite( event.playerInverseMass ) ||
+			if( !std::isfinite( event.playerInverseMass ) ||
 				event.playerInverseMass <= 0.0f )
 				return;
 
@@ -4079,6 +4075,11 @@ namespace
 				!std::isfinite( nextWorldVelocity.GetZ() ) )
 				continue;
 
+			// Preserve the exact shadow velocity entering this Jolt substep.
+			// OnContactSolved is dispatched after the velocity solver, so the
+			// body velocity there already includes the reported contact impulse.
+			collider.preContactVelocity = nextWorldVelocity;
+
 			if( controllerUpdated || contactVelocityChange.LengthSq() > 1.0e-6f )
 				collider.lastImpulse = controllerAcceleration + contactVelocityChange;
 
@@ -6525,12 +6526,14 @@ namespace
 
 				const float candidateLimit = getAllowedSpeed( candidate.otherBodyID );
 
-				// Match Source's CPlayerController friction-snapshot calculation.
-				// Jolt's solved normal lambda is the per-step contact response;
-				// multiplying by player inverse mass gives its velocity change.
-				// These are inch-based game units; do not divide by the fixed step.
+				// Match Source's friction-snapshot calculation: use the shadow
+				// controller velocity before contact solving, then add this
+				// contact's normal impulse converted to a velocity change.
+				// Jolt calls OnContactSolved after applying the solver impulses;
+				// its live body velocity would already contain this delta.
+				// Values use GoldSrc inches; do not divide by the fixed step.
+				const float pushSpeed = collider.preContactVelocity.Dot( normal );
 				const float contactVelocity = candidate.normalImpulse * candidate.playerInverseMass;
-				const float pushSpeed = candidate.playerVelocity.Dot( normal );
 				const float pushTotal = pushSpeed + contactVelocity;
 				if( !std::isfinite( pushTotal ) || pushTotal <= candidateLimit )
 					continue;
