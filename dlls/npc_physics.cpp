@@ -399,6 +399,7 @@ namespace
 		bool isPlayerController;
 		bool controllerEnabled;
 		bool updatedSinceLast;
+		bool touchedPhysics;
 
 		NPCPhysicsActorCollider()
 			: entityIndex( -1 ),
@@ -418,7 +419,8 @@ namespace
 			  isMovableObject( false ),
 			  isPlayerController( false ),
 			  controllerEnabled( false ),
-			  updatedSinceLast( false )
+			  updatedSinceLast( false ),
+			  touchedPhysics( false )
 		{
 		}
 	};
@@ -6044,6 +6046,176 @@ namespace
 		}
 	}
 
+	static Vec3 NPCPhysics_ClampPlayerVelocityToContactPlanes(
+		const Vec3 &velocity,
+		const std::vector<Vec3> &normals,
+		const std::vector<float> &limits )
+	{
+		const size_t count = (std::min)( normals.size(), limits.size() );
+		if( count == 0 )
+			return velocity;
+
+		const auto isFinite = []( const Vec3 &value ) -> bool
+		{
+			return std::isfinite( value.GetX() ) &&
+				std::isfinite( value.GetY() ) &&
+				std::isfinite( value.GetZ() );
+		};
+		if( !isFinite( velocity ) )
+			return velocity;
+
+		constexpr float kFeasibilityEpsilon = 1.0e-3f;
+		const auto isFeasible = [&]( const Vec3 &candidate ) -> bool
+		{
+			if( !isFinite( candidate ) )
+				return false;
+
+			for( size_t i = 0; i < count; ++i )
+			{
+				if( candidate.Dot( normals[i] ) > limits[i] + kFeasibilityEpsilon )
+					return false;
+			}
+			return true;
+		};
+
+		if( isFeasible( velocity ) )
+			return velocity;
+
+		// Project onto the intersection of unilateral contact half-spaces:
+		// dot(v, normal[i]) <= pushLimit[i]. Unlike a two-plane crease rule,
+		// this preserves all separating/tangential motion and only removes the
+		// component that violates an actual contact limit. In three dimensions,
+		// the closest feasible point has at most three independent active planes.
+		Vec3 best = Vec3::sZero();
+		float bestDistanceSquared = ( velocity - best ).LengthSq();
+
+		const auto consider = [&]( const Vec3 &candidate )
+		{
+			if( !isFeasible( candidate ) )
+				return;
+
+			const float distanceSquared = ( candidate - velocity ).LengthSq();
+			if( std::isfinite( distanceSquared ) && distanceSquared < bestDistanceSquared )
+			{
+				best = candidate;
+				bestDistanceSquared = distanceSquared;
+			}
+		};
+
+		constexpr float kLambdaEpsilon = 1.0e-5f;
+
+		// One active plane.
+		for( size_t i = 0; i < count; ++i )
+		{
+			const Vec3 &n0 = normals[i];
+			const float lambda0 = velocity.Dot( n0 ) - limits[i];
+			if( lambda0 >= -kLambdaEpsilon )
+				consider( velocity - n0 * (std::max)( 0.0f, lambda0 ) );
+		}
+
+		// Two active planes.
+		for( size_t i = 0; i < count; ++i )
+		{
+			const Vec3 &n0 = normals[i];
+			for( size_t j = i + 1; j < count; ++j )
+			{
+				const Vec3 &n1 = normals[j];
+				const float dot01 = n0.Dot( n1 );
+				const float determinant = 1.0f - dot01 * dot01;
+				if( determinant <= 1.0e-8f )
+					continue;
+
+				const float rhs0 = velocity.Dot( n0 ) - limits[i];
+				const float rhs1 = velocity.Dot( n1 ) - limits[j];
+				const float lambda0 = ( rhs0 - dot01 * rhs1 ) / determinant;
+				const float lambda1 = ( rhs1 - dot01 * rhs0 ) / determinant;
+				if( lambda0 >= -kLambdaEpsilon && lambda1 >= -kLambdaEpsilon )
+				{
+					consider( velocity
+						- n0 * (std::max)( 0.0f, lambda0 )
+						- n1 * (std::max)( 0.0f, lambda1 ) );
+				}
+			}
+		}
+
+		// Three active planes. Solve the 3x3 Gram system with pivoting so
+		// nearly parallel or otherwise dependent planes are safely ignored.
+		for( size_t i = 0; i < count; ++i )
+		{
+			const Vec3 &n0 = normals[i];
+			for( size_t j = i + 1; j < count; ++j )
+			{
+				const Vec3 &n1 = normals[j];
+				for( size_t k = j + 1; k < count; ++k )
+				{
+					const Vec3 &n2 = normals[k];
+					float matrix[3][4] = {
+						{ 1.0f, n0.Dot( n1 ), n0.Dot( n2 ),
+							velocity.Dot( n0 ) - limits[i] },
+						{ n1.Dot( n0 ), 1.0f, n1.Dot( n2 ),
+							velocity.Dot( n1 ) - limits[j] },
+						{ n2.Dot( n0 ), n2.Dot( n1 ), 1.0f,
+							velocity.Dot( n2 ) - limits[k] }
+					};
+
+					bool solvable = true;
+					for( int column = 0; column < 3; ++column )
+					{
+						int pivot = column;
+						for( int row = column + 1; row < 3; ++row )
+						{
+							if( std::fabs( matrix[row][column] ) >
+								std::fabs( matrix[pivot][column] ) )
+								pivot = row;
+						}
+						if( std::fabs( matrix[pivot][column] ) < 1.0e-8f )
+						{
+							solvable = false;
+							break;
+						}
+
+						if( pivot != column )
+						{
+							for( int component = column; component < 4; ++component )
+								std::swap( matrix[column][component], matrix[pivot][component] );
+						}
+
+						const float inversePivot = 1.0f / matrix[column][column];
+						for( int component = column; component < 4; ++component )
+							matrix[column][component] *= inversePivot;
+
+						for( int row = 0; row < 3; ++row )
+						{
+							if( row == column )
+								continue;
+							const float factor = matrix[row][column];
+							for( int component = column; component < 4; ++component )
+								matrix[row][component] -= factor * matrix[column][component];
+						}
+					}
+
+					if( !solvable )
+						continue;
+
+					const float lambda0 = matrix[0][3];
+					const float lambda1 = matrix[1][3];
+					const float lambda2 = matrix[2][3];
+					if( lambda0 >= -kLambdaEpsilon &&
+						lambda1 >= -kLambdaEpsilon &&
+						lambda2 >= -kLambdaEpsilon )
+					{
+						consider( velocity
+							- n0 * (std::max)( 0.0f, lambda0 )
+							- n1 * (std::max)( 0.0f, lambda1 )
+							- n2 * (std::max)( 0.0f, lambda2 ) );
+					}
+				}
+			}
+		}
+
+		return best;
+	}
+
 	static void NPCPhysics_ProcessPlayerControllerContacts(
 		BodyInterface &bodyInterface )
 	{
@@ -6062,43 +6234,69 @@ namespace
 		for( size_t i = 0; i < pending.size(); ++i )
 		{
 			const NPCPhysicsPendingPlayerControllerContact &event = pending[i];
+			if( event.playerEntityIndex <= 0 ||
+				!gpGlobals ||
+				event.playerEntityIndex >= gpGlobals->maxEntities ||
+				event.playerBodyID.IsInvalid() ||
+				!bodyInterface.IsAdded( event.playerBodyID ) )
+				continue;
+
 			bool alreadyProcessed = false;
 			for( size_t previous = 0; previous < i; ++previous )
+			{
 				if( pending[previous].playerBodyID == event.playerBodyID )
 				{
 					alreadyProcessed = true;
 					break;
 				}
+			}
 			if( alreadyProcessed )
-				continue;
-
-			if( event.playerBodyID.IsInvalid() ||
-				!bodyInterface.IsAdded( event.playerBodyID ) ||
-				event.otherBodyID.IsInvalid() ||
-				!bodyInterface.IsAdded( event.otherBodyID ) )
 				continue;
 
 			const int colliderIndex =
 				NPCPhysics_FindActorCollider( event.playerEntityIndex );
 			if( colliderIndex < 0 )
 				continue;
+
 			NPCPhysicsActorCollider &collider = g_actorColliders[colliderIndex];
 			if( !collider.isPlayerController ||
 				collider.bodyID != event.playerBodyID )
 				continue;
 
+			edict_t *player = INDEXENT( event.playerEntityIndex );
+			if( !player || player->free ||
+				player->serialnumber != collider.serialNumber ||
+				!( player->v.flags & FL_CLIENT ) )
+				continue;
+
+			// The contact itself is meaningful even when the player's requested
+			// velocity is already separating or below its push-speed allowance.
+			// The post-step reconciler uses this to distinguish physics interaction
+			// from an ordinary PMove-only frame.
+			collider.touchedPhysics = true;
+
+			const Vec3 velocity = bodyInterface.GetLinearVelocity( event.playerBodyID );
+			if( !std::isfinite( velocity.GetX() ) ||
+				!std::isfinite( velocity.GetY() ) ||
+				!std::isfinite( velocity.GetZ() ) )
+				continue;
+
 			const auto getAllowedSpeed = [&]( const BodyID &otherID ) -> float
 			{
-				if( bodyInterface.GetMotionType( otherID ) != EMotionType::Dynamic )
+				if( otherID.IsInvalid() || !bodyInterface.IsAdded( otherID ) ||
+					bodyInterface.GetMotionType( otherID ) != EMotionType::Dynamic )
 					return 0.0f;
+
 				BodyLockRead otherLock(
 					g_npcPhysics.system->GetBodyLockInterface(), otherID );
 				if( !otherLock.Succeeded() )
 					return 0.0f;
+
 				const MotionProperties *motion =
 					otherLock.GetBody().GetMotionProperties();
 				if( !motion )
 					return 0.0f;
+
 				const float inverseMass = motion->GetInverseMass();
 				const float mass = inverseMass > 0.0f
 					? 1.0f / inverseMass : FLT_MAX;
@@ -6106,104 +6304,228 @@ namespace
 					? speedLimit : 0.0f;
 			};
 
-			const Vec3 velocity = bodyInterface.GetLinearVelocity( event.playerBodyID );
-			const float eventLimit = getAllowedSpeed( event.otherBodyID );
-			if( event.pushDirection.GetZ() < -0.99f ||
-				velocity.Dot( event.pushDirection ) <= eventLimit + 0.01f )
-				continue;
-
 			std::vector<Vec3> blockingNormals;
 			std::vector<float> blockingLimits;
-			for( size_t j = i; j < pending.size(); ++j )
+			blockingNormals.reserve( 8 );
+			blockingLimits.reserve( 8 );
+
+			// Collect every current contact for this player, not just contacts
+			// appearing after the first event. A ground contact must not prevent a
+			// side contact from being considered, and all planes must participate
+			// in the final projection even when the initial velocity is tangential
+			// to one of them.
+			for( size_t j = 0; j < pending.size(); ++j )
 			{
 				const NPCPhysicsPendingPlayerControllerContact &candidate = pending[j];
 				if( candidate.playerBodyID != event.playerBodyID ||
+					candidate.playerEntityIndex != event.playerEntityIndex ||
 					candidate.otherBodyID.IsInvalid() ||
-					!bodyInterface.IsAdded( candidate.otherBodyID ) ||
-					candidate.pushDirection.GetZ() < -0.99f )
+					!bodyInterface.IsAdded( candidate.otherBodyID ) )
+					continue;
+
+				Vec3 normal = candidate.pushDirection;
+				const float normalLength = normal.Length();
+				if( !std::isfinite( normalLength ) || normalLength < 0.5f )
+					continue;
+				normal /= normalLength;
+
+				// GoldSrc owns ordinary floor support. Keep Source's flat-ground
+				// exception, but do not let it hide walls or other support planes.
+				if( normal.GetZ() < -0.99f )
 					continue;
 
 				const float candidateLimit = getAllowedSpeed( candidate.otherBodyID );
-				if( velocity.Dot( candidate.pushDirection ) <= candidateLimit + 0.01f )
-					continue;
-
 				bool duplicate = false;
 				for( size_t n = 0; n < blockingNormals.size(); ++n )
 				{
-					if( blockingNormals[n].Dot( candidate.pushDirection ) > 0.99f )
+					if( blockingNormals[n].Dot( normal ) > 0.99f )
 					{
 						blockingLimits[n] = (std::min)( blockingLimits[n], candidateLimit );
 						duplicate = true;
 						break;
 					}
 				}
-				if( !duplicate )
+				if( !duplicate && blockingNormals.size() < 8 )
 				{
-					blockingNormals.push_back( candidate.pushDirection );
+					blockingNormals.push_back( normal );
 					blockingLimits.push_back( candidateLimit );
 				}
 			}
 
-			Vec3 correctedVelocity = velocity;
-			if( blockingNormals.size() > 2 )
-			{
-				// Source CNormalList stops at an acute corner if the requested
-				// velocity still points into any of more than two planes.
-				for( size_t n = 0; n < blockingNormals.size(); ++n )
-					if( velocity.Dot( blockingNormals[n] ) > 0.0f )
-					{
-						correctedVelocity = Vec3::sZero();
-						break;
-					}
-			}
-			else if( blockingNormals.size() == 2 )
-			{
-				Vec3 crease = blockingNormals[0].Cross( blockingNormals[1] );
-				const float creaseLengthSq = crease.LengthSq();
-				if( creaseLengthSq > 0.0001f )
-				{
-					crease /= std::sqrt( creaseLengthSq );
-					correctedVelocity = crease * velocity.Dot( crease );
-				}
-				else
-				{
-					const float dot = velocity.Dot( blockingNormals[0] );
-					if( dot > blockingLimits[0] )
-						correctedVelocity -= blockingNormals[0] *
-							( dot - blockingLimits[0] );
-				}
-			}
-			else if( blockingNormals.size() == 1 )
-			{
-				const float dot = velocity.Dot( blockingNormals[0] );
-				if( dot > blockingLimits[0] )
-					correctedVelocity -= blockingNormals[0] *
-						( dot - blockingLimits[0] );
-			}
+			if( blockingNormals.empty() )
+				continue;
 
+			const Vec3 correctedVelocity = NPCPhysics_ClampPlayerVelocityToContactPlanes(
+				velocity, blockingNormals, blockingLimits );
 			if( !std::isfinite( correctedVelocity.GetX() ) ||
 				!std::isfinite( correctedVelocity.GetY() ) ||
 				!std::isfinite( correctedVelocity.GetZ() ) )
 				continue;
 
 			const Vec3 velocityChange = correctedVelocity - velocity;
+			if( velocityChange.LengthSq() <= 1.0e-6f )
+				continue;
+
 			bodyInterface.SetLinearVelocity( event.playerBodyID, correctedVelocity );
 			collider.lastImpulse += velocityChange;
 
 			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
 				gpGlobals && gpGlobals->time >= collider.nextPushDebugTime )
 			{
+				const float beforeSpeed = velocity.Length();
+				const float afterSpeed = correctedVelocity.Length();
 				ALERT(
 					at_console,
-					"[NPC physics] Player shadow push limit: player=%d speed=%.1f->%.1f limit=%.1f planes=%d.
-",
+					"[NPC physics] Player contact planes: player=%d speed=%.1f->%.1f planes=%d.\n",
 					event.playerEntityIndex,
-					velocity.Dot( event.pushDirection ),
-					correctedVelocity.Dot( event.pushDirection ),
-					eventLimit, static_cast<int>( blockingNormals.size() )
+					beforeSpeed,
+					afterSpeed,
+					static_cast<int>( blockingNormals.size() )
 				);
 				collider.nextPushDebugTime = gpGlobals->time + 0.5f;
 			}
+		}
+	}
+
+	static void NPCPhysics_SynchronizePlayerControllers( BodyInterface &bodyInterface )
+	{
+		if( !gpGlobals || !g_engfuncs.pfnSetOrigin )
+			return;
+
+		for( size_t i = 0; i < g_actorColliders.size(); ++i )
+		{
+			NPCPhysicsActorCollider &collider = g_actorColliders[i];
+			if( !collider.isPlayerController || !collider.touchedPhysics ||
+				collider.bodyID.IsInvalid() ||
+				!bodyInterface.IsAdded( collider.bodyID ) ||
+				collider.entityIndex <= 0 ||
+				collider.entityIndex >= gpGlobals->maxEntities )
+				continue;
+
+			edict_t *player = INDEXENT( collider.entityIndex );
+			if( !player || player->free ||
+				player->serialnumber != collider.serialNumber ||
+				!( player->v.flags & FL_CLIENT ) )
+			{
+				collider.touchedPhysics = false;
+				continue;
+			}
+
+			const RVec3 bodyPosition = bodyInterface.GetPosition( collider.bodyID );
+			const Vec3 bodyOrigin(
+				static_cast<float>( bodyPosition.GetX() ),
+				static_cast<float>( bodyPosition.GetY() ),
+				static_cast<float>( bodyPosition.GetZ() ) );
+			const Vec3 entityOrigin = bodyOrigin - collider.centerOffset;
+			if( !std::isfinite( entityOrigin.GetX() ) ||
+				!std::isfinite( entityOrigin.GetY() ) ||
+				!std::isfinite( entityOrigin.GetZ() ) )
+			{
+				collider.touchedPhysics = false;
+				continue;
+			}
+
+			const auto getGroundVelocity = [&]( const Vec3 &origin ) -> Vec3
+			{
+				if( !( player->v.flags & FL_ONGROUND ) ||
+					!player->v.groundentity || player->v.groundentity->free )
+					return Vec3::sZero();
+
+				const int propIndex = NPCPhysics_FindDynamicProp( player->v.groundentity );
+				if( propIndex < 0 )
+					return Vec3::sZero();
+
+				const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
+				if( prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
+					return Vec3::sZero();
+
+				const RVec3 contactPoint(
+					origin.GetX() + ( player->v.mins[0] + player->v.maxs[0] ) * 0.5f,
+					origin.GetY() + ( player->v.mins[1] + player->v.maxs[1] ) * 0.5f,
+					origin.GetZ() + player->v.mins[2] + 0.5f );
+				const Vec3 groundVelocity =
+					bodyInterface.GetPointVelocity( prop.bodyID, contactPoint );
+				if( !std::isfinite( groundVelocity.GetX() ) ||
+					!std::isfinite( groundVelocity.GetY() ) ||
+					!std::isfinite( groundVelocity.GetZ() ) )
+					return Vec3::sZero();
+
+				return groundVelocity;
+			};
+
+			const Vec3 groundVelocity = getGroundVelocity( entityOrigin );
+			const Vec3 shadowVelocity =
+				bodyInterface.GetLinearVelocity( collider.bodyID );
+			if( !std::isfinite( shadowVelocity.GetX() ) ||
+				!std::isfinite( shadowVelocity.GetY() ) ||
+				!std::isfinite( shadowVelocity.GetZ() ) )
+			{
+				collider.touchedPhysics = false;
+				continue;
+			}
+
+			// Source's GetShadowVelocity reports velocity relative to its moving
+			// VPhysics support. GoldSrc's next PMove pass adds that support velocity
+			// through SV_UpdatePlayerBaseVelocity, so do not store it twice.
+			const Vec3 playerVelocity = shadowVelocity - groundVelocity;
+			const ::Vector targetOrigin(
+				entityOrigin.GetX(), entityOrigin.GetY(), entityOrigin.GetZ() );
+			TraceResult trace;
+			UTIL_TraceHull(
+				targetOrigin,
+				targetOrigin,
+				dont_ignore_monsters,
+				( player->v.flags & FL_DUCKING ) ? head_hull : human_hull,
+				player,
+				&trace );
+
+			if( trace.fStartSolid || trace.fAllSolid )
+			{
+				// Keep GoldSrc's last valid PMove origin if the physics result
+				// would leave the player's standing/crouching hull embedded.
+				const Vec3 fallbackOrigin(
+					player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+				const Vec3 fallbackBodyOrigin =
+					fallbackOrigin + collider.centerOffset;
+				const Vec3 fallbackGroundVelocity =
+					getGroundVelocity( fallbackOrigin );
+				Vec3 fallbackPlayerVelocity(
+					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
+				fallbackPlayerVelocity += fallbackGroundVelocity;
+
+				bodyInterface.SetPositionAndRotation(
+					collider.bodyID,
+					RVec3( fallbackBodyOrigin.GetX(),
+						fallbackBodyOrigin.GetY(), fallbackBodyOrigin.GetZ() ),
+					Quat::sIdentity(),
+					EActivation::Activate );
+				bodyInterface.SetLinearVelocity(
+					collider.bodyID, fallbackPlayerVelocity );
+
+				collider.position = fallbackBodyOrigin;
+				collider.targetPosition = fallbackBodyOrigin;
+				collider.targetVelocity = Vec3(
+					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
+				collider.touchedPhysics = false;
+				continue;
+			}
+
+			const float newOrigin[3] = {
+				entityOrigin.GetX(), entityOrigin.GetY(), entityOrigin.GetZ()
+			};
+			const Vec3 previousOrigin(
+				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+			if( ( entityOrigin - previousOrigin ).LengthSq() > 1.0e-4f )
+				g_engfuncs.pfnSetOrigin( player, newOrigin );
+
+			player->v.velocity[0] = playerVelocity.GetX();
+			player->v.velocity[1] = playerVelocity.GetY();
+			player->v.velocity[2] = playerVelocity.GetZ();
+
+			collider.position = bodyOrigin;
+			collider.targetPosition = bodyOrigin;
+			collider.targetVelocity = playerVelocity;
+			collider.touchedPhysics = false;
 		}
 	}
 
@@ -7299,6 +7621,8 @@ namespace
 		NPCPhysics_RemoveGibbedRagdolls();
 		NPCPhysics_RemoveInvalidDynamicProps();
 		NPCPhysics_UpdateDynamicProps();
+		if( steps > 0 )
+			NPCPhysics_SynchronizePlayerControllers( bodyInterface );
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
 		{
