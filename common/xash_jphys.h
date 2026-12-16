@@ -42,15 +42,25 @@ static inline float XASH_Jphys_ReadF32LE( const unsigned char *p )
 static inline uint32_t XASH_Jphys_CRC32( const void *data, size_t length )
 {
 	const unsigned char *bytes = (const unsigned char *)data;
+	static uint32_t table[256];
+	static int tableReady = 0;
 	uint32_t crc = 0xFFFFFFFFu;
 	size_t i;
-	for( i = 0; i < length; ++i )
+	if( !tableReady )
 	{
-		unsigned int bit;
-		crc ^= bytes[i];
-		for( bit = 0; bit < 8; ++bit )
-			crc = ( crc >> 1 ) ^ ( ( crc & 1u ) ? 0xEDB88320u : 0u );
+		unsigned int entry;
+		for( entry = 0; entry < 256; ++entry )
+		{
+			uint32_t value = entry;
+			unsigned int bit;
+			for( bit = 0; bit < 8; ++bit )
+				value = ( value >> 1 ) ^ ( ( value & 1u ) ? 0xEDB88320u : 0u );
+			table[entry] = value;
+		}
+		tableReady = 1;
 	}
+	for( i = 0; i < length; ++i )
+		crc = ( crc >> 8 ) ^ table[( crc ^ bytes[i] ) & 0xFFu];
 	return crc ^ 0xFFFFFFFFu;
 }
 
@@ -100,8 +110,7 @@ static inline int XASH_Jphys_Validate(
 		modelIndex = XASH_Jphys_ReadU32LE( data + cursor );
 		pieceCount = XASH_Jphys_ReadU32LE( data + cursor + 4 );
 		if( modelIndex == 0 || modelIndex >= XASH_JPHYS_MAX_MODELS ||
-			seen[modelIndex] || pieceCount == 0 ||
-			pieceCount > XASH_JPHYS_MAX_PIECES_PER_MODEL )
+			seen[modelIndex] || pieceCount > XASH_JPHYS_MAX_PIECES_PER_MODEL )
 			return 0;
 		seen[modelIndex] = 1;
 
