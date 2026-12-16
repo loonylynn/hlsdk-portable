@@ -386,7 +386,6 @@ namespace
 		int serialNumber;
 		int modelIndex;
 		BodyID bodyID;
-		Quat defaultRotation;
 		Ref<Shape> collisionShape;
 		bool addedToPhysicsSystem;
 		bool motionEnabled;
@@ -399,7 +398,6 @@ namespace
 			  serialNumber( 0 ),
 			  modelIndex( 0 ),
 			  bodyID(),
-			  defaultRotation( Quat::sIdentity() ),
 			  addedToPhysicsSystem( false ),
 			  motionEnabled( true ),
 			  mass( 0.0f ),
@@ -1599,6 +1597,145 @@ namespace
 			cr * cp * cy + sr * sp * sy
 		);
 		return result.Normalized();
+	}
+
+	static Vec3 NPCPhysics_CrossProduct( const Vec3 &a, const Vec3 &b )
+	{
+		return Vec3(
+			a.GetY() * b.GetZ() - a.GetZ() * b.GetY(),
+			a.GetZ() * b.GetX() - a.GetX() * b.GetZ(),
+			a.GetX() * b.GetY() - a.GetY() * b.GetX()
+		);
+	}
+
+	static float NPCPhysics_RotationComponent( const Vec3 &value, int axis )
+	{
+		switch( axis )
+		{
+		case 0: return value.GetX();
+		case 1: return value.GetY();
+		default: return value.GetZ();
+		}
+	}
+
+	static void NPCPhysics_OrthogonalizeRotationBasis(
+		Vec3 basis[3],
+		int column )
+	{
+		const int index0 = column;
+		const int index1 = ( column + 1 ) % 3;
+		const int index2 = ( column + 2 ) % 3;
+
+		// This is Valve's MatrixOrthogonalize ordering. The column being
+		// aligned is preserved; the other two are rebuilt around it.
+		basis[index2] = NPCPhysics_CrossProduct(
+			basis[index0], basis[index1] );
+		basis[index1] = NPCPhysics_CrossProduct(
+			basis[index2], basis[index0] );
+
+		const float length2 = basis[index2].Length();
+		const float length1 = basis[index1].Length();
+		if( length2 > 0.000001f && std::isfinite( length2 ) )
+			basis[index2] *= 1.0f / length2;
+		if( length1 > 0.000001f && std::isfinite( length1 ) )
+			basis[index1] *= 1.0f / length1;
+	}
+
+	static Quat NPCPhysics_QuaternionFromRotationBasis( const Vec3 basis[3] )
+	{
+		// The three vectors are the matrix columns, matching AngleMatrix.
+		const float m00 = basis[0].GetX();
+		const float m01 = basis[1].GetX();
+		const float m02 = basis[2].GetX();
+		const float m10 = basis[0].GetY();
+		const float m11 = basis[1].GetY();
+		const float m12 = basis[2].GetY();
+		const float m20 = basis[0].GetZ();
+		const float m21 = basis[1].GetZ();
+		const float m22 = basis[2].GetZ();
+
+		const float trace = m00 + m11 + m22;
+		float x, y, z, w;
+		if( trace > 0.0f )
+		{
+			const float scale = sqrtf( trace + 1.0f ) * 2.0f;
+			w = 0.25f * scale;
+			x = ( m21 - m12 ) / scale;
+			y = ( m02 - m20 ) / scale;
+			z = ( m10 - m01 ) / scale;
+		}
+		else if( m00 > m11 && m00 > m22 )
+		{
+			const float scale = sqrtf( (std::max)( 0.0f,
+				1.0f + m00 - m11 - m22 ) ) * 2.0f;
+			if( scale <= 0.000001f )
+				return Quat::sIdentity();
+			w = ( m21 - m12 ) / scale;
+			x = 0.25f * scale;
+			y = ( m01 + m10 ) / scale;
+			z = ( m02 + m20 ) / scale;
+		}
+		else if( m11 > m22 )
+		{
+			const float scale = sqrtf( (std::max)( 0.0f,
+				1.0f + m11 - m00 - m22 ) ) * 2.0f;
+			if( scale <= 0.000001f )
+				return Quat::sIdentity();
+			w = ( m02 - m20 ) / scale;
+			x = ( m01 + m10 ) / scale;
+			y = 0.25f * scale;
+			z = ( m12 + m21 ) / scale;
+		}
+		else
+		{
+			const float scale = sqrtf( (std::max)( 0.0f,
+				1.0f + m22 - m00 - m11 ) ) * 2.0f;
+			if( scale <= 0.000001f )
+				return Quat::sIdentity();
+			w = ( m10 - m01 ) / scale;
+			x = ( m02 + m20 ) / scale;
+			y = ( m12 + m21 ) / scale;
+			z = 0.25f * scale;
+		}
+
+		return Quat( x, y, z, w ).Normalized();
+	}
+
+	static Quat NPCPhysics_AlignCarryRotation(
+		const Quat &rotationInPlayerSpace )
+	{
+		const float cosineAlignAngle = 0.866025403784f; // DOT_30DEGREE
+		Vec3 basis[3] =
+		{
+			rotationInPlayerSpace * Vec3( 1.0f, 0.0f, 0.0f ),
+			rotationInPlayerSpace * Vec3( 0.0f, 1.0f, 0.0f ),
+			rotationInPlayerSpace * Vec3( 0.0f, 0.0f, 1.0f )
+		};
+
+		// Exact AlignAngles traversal: align Z first, then Y, then X.
+		for( int column = 2; column >= 0; --column )
+		{
+			for( int axis = 0; axis < 3; ++axis )
+			{
+				const float component =
+					NPCPhysics_RotationComponent( basis[column], axis );
+				if( fabsf( component ) > cosineAlignAngle )
+				{
+					const float sign = component < 0.0f ? -1.0f : 1.0f;
+					if( axis == 0 )
+						basis[column] = Vec3( sign, 0.0f, 0.0f );
+					else if( axis == 1 )
+						basis[column] = Vec3( 0.0f, sign, 0.0f );
+					else
+						basis[column] = Vec3( 0.0f, 0.0f, sign );
+
+					NPCPhysics_OrthogonalizeRotationBasis( basis, column );
+					break;
+				}
+			}
+		}
+
+		return NPCPhysics_QuaternionFromRotationBasis( basis );
 	}
 
 	static bool NPCPhysics_GetStudioHeader( edict_t *ent, studiohdr_t **headerOut, bool reportErrors = false )
@@ -7548,6 +7685,11 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 
 	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
 		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
+	const Quat currentBodyRotation = bodyInterface.GetRotation( prop.bodyID );
+	const Quat rotationInPlayerSpace =
+		( playerYaw.Conjugated() * currentBodyRotation ).Normalized();
+	const Quat alignedRotation =
+		NPCPhysics_AlignCarryRotation( rotationInPlayerSpace );
 	// Jolt's shape bounds are expressed relative to the true COM. Unlike
 	// pev->mins/maxs, they remain local-space bounds when the brush rotates.
 	if( !prop.collisionShape.GetPtr() )
@@ -7562,7 +7704,7 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propEntityIndex = ENTINDEX( targetEntity );
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.bodyID;
-	grab.relativeRotation = ( playerYaw.Conjugated() * prop.defaultRotation ).Normalized();
+	grab.relativeRotation = alignedRotation;
 	grab.localCenterFromCOM = shapeBounds.GetCenter();
 	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.holdDistance = 56.0f;
@@ -7857,7 +7999,6 @@ int NPCPhysics_CreateDynamicProp(
 	prop.serialNumber = ent->serialnumber;
 	prop.modelIndex = static_cast<int>( bspModelIndex );
 	prop.bodyID = bodyID;
-	prop.defaultRotation = rotation;
 	prop.collisionShape = shape;
 	prop.addedToPhysicsSystem = true;
 	prop.motionEnabled = true;
