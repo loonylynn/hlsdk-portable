@@ -2292,7 +2292,7 @@ namespace
 			 * disconnected/concave assembly around its weighted COM.
 			 */
 			compoundSettings.AddShape(
-				Vec3::sZero(), Quat::sIdentity(), hullResult.GetPtr() );
+				Vec3::sZero(), Quat::sIdentity(), hullResult.Get().GetPtr() );
 
 			for( uint32_t faceIndex = 0; faceIndex < faceCount; ++faceIndex )
 			{
@@ -6093,8 +6093,8 @@ namespace
 			const Vec3 localMin = localBounds.mMin + centerOfMass;
 			const Vec3 localMax = localBounds.mMax + centerOfMass;
 			const Vec3 worldOrigin( origin[0], origin[1], origin[2] );
-			Vec3 worldMin( FLT_MAX, FLT_MAX, FLT_MAX );
-			Vec3 worldMax( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+			float worldMin[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
+			float worldMax[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
 
 			for( int corner = 0; corner < 8; ++corner )
 			{
@@ -6111,14 +6111,14 @@ namespace
 				}
 			}
 
-			const Vector mins(
-				worldMin.GetX() - origin[0],
-				worldMin.GetY() - origin[1],
-				worldMin.GetZ() - origin[2] );
-			const Vector maxs(
-				worldMax.GetX() - origin[0],
-				worldMax.GetY() - origin[1],
-				worldMax.GetZ() - origin[2] );
+			const ::Vector mins(
+				worldMin[0] - origin[0],
+				worldMin[1] - origin[1],
+				worldMin[2] - origin[2] );
+			const ::Vector maxs(
+				worldMax[0] - origin[0],
+				worldMax[1] - origin[1],
+				worldMax[2] - origin[2] );
 			bool boundsChanged = false;
 			for( int axis = 0; axis < 3; ++axis )
 			{
@@ -7105,9 +7105,9 @@ int NPCPhysics_CreateDynamicProp(
 	}
 	mass = (std::max)( 0.5f, (std::min)( mass, 10000.0f ) );
 
-	const Vector origin(
+	const ::Vector origin(
 		ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
-	const Quat rotation = NPCPhysics_AnglesToQuaternion( Vector(
+	const Quat rotation = NPCPhysics_AnglesToQuaternion( ::Vector(
 		ent->v.angles[0], ent->v.angles[1], ent->v.angles[2] ) );
 	const Vec3 worldCOMOffset = rotation * shape->GetCenterOfMass();
 
@@ -7250,7 +7250,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 			ALERT( at_console, "[NPC physics] Brush mesh API lookup returned NULL.\n" );
 		}
 
-BSP API init block	}
+	}
 	else
 	{
 		ALERT( at_console, "[NPC physics] Native-object bridge has no getter callback.\n" );
