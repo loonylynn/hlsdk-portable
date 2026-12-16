@@ -154,9 +154,17 @@ namespace
 		double dist;
 	};
 
+	struct ConvexFace
+	{
+		Vec3d normal;
+		double dist;
+		std::vector<uint32_t> indices;
+	};
+
 	struct ConvexPiece
 	{
 		std::vector<Vec3d> points;
+		std::vector<ConvexFace> faces;
 	};
 
 	struct ModelData
@@ -185,7 +193,9 @@ namespace
 
 	struct BuildContext
 	{
-		const BSPData &bsp;
+		const std::vector<Plane> &planes;
+		const std::vector<Node> &nodes;
+		const std::vector<int32_t> &leafContents;
 		ModelData &model;
 		std::vector<HalfSpace> constraints;
 		uint32_t visitedNodes;
@@ -199,8 +209,14 @@ namespace
 		static const uint64_t MAX_VALIDATION_TESTS = 100000000;
 		static const uint32_t MAX_CONVEX_PIECES = XASH_JPHYS_MAX_PIECES_PER_MODEL;
 
-		BuildContext( const BSPData &inBSP, ModelData &inModel )
-			: bsp( inBSP ),
+		BuildContext(
+			const std::vector<Plane> &inPlanes,
+			const std::vector<Node> &inNodes,
+			const std::vector<int32_t> &inLeafContents,
+			ModelData &inModel )
+			: planes( inPlanes ),
+			  nodes( inNodes ),
+			  leafContents( inLeafContents ),
 			  model( inModel ),
 			  visitedNodes( 0 ),
 			  intersectionTests( 0 ),
@@ -228,11 +244,13 @@ namespace
 		bool MeasureConvexCell(
 			const std::vector<Vec3d> &points,
 			double &volumeOut,
-			Vec3d &centerOut )
+			Vec3d &centerOut,
+			std::vector<ConvexFace> &facesOut )
 		{
 			std::vector<HalfSpace> uniquePlanes;
 			double signedVolume = 0.0;
 			double signedMoment[3] = { 0.0, 0.0, 0.0 };
+			facesOut.clear();
 
 			for( size_t i = 0; i < constraints.size(); ++i )
 			{
@@ -261,11 +279,11 @@ namespace
 			for( size_t planeIndex = 0; planeIndex < uniquePlanes.size(); ++planeIndex )
 			{
 				const HalfSpace &plane = uniquePlanes[planeIndex];
-				std::vector<size_t> facePoints;
+				std::vector<uint32_t> facePoints;
 				for( size_t pointIndex = 0; pointIndex < points.size(); ++pointIndex )
 				{
 					if( std::fabs( Dot( plane.normal, points[pointIndex] ) - plane.dist ) < 0.002 )
-						facePoints.push_back( pointIndex );
+						facePoints.push_back( static_cast<uint32_t>( pointIndex ) );
 				}
 				if( facePoints.size() < 3 )
 					continue;
@@ -286,7 +304,7 @@ namespace
 
 				std::sort(
 					facePoints.begin(), facePoints.end(),
-					[&]( size_t a, size_t b )
+					[&]( uint32_t a, uint32_t b )
 					{
 						const Vec3d da = points[a] - faceCenter;
 						const Vec3d db = points[b] - faceCenter;
@@ -295,6 +313,19 @@ namespace
 						return angleA < angleB;
 					}
 				);
+
+				Vec3d areaVector;
+				for( size_t i = 0; i < facePoints.size(); ++i )
+				{
+					const Vec3d a = points[facePoints[i]] - faceCenter;
+					const Vec3d b = points[facePoints[( i + 1 ) % facePoints.size()]] - faceCenter;
+					areaVector = areaVector + Cross( a, b );
+				}
+				const double signedArea = Dot( areaVector, plane.normal );
+				if( std::fabs( signedArea ) <= 1.0e-5 )
+					continue;
+				if( signedArea < 0.0 )
+					std::reverse( facePoints.begin(), facePoints.end() );
 
 				const Vec3d &v0 = points[facePoints[0]];
 				for( size_t i = 1; i + 1 < facePoints.size(); ++i )
@@ -308,17 +339,17 @@ namespace
 					signedMoment[1] += tetraVolume * tetraCentroid.y;
 					signedMoment[2] += tetraVolume * tetraCentroid.z;
 				}
+
+				ConvexFace face;
+				face.normal = plane.normal;
+				face.dist = plane.dist;
+				face.indices.swap( facePoints );
+				facesOut.push_back( std::move( face ) );
 			}
 
-			if( !IsFinite( signedVolume ) || std::fabs( signedVolume ) <= 0.0001 )
+			if( facesOut.size() < 4 ||
+				!IsFinite( signedVolume ) || signedVolume <= 0.0001 )
 				return false;
-			if( signedVolume < 0.0 )
-			{
-				signedVolume = -signedVolume;
-				signedMoment[0] = -signedMoment[0];
-				signedMoment[1] = -signedMoment[1];
-				signedMoment[2] = -signedMoment[2];
-			}
 			volumeOut = signedVolume;
 			centerOut = Vec3d(
 				signedMoment[0] / signedVolume,
@@ -439,13 +470,13 @@ namespace
 
 			double pieceVolume = 0.0;
 			Vec3d pieceCenter;
-			if( !MeasureConvexCell( points, pieceVolume, pieceCenter ) )
+			ConvexPiece piece;
+			if( !MeasureConvexCell( points, pieceVolume, pieceCenter, piece.faces ) )
 				return true;
 
 			if( model.pieces.size() >= MAX_CONVEX_PIECES )
 				return false;
 
-			ConvexPiece piece;
 			piece.points.swap( points );
 			model.pieces.push_back( std::move( piece ) );
 			model.volume += pieceVolume;
@@ -458,9 +489,9 @@ namespace
 		bool VisitLeaf( int32_t leafIndex )
 		{
 			if( leafIndex < 0 ||
-				static_cast<size_t>( leafIndex ) >= bsp.leafContents.size() )
+				static_cast<size_t>( leafIndex ) >= leafContents.size() )
 				return false;
-			return bsp.leafContents[static_cast<size_t>( leafIndex )] != CONTENTS_SOLID ||
+			return leafContents[static_cast<size_t>( leafIndex )] != CONTENTS_SOLID ||
 				BuildSolidLeaf();
 		}
 
@@ -470,18 +501,20 @@ namespace
 				return false;
 			if( nodeIndex < 0 )
 				return VisitLeaf( -1 - nodeIndex );
-			if( static_cast<size_t>( nodeIndex ) >= bsp.nodes.size() )
+			if( static_cast<size_t>( nodeIndex ) >= nodes.size() )
 				return false;
 
-			const Node &node = bsp.nodes[static_cast<size_t>( nodeIndex )];
+			const Node &node = nodes[static_cast<size_t>( nodeIndex )];
 			if( node.planenum < 0 ||
-				static_cast<size_t>( node.planenum ) >= bsp.planes.size() )
+				static_cast<size_t>( node.planenum ) >= planes.size() )
 				return false;
 
-			const Plane &plane = bsp.planes[static_cast<size_t>( node.planenum )];
+			const Plane &plane = planes[static_cast<size_t>( node.planenum )];
+			/* Convert the BSP's map-space plane to this inline model's space. */
+			const double localDist = plane.dist - Dot( plane.normal, model.origin );
 			HalfSpace front;
 			front.normal = plane.normal * -1.0;
-			front.dist = -plane.dist;
+			front.dist = -localDist;
 			const size_t previousSize = constraints.size();
 			constraints.push_back( front );
 			const bool frontOK = Traverse( node.children[0], depth + 1 );
@@ -491,7 +524,7 @@ namespace
 
 			HalfSpace back;
 			back.normal = plane.normal;
-			back.dist = plane.dist;
+			back.dist = localDist;
 			constraints.push_back( back );
 			const bool backOK = Traverse( node.children[1], depth + 1 );
 			constraints.resize( previousSize );
@@ -509,7 +542,7 @@ namespace
 				IsFinite( model.centerOfMass.y ) &&
 				IsFinite( model.centerOfMass.z );
 		}
-	};
+	}
 
 	static bool ParseBSP(
 		const std::vector<unsigned char> &bytes,
@@ -632,15 +665,8 @@ namespace
 				return false;
 			}
 
-			/* BSP plane distances and vertices are in map coordinates. */
-			BSPData localBSP;
-			localBSP.planes = out.planes;
-			for( size_t p = 0; p < localBSP.planes.size(); ++p )
-				localBSP.planes[p].dist -= Dot( localBSP.planes[p].normal, model.origin );
-			localBSP.nodes = out.nodes;
-			localBSP.leafContents = out.leafContents;
-
-			BuildContext build( localBSP, model );
+			/* The builder references the shared BSP arrays; no per-model tree copy. */
+			BuildContext build( out.planes, out.nodes, out.leafContents, model );
 			bool built = true;
 			if( rootNode < 0 )
 				built = build.VisitLeaf( -1 - rootNode );
@@ -698,7 +724,7 @@ namespace
 		const std::vector<ModelData> &models )
 	{
 		std::vector<unsigned char> output;
-		const unsigned char magic[8] = { 'X', 'J', 'P', 'H', 'Y', 'S', '1', 0 };
+		const unsigned char magic[8] = { 'X', 'J', 'P', 'H', 'Y', 'S', '2', 0 };
 		const uint32_t bspCRC = XASH_Jphys_CRC32( bspBytes.data(), bspBytes.size() );
 
 		output.insert( output.end(), magic, magic + sizeof( magic ) );
@@ -726,11 +752,23 @@ namespace
 			{
 				const ConvexPiece &piece = model.pieces[pieceIndex];
 				WriteU32( output, static_cast<uint32_t>( piece.points.size() ) );
+				WriteU32( output, static_cast<uint32_t>( piece.faces.size() ) );
 				for( size_t pointIndex = 0; pointIndex < piece.points.size(); ++pointIndex )
 				{
 					WriteF32( output, static_cast<float>( piece.points[pointIndex].x ) );
 					WriteF32( output, static_cast<float>( piece.points[pointIndex].y ) );
 					WriteF32( output, static_cast<float>( piece.points[pointIndex].z ) );
+				}
+				for( size_t faceIndex = 0; faceIndex < piece.faces.size(); ++faceIndex )
+				{
+					const ConvexFace &face = piece.faces[faceIndex];
+					WriteU32( output, static_cast<uint32_t>( face.indices.size() ) );
+					WriteF32( output, static_cast<float>( face.normal.x ) );
+					WriteF32( output, static_cast<float>( face.normal.y ) );
+					WriteF32( output, static_cast<float>( face.normal.z ) );
+					WriteF32( output, static_cast<float>( face.dist ) );
+					for( size_t vertex = 0; vertex < face.indices.size(); ++vertex )
+						WriteU32( output, face.indices[vertex] );
 				}
 			}
 			if( output.size() > XASH_JPHYS_MAX_FILE_BYTES )
