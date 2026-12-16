@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/jolt-physbox-core
+      - feature/jphys-runtime-auto-cache
   pull_request:
     branches:
       - master
