@@ -3606,20 +3606,34 @@ namespace
 			!player->v.groundentity || player->v.groundentity->free )
 			return Vec3::sZero();
 
-		const int propIndex = NPCPhysics_FindDynamicProp( player->v.groundentity );
-		if( propIndex < 0 )
-			return Vec3::sZero();
+		edict_t *ground = player->v.groundentity;
+		Vec3 groundVelocity = Vec3::sZero();
 
-		const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-		if( prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
-			return Vec3::sZero();
+		// GoldSrc base velocity can combine the point velocity of a moving
+		// physics support with the independent velocity of a conveyor surface.
+		const int propIndex = NPCPhysics_FindDynamicProp( ground );
+		if( propIndex >= 0 )
+		{
+			const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
+			if( !prop.bodyID.IsInvalid() && bodyInterface.IsAdded( prop.bodyID ) )
+			{
+				const RVec3 contactPoint(
+					origin.GetX() + ( player->v.mins[0] + player->v.maxs[0] ) * 0.5f,
+					origin.GetY() + ( player->v.mins[1] + player->v.maxs[1] ) * 0.5f,
+					origin.GetZ() + player->v.mins[2] + 0.5f );
+				groundVelocity = bodyInterface.GetPointVelocity(
+					prop.bodyID, contactPoint );
+			}
+		}
 
-		const RVec3 contactPoint(
-			origin.GetX() + ( player->v.mins[0] + player->v.maxs[0] ) * 0.5f,
-			origin.GetY() + ( player->v.mins[1] + player->v.maxs[1] ) * 0.5f,
-			origin.GetZ() + player->v.mins[2] + 0.5f );
-		const Vec3 groundVelocity =
-			bodyInterface.GetPointVelocity( prop.bodyID, contactPoint );
+		if( ground->v.flags & FL_CONVEYOR )
+		{
+			groundVelocity += Vec3(
+				ground->v.movedir[0] * ground->v.speed,
+				ground->v.movedir[1] * ground->v.speed,
+				ground->v.movedir[2] * ground->v.speed );
+		}
+
 		if( !std::isfinite( groundVelocity.GetX() ) ||
 			!std::isfinite( groundVelocity.GetY() ) ||
 			!std::isfinite( groundVelocity.GetZ() ) )
