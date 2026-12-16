@@ -738,12 +738,26 @@ namespace
 		BodyID playerBodyID;
 		BodyID otherBodyID;
 		Vec3 pushDirection;
+		Vec3 playerVelocity;
+		float playerInverseMass;
+		float normalImpulse;
+		float frictionImpulse1;
+		float frictionImpulse2;
+		float angularFrictionImpulse;
+		uint32_t numContactPoints;
 
 		NPCPhysicsPendingPlayerControllerContact()
 			: playerEntityIndex( 0 ),
 			  playerBodyID(),
 			  otherBodyID(),
-			  pushDirection( 0.0f, 0.0f, 0.0f )
+			  pushDirection( 0.0f, 0.0f, 0.0f ),
+			  playerVelocity( 0.0f, 0.0f, 0.0f ),
+			  playerInverseMass( 0.0f ),
+			  normalImpulse( 0.0f ),
+			  frictionImpulse1( 0.0f ),
+			  frictionImpulse2( 0.0f ),
+			  angularFrictionImpulse( 0.0f ),
+			  numContactPoints( 0 )
 		{
 		}
 	};
@@ -806,7 +820,7 @@ namespace
 			ContactSettings &settings ) override
 		{
 			QueueSeparationContacts( body1, body2, manifold );
-			QueuePlayerControllerContact( body1, body2, manifold );
+			RequestPlayerControllerContactReporting( body1, body2, settings );
 			const ObjectLayer layer1 = body1.GetObjectLayer();
 			const ObjectLayer layer2 = body2.GetObjectLayer();
 			const bool body1IsRagdoll = layer1 == RAGDOLL_OBJECT_LAYER;
@@ -985,12 +999,21 @@ namespace
 			const Body &body1,
 			const Body &body2,
 			const ContactManifold &manifold,
-			ContactSettings & ) override
+			ContactSettings &settings ) override
 		{
 			QueueSeparationContacts( body1, body2, manifold );
-			QueuePlayerControllerContact( body1, body2, manifold );
+			RequestPlayerControllerContactReporting( body1, body2, settings );
 			QueueMovableObjectImpact( body1, body2, manifold );
 			QueueContactDiagnostic( body1, body2, manifold );
+		}
+
+		void OnContactSolved(
+			const Body &body1,
+			const Body &body2,
+			const SubShapeIDPair &,
+			const ContactImpulses &impulses ) override
+		{
+			QueuePlayerControllerSolvedContact( body1, body2, impulses );
 		}
 
 		void OnContactRemoved( const SubShapeIDPair &pair ) override
@@ -1356,17 +1379,33 @@ namespace
 
 
 
-		void QueuePlayerControllerContact(
+		void RequestPlayerControllerContactReporting(
 			const Body &body1,
 			const Body &body2,
-			const ContactManifold &manifold )
+			ContactSettings &settings ) const
 		{
 			const bool body1IsPlayer =
 				body1.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER;
 			const bool body2IsPlayer =
 				body2.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER;
-			if( body1IsPlayer == body2IsPlayer ||
-				manifold.mRelativeContactPointsOn1.empty() )
+			if( body1IsPlayer == body2IsPlayer )
+				return;
+
+			const Body &playerBody = body1IsPlayer ? body1 : body2;
+			if( playerBody.GetMotionType() == EMotionType::Dynamic )
+				settings.mReportContactSolved = true;
+		}
+
+		void QueuePlayerControllerSolvedContact(
+			const Body &body1,
+			const Body &body2,
+			const ContactImpulses &impulses )
+		{
+			const bool body1IsPlayer =
+				body1.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER;
+			const bool body2IsPlayer =
+				body2.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER;
+			if( body1IsPlayer == body2IsPlayer )
 				return;
 
 			const Body &playerBody = body1IsPlayer ? body1 : body2;
@@ -1383,11 +1422,15 @@ namespace
 				!( player->v.flags & FL_CLIENT ) )
 				return;
 
-			// Jolt's manifold normal points in the direction that moves body 2
-			// out of body 1. Orient it from the player shadow into the contacted
-			// object, as Source's CPlayerController does for its contact planes.
+			const MotionProperties *playerMotion = playerBody.GetMotionProperties();
+			if( !playerMotion )
+				return;
+
+			// The manifold normal points from body 1 toward body 2. Orient it
+			// from the player shadow into the contacted object, as Source's
+			// CPlayerController does for each friction snapshot.
 			Vec3 pushDirection = body1IsPlayer
-				? manifold.mWorldSpaceNormal : -manifold.mWorldSpaceNormal;
+				? impulses.mWorldSpaceNormal : -impulses.mWorldSpaceNormal;
 			const float normalLength = pushDirection.Length();
 			if( !std::isfinite( normalLength ) || normalLength < 0.5f )
 				return;
@@ -1398,6 +1441,29 @@ namespace
 			event.playerBodyID = playerBody.GetID();
 			event.otherBodyID = otherBody.GetID();
 			event.pushDirection = pushDirection;
+			event.playerVelocity = playerMotion->GetLinearVelocity();
+			event.playerInverseMass = playerMotion->GetInverseMass();
+			event.numContactPoints = impulses.mNumContactPoints;
+			for( uint32_t i = 0; i < impulses.mNumContactPoints &&
+				i < ContactImpulses::cMaxContactPoints; ++i )
+			{
+				const float impulse = impulses.mNormalImpulses[i];
+				if( std::isfinite( impulse ) )
+					event.normalImpulse = (std::max)( event.normalImpulse, (std::max)( 0.0f, impulse ) );
+			}
+			event.frictionImpulse1 = std::isfinite( impulses.mFrictionImpulse1 )
+				? impulses.mFrictionImpulse1 : 0.0f;
+			event.frictionImpulse2 = std::isfinite( impulses.mFrictionImpulse2 )
+				? impulses.mFrictionImpulse2 : 0.0f;
+			event.angularFrictionImpulse = std::isfinite( impulses.mAngularFrictionImpulse )
+			? impulses.mAngularFrictionImpulse : 0.0f;
+
+			if( !std::isfinite( event.playerVelocity.GetX() ) ||
+				!std::isfinite( event.playerVelocity.GetY() ) ||
+				!std::isfinite( event.playerVelocity.GetZ() ) ||
+				!std::isfinite( event.playerInverseMass ) ||
+				event.playerInverseMass <= 0.0f )
+				return;
 
 			std::lock_guard<std::mutex> lock( m_mutex );
 			if( m_playerControllerContacts.size() < RAGDOLL_MAX_CONTACT_CONSTRAINTS )
@@ -6445,6 +6511,17 @@ namespace
 					continue;
 
 				const float candidateLimit = getAllowedSpeed( candidate.otherBodyID );
+
+				// Match Source's CPlayerController friction-snapshot calculation.
+				// Jolt's solved normal lambda is the per-step contact response;
+				// multiplying by player inverse mass gives its velocity change.
+				// These are inch-based game units; do not divide by the fixed step.
+				const float contactVelocity = candidate.normalImpulse * candidate.playerInverseMass;
+				const float pushSpeed = candidate.playerVelocity.Dot( normal );
+				const float pushTotal = pushSpeed + contactVelocity;
+				if( !std::isfinite( pushTotal ) || pushTotal <= candidateLimit )
+					continue;
+
 				bool duplicate = false;
 				for( size_t n = 0; n < collider.contactPlanes.size(); ++n )
 				{

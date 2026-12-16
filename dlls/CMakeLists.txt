@@ -213,6 +213,46 @@ FetchContent_Declare(
 	SOURCE_SUBDIR Build
 )
 FetchContent_MakeAvailable(JoltPhysics)
+
+# The player shadow controller needs actual post-solver contact impulses.
+# Jolt 5.6.0 does not expose them through ContactListener, so keep the extension
+# as a version-pinned patch in this repository. Apply it before the Jolt target is built.
+find_package(Git REQUIRED)
+set(_jolt_contact_solved_patch "${CMAKE_CURRENT_LIST_DIR}/patches/jolt-5.6-contact-solved.patch")
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${_jolt_contact_solved_patch}"
+    WORKING_DIRECTORY "${joltphysics_SOURCE_DIR}"
+    RESULT_VARIABLE _jolt_contact_patch_already_applied
+    OUTPUT_QUIET
+    ERROR_QUIET
+)
+if(NOT _jolt_contact_patch_already_applied EQUAL 0)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --check "${_jolt_contact_solved_patch}"
+        WORKING_DIRECTORY "${joltphysics_SOURCE_DIR}"
+        RESULT_VARIABLE _jolt_contact_patch_check
+        OUTPUT_VARIABLE _jolt_contact_patch_stdout
+        ERROR_VARIABLE _jolt_contact_patch_stderr
+    )
+    if(NOT _jolt_contact_patch_check EQUAL 0)
+        message(FATAL_ERROR
+            "The Jolt 5.6.0 contact-solved patch does not match the fetched source. "
+            "Check the pinned Jolt tag and dlls/patches/jolt-5.6-contact-solved.patch. "
+            "${_jolt_contact_patch_stdout} ${_jolt_contact_patch_stderr}")
+    endif()
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${_jolt_contact_solved_patch}"
+        WORKING_DIRECTORY "${joltphysics_SOURCE_DIR}"
+        RESULT_VARIABLE _jolt_contact_patch_result
+        OUTPUT_VARIABLE _jolt_contact_patch_stdout
+        ERROR_VARIABLE _jolt_contact_patch_stderr
+    )
+    if(NOT _jolt_contact_patch_result EQUAL 0)
+        message(FATAL_ERROR
+            "Failed to apply the Jolt 5.6.0 contact-solved patch. "
+            "${_jolt_contact_patch_stdout} ${_jolt_contact_patch_stderr}")
+    endif()
+endif()
 set_property(TARGET Jolt PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)

@@ -1,0 +1,533 @@
+diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/ContactListener.h
+--- a/Jolt/Physics/Collision/ContactListener.h
++++ b/Jolt/Physics/Collision/ContactListener.h
+@@ -12,8 +12,29 @@
+-class Body;
+-class CollideShapeResult;
+-
+-/// Array of contact points
+-using ContactPoints = StaticArray<Vec3, 64>;
+-
+-/// Manifold class, describes the contact surface between two bodies
+-class ContactManifold
++class Body;
++class CollideShapeResult;
++
++/// Array of contact points
++using ContactPoints = StaticArray<Vec3, 64>;
++
++/// Impulses applied by the velocity solver to a contact manifold.
++/// Normal impulses are reported per contact point and are ordered exactly as
++/// the points in the ContactManifold supplied to OnContactAdded/Persisted.
++/// In Jolt 5.6 the two linear friction constraints are manifold-level, so the
++/// tangential impulses are reported as two signed scalar components along the
++/// supplied world-space tangent directions. Angular friction is reported
++/// separately. CCD contacts contain one normal contact point.
++struct ContactImpulses
++{
++	static constexpr uint32 cMaxContactPoints = 4;
++
++	Vec3					mWorldSpaceNormal = Vec3::sZero();
++	Vec3					mWorldSpaceTangent1 = Vec3::sZero();
++	Vec3					mWorldSpaceTangent2 = Vec3::sZero();
++	uint32				mNumContactPoints = 0;
++	float				mNormalImpulses[cMaxContactPoints] = {};
++	float				mFrictionImpulse1 = 0.0f;
++	float				mFrictionImpulse2 = 0.0f;
++	float				mAngularFrictionImpulse = 0.0f;
++};
++
++/// Manifold class, describes the contact surface between two bodies
++class ContactManifold
+@@ -46,7 +46,8 @@
+-	float					mInvInertiaScale1 = 1.0f;			///< Scale factor for the inverse inertia of body 1 (usually same as mInvMassScale1)
+-	float					mInvMassScale2 = 1.0f;				///< Scale factor for the inverse mass of body 2 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
+-	float					mInvInertiaScale2 = 1.0f;			///< Scale factor for the inverse inertia of body 2 (usually same as mInvMassScale2)
+-	bool					mIsSensor;							///< If the contact should be treated as a sensor vs body contact (no collision response)
+-	Vec3					mRelativeLinearSurfaceVelocity = Vec3::sZero(); ///< Relative linear surface velocity between the bodies (world space surface velocity of body 2 - world space surface velocity of body 1), can be used to create a conveyor belt effect
+-	Vec3					mRelativeAngularSurfaceVelocity = Vec3::sZero(); ///< Relative angular surface velocity between the bodies (world space angular surface velocity of body 2 - world space angular surface velocity of body 1). Note that this angular velocity is relative to the center of mass of body 1, so if you want it relative to body 2's center of mass you need to add body 2 angular velocity x (body 1 world space center of mass - body 2 world space center of mass) to mRelativeLinearSurfaceVelocity.
+-};
++	float					mInvInertiaScale1 = 1.0f;			///< Scale factor for the inverse inertia of body 1 (usually same as mInvMassScale1)
++	float					mInvMassScale2 = 1.0f;				///< Scale factor for the inverse mass of body 2 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
++	float					mInvInertiaScale2 = 1.0f;			///< Scale factor for the inverse inertia of body 2 (usually same as mInvMassScale2)
++	bool					mIsSensor;							///< If the contact should be treated as a sensor vs body contact (no collision response)
++	bool					mReportContactSolved = false;		///< If true, report actual velocity-solver impulses through OnContactSolved
++	Vec3					mRelativeLinearSurfaceVelocity = Vec3::sZero(); ///< Relative linear surface velocity between the bodies (world space surface velocity of body 2 - world space surface velocity of body 1), can be used to create a conveyor belt effect
++	Vec3					mRelativeAngularSurfaceVelocity = Vec3::sZero(); ///< Relative angular surface velocity between the bodies (world space angular surface velocity of body 2 - world space angular surface velocity of body 1). Note that this angular velocity is relative to the center of mass of body 1, so if you want it relative to body 2's center of mass you need to add body 2 angular velocity x (body 1 world space center of mass - body 2 world space center of mass) to mRelativeLinearSurfaceVelocity.
++};
+@@ -120,9 +120,20 @@
+-	/// system cannot detect this, so may send a 'contact persisted' callback even though the contact is now on a different child shape. You can
+-	/// detect this by keeping the old shape (before adding/removing a part) around until the next PhysicsSystem::Update (when the OnContactPersisted
+-	/// callbacks are triggered) and resolving the sub shape ID against both the old and new shape to see if they still refer to the same child shape.
+-	virtual void			OnContactPersisted([[maybe_unused]] const Body &inBody1, [[maybe_unused]] const Body &inBody2, [[maybe_unused]] const ContactManifold &inManifold, [[maybe_unused]] ContactSettings &ioSettings) { /* Do nothing */ }
+-
+-	/// Called whenever a contact was detected last update but is not detected anymore.
+-	///
+-	/// You cannot access the bodies at the time of this callback because:
+-	/// - All bodies are locked at the time of this callback.
++	/// system cannot detect this, so may send a 'contact persisted' callback even though the contact is now on a different child shape. You can
++	/// detect this by keeping the old shape (before adding/removing a part) around until the next PhysicsSystem::Update (when the OnContactPersisted
++	/// callbacks are triggered) and resolving the sub shape ID against both the old and new shape to see if they still refer to the same child shape.
++	virtual void			OnContactPersisted([[maybe_unused]] const Body &inBody1, [[maybe_unused]] const Body &inBody2, [[maybe_unused]] const ContactManifold &inManifold, [[maybe_unused]] ContactSettings &ioSettings) { /* Do nothing */ }
++
++	/// Called after the velocity solver has finished resolving an opted-in contact.
++	/// For discrete contacts this runs after every parallel velocity-solver job
++	/// has completed and before velocity integration. CCD contacts are reported
++	/// from the serial CCD-resolution job after their response is applied.
++	/// The bodies are valid and may be read, but physics state must not be
++	/// modified and locking BodyInterface/BodyLock calls must not be made here.
++	/// Body order and subshape IDs are sorted by BodyID. The normal points from
++	/// body 1 toward body 2. No callback is made unless mReportContactSolved
++	/// was set in ContactSettings during OnContactAdded/Persisted.
++	virtual void			OnContactSolved([[maybe_unused]] const Body &inBody1, [[maybe_unused]] const Body &inBody2, [[maybe_unused]] const SubShapeIDPair &inSubShapePair, [[maybe_unused]] const ContactImpulses &inImpulses) { /* Do nothing */ }
++
++	/// Called whenever a contact was detected last update but is not detected anymore.
++	///
++	/// You cannot access the bodies at the time of this callback because:
++	/// - All bodies are locked at the time of this callback.
+
+diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
+--- a/Jolt/Physics/Constraints/ContactConstraintManager.h
++++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
+@@ -17,9 +17,11 @@
+-#include <Jolt/Core/NonCopyable.h>
+-#include <Jolt/Math/Vector.h>
+-
+-JPH_SUPPRESS_WARNINGS_STD_BEGIN
+-#include <atomic>
+-JPH_SUPPRESS_WARNINGS_STD_END
+-
+-JPH_NAMESPACE_BEGIN
+-
++#include <Jolt/Core/NonCopyable.h>
++#include <Jolt/Math/Vector.h>
++
++JPH_SUPPRESS_WARNINGS_STD_BEGIN
++#include <atomic>
++#include <mutex>
++#include <vector>
++JPH_SUPPRESS_WARNINGS_STD_END
++
++JPH_NAMESPACE_BEGIN
++
+@@ -211,10 +211,16 @@
+-	/// Restitution is only applied when v_n^- is large enough and the points are moving towards collision
+-	bool						SolveVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
+-
+-	/// Save back the lambdas to the contact cache for the next warm start
+-	void						StoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd) const;
+-
+-	/// Solve position constraints.
+-	/// This is using the approach described in 'Modeling and Solving Constraints' by Erin Catto presented at GDC 2007.
+-	/// On slide 78 it is suggested to split up the Baumgarte stabilization for positional drift so that it does not
+-	/// actually add to the momentum. We combine an Euler velocity integrate + a position integrate and then discard the velocity
++	/// Restitution is only applied when v_n^- is large enough and the points are moving towards collision
++	bool						SolveVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
++
++	/// Save back the lambdas to the contact cache for the next warm start
++	void						StoreAppliedImpulses(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd) const;
++
++	/// Dispatch opted-in callbacks after every parallel velocity-solver job has completed.
++	void						ReportContactSolved();
++
++	/// Dispatch a solved CCD contact from the serial CCD-resolution job.
++	void						ReportCCDContactSolved(const Body &inBody1, const Body &inBody2, const SubShapeIDPair &inSubShapePair, const ContactImpulses &inImpulses) const;
++
++	/// Solve position constraints.
++	/// This is using the approach described in 'Modeling and Solving Constraints' by Erin Catto presented at GDC 2007.
++	/// On slide 78 it is suggested to split up the Baumgarte stabilization for positional drift so that it does not
++	/// actually add to the momentum. We combine an Euler velocity integrate + a position integrate and then discard the velocity
+@@ -473,9 +473,10 @@
+-		float					mInvInertiaScale1;
+-		float					mInvMass2;
+-		float					mInvInertiaScale2;
+-		uint32					mCachedManifoldHandle;
+-		uint32					mNumContactPoints;
+-	};
+-
+-	/// Contact constraint class, used for solving penetrations
+-	template <EMotionType Type1, EMotionType Type2>
++		float					mInvInertiaScale1;
++		float					mInvMass2;
++		float					mInvInertiaScale2;
++		uint32					mCachedManifoldHandle;
++		uint32					mNumContactPoints;
++		bool					mReportContactSolved;
++	};
++
++	/// Contact constraint class, used for solving penetrations
++	template <EMotionType Type1, EMotionType Type2>
+@@ -560,9 +560,15 @@
+-	uint32						mMaxConstraints = 0;
+-	atomic<uint64>				mNumConstraintsAndNextConstraintOffset { 0 }; // Lower 32 bits: number of constraints, upper 32 bits next constraint offset
+-
+-	/// Context used for this physics update
+-	PhysicsUpdateContext *		mUpdateContext;
+-};
+-
+-JPH_NAMESPACE_END
+-
++	uint32						mMaxConstraints = 0;
++	atomic<uint64>				mNumConstraintsAndNextConstraintOffset { 0 }; // Lower 32 bits: number of constraints, upper 32 bits next constraint offset
++
++	/// Context used for this physics update
++	PhysicsUpdateContext *		mUpdateContext;
++
++	/// Workers append stable constraint pointers here while storing solver
++	/// results. They are dereferenced only after the complete solver job graph
++	/// has joined, never from a split-island worker.
++	mutable std::mutex		mContactSolvedMutex;
++	mutable std::vector<ContactConstraintBase *> mContactSolvedConstraints;
++};
++
++JPH_NAMESPACE_END
++
+
+diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+--- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
++++ b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
+@@ -748,9 +748,15 @@
+-	mCache[1].Init(inMaxBodyPairs, mMaxConstraints, cached_manifolds_size);
+-}
+-
+-void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inContext)
+-{
+-	// Store context
+-	mUpdateContext = inContext;
+-
+-	// Store read / write cache
++	mCache[1].Init(inMaxBodyPairs, mMaxConstraints, cached_manifolds_size);
++}
++
++void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inContext)
++{
++	// Defensive reset for a fresh collision step.
++	{
++		std::lock_guard<std::mutex> lock(mContactSolvedMutex);
++		mContactSolvedConstraints.clear();
++	}
++
++	// Store context
++	mUpdateContext = inContext;
++
++	// Store read / write cache
+@@ -823,8 +823,9 @@
+-	constraint->mBody2 = &inBody2;
+-	constraint->mSortKey = inSortKey;
+-	inWorldSpaceNormal.StoreFloat3(&constraint->mWorldSpaceNormal);
+-	constraint->mCombinedFriction = inSettings.mCombinedFriction;
+-	constraint->mInvInertiaScale1 = inSettings.mInvInertiaScale1;
+-	constraint->mInvInertiaScale2 = inSettings.mInvInertiaScale2;
+-	constraint->mCachedManifoldHandle = inCachedManifoldHandle;
+-	constraint->mNumContactPoints = inNumContactPoints;
++	constraint->mBody2 = &inBody2;
++	constraint->mSortKey = inSortKey;
++	inWorldSpaceNormal.StoreFloat3(&constraint->mWorldSpaceNormal);
++	constraint->mCombinedFriction = inSettings.mCombinedFriction;
++	constraint->mReportContactSolved = inSettings.mReportContactSolved;
++	constraint->mInvInertiaScale1 = inSettings.mInvInertiaScale1;
++	constraint->mInvInertiaScale2 = inSettings.mInvInertiaScale2;
++	constraint->mCachedManifoldHandle = inCachedManifoldHandle;
++	constraint->mNumContactPoints = inNumContactPoints;
+@@ -1872,13 +1872,63 @@
+-		else
+-			next_constraint = nullptr;
+-
+-		// Dispatch to the correct templated form
+-		table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint, *mWriteCache);
+-	}
+-}
+-
+-template <EMotionType Type1, EMotionType Type2>
+-bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
+-{
+-	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
+-	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
++		else
++			next_constraint = nullptr;
++
++		// Persist the solved lambdas to the warm-start cache.
++		table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint, *mWriteCache);
++
++		// Do not call user code here. Split-island batches can still be solving
++		// constraints that touch the same bodies. Defer only a stable pointer;
++		// JobPreIntegrateVelocity dispatches callbacks after every worker joins.
++		if (constraint.mReportContactSolved)
++		{
++			std::lock_guard<std::mutex> lock(mContactSolvedMutex);
++			mContactSolvedConstraints.push_back(&constraint);
++		}
++	}
++}
++
++void ContactConstraintManager::ReportContactSolved()
++{
++	std::vector<ContactConstraintBase *> constraints;
++	{
++		std::lock_guard<std::mutex> lock(mContactSolvedMutex);
++		constraints.swap(mContactSolvedConstraints);
++	}
++
++	if (mContactListener == nullptr || mWriteCache == nullptr)
++		return;
++
++	static_assert(ContactImpulses::cMaxContactPoints >= MaxContactPoints, "ContactImpulses must hold every Jolt manifold point");
++
++	for (const ContactConstraintBase *constraint : constraints)
++	{
++		const MKeyValue *manifold_kv = mWriteCache->FromHandle(constraint->mCachedManifoldHandle);
++		if (manifold_kv == nullptr)
++			continue;
++
++		const CachedManifold &manifold = manifold_kv->GetValue();
++		ContactImpulses impulses;
++		impulses.mWorldSpaceNormal = constraint->GetWorldSpaceNormal();
++		constraint->GetTangents(impulses.mWorldSpaceTangent1, impulses.mWorldSpaceTangent2);
++		impulses.mNumContactPoints = manifold.mNumContactPoints < ContactImpulses::cMaxContactPoints
++			? manifold.mNumContactPoints : ContactImpulses::cMaxContactPoints;
++		for (uint32 i = 0; i < impulses.mNumContactPoints; ++i)
++			impulses.mNormalImpulses[i] = manifold.mContactPoints[i].mNonPenetrationLambda;
++		impulses.mFrictionImpulse1 = manifold.mFrictionLambda[0];
++		impulses.mFrictionImpulse2 = manifold.mFrictionLambda[1];
++		impulses.mAngularFrictionImpulse = manifold.mAngularFrictionLambda;
++
++		mContactListener->OnContactSolved(*constraint->mBody1, *constraint->mBody2, manifold_kv->GetKey(), impulses);
++	}
++}
++
++void ContactConstraintManager::ReportCCDContactSolved(const Body &inBody1, const Body &inBody2, const SubShapeIDPair &inSubShapePair, const ContactImpulses &inImpulses) const
++{
++	if (mContactListener != nullptr)
++		mContactListener->OnContactSolved(inBody1, inBody2, inSubShapePair, inImpulses);
++}
++
++template <EMotionType Type1, EMotionType Type2>
++bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
++{
++	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
++	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
+
+diff --git a/Jolt/Physics/PhysicsUpdateContext.h b/Jolt/Physics/PhysicsUpdateContext.h
+--- a/Jolt/Physics/PhysicsUpdateContext.h
++++ b/Jolt/Physics/PhysicsUpdateContext.h
+@@ -106,7 +106,8 @@
+-			RVec3			mContactPointOn2;										///< World space contact point on body 2 of closest hit (only valid if mFractionPlusSlop < 1)
+-			BodyID			mBodyID1;												///< Body 1 (the body that is performing collision detection)
+-			BodyID			mBodyID2;												///< Body 2 (the body of the closest hit, only valid if mFractionPlusSlop < 1)
+-			SubShapeID		mSubShapeID2;											///< Sub shape of body 2 that was hit (only valid if mFractionPlusSlop < 1)
+-			float			mFraction = 1.0f;										///< Fraction at which the hit occurred
+-			float			mFractionPlusSlop = 1.0f;								///< Fraction at which the hit occurred + extra delta to allow body to penetrate by mMaxPenetration
+-			float			mLinearCastThresholdSq;									///< Maximum allowed squared movement before doing a linear cast (determined by inner radius of shape)
++			RVec3			mContactPointOn2;										///< World space contact point on body 2 of closest hit (only valid if mFractionPlusSlop < 1)
++			BodyID			mBodyID1;												///< Body 1 (the body that is performing collision detection)
++			BodyID			mBodyID2;												///< Body 2 (the body of the closest hit, only valid if mFractionPlusSlop < 1)
++			SubShapeID		mSubShapeID1;											///< Sub shape of the moving CCD body that was hit
++			SubShapeID		mSubShapeID2;											///< Sub shape of body 2 that was hit (only valid if mFractionPlusSlop < 1)
++			float			mFraction = 1.0f;										///< Fraction at which the hit occurred
++			float			mFractionPlusSlop = 1.0f;								///< Fraction at which the hit occurred + extra delta to allow body to penetrate by mMaxPenetration
++			float			mLinearCastThresholdSq;									///< Maximum allowed squared movement before doing a linear cast (determined by inner radius of shape)
+
+diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
+--- a/Jolt/Physics/PhysicsSystem.h
++++ b/Jolt/Physics/PhysicsSystem.h
+@@ -310,7 +310,7 @@
+-
+-	/// Helper function that solves the velocity of a CCD contact
+-	template <EMotionType Type2>
+-	static void					sSolveCCDContact(Body &ioBody1, float inInvM1, Mat44Arg inInvI1, Vec3Arg inR1PlusU, Body &ioBody2, Vec3Arg inR2, Vec3Arg inContactNormal, float inNormalVelocityBias, Vec3Arg inFrictionDirection, const ContactSettings &inContactSettings);
+-
+-	/// Number of constraints to process at once in JobDetermineActiveConstraints
+-	static constexpr int		cDetermineActiveConstraintsBatchSize = 64;
++
++	/// Helper function that solves the velocity of a CCD contact
++	template <EMotionType Type2>
++	static void					sSolveCCDContact(Body &ioBody1, float inInvM1, Mat44Arg inInvI1, Vec3Arg inR1PlusU, Body &ioBody2, Vec3Arg inR2, Vec3Arg inContactNormal, float inNormalVelocityBias, Vec3Arg inFrictionDirection, const ContactSettings &inContactSettings, ContactImpulses *outImpulses);
++
++	/// Number of constraints to process at once in JobDetermineActiveConstraints
++	static constexpr int		cDetermineActiveConstraintsBatchSize = 64;
+
+diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
+--- a/Jolt/Physics/PhysicsSystem.cpp
++++ b/Jolt/Physics/PhysicsSystem.cpp
+@@ -1563,9 +1563,13 @@
+-
+-JPH_SUPPRESS_WARNING_POP
+-
+-void PhysicsSystem::JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
+-{
+-	// Reserve enough space for all bodies that may need a cast
+-	TempAllocator *temp_allocator = ioContext->mTempAllocator;
+-	JPH_ASSERT(ioStep->mCCDBodies == nullptr);
+-	ioStep->mCCDBodiesCapacity = mBodyManager.GetNumActiveCCDBodies();
++
++JPH_SUPPRESS_WARNING_POP
++
++void PhysicsSystem::JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
++{
++	// This job depends on all parallel velocity-solver jobs. Dispatch only
++	// after they have joined; never call game code from StoreAppliedImpulses.
++	mContactManager.ReportContactSolved();
++
++	// Reserve enough space for all bodies that may need a cast
++	TempAllocator *temp_allocator = ioContext->mTempAllocator;
++	JPH_ASSERT(ioStep->mCCDBodies == nullptr);
++	ioStep->mCCDBodiesCapacity = mBodyManager.GetNumActiveCCDBodies();
+@@ -1914,9 +1914,10 @@
+-							}
+-
+-							// This is the earliest hit so far, store it
+-							mCCDBody.mContactNormal = normal;
+-							mCCDBody.mBodyID2 = inResult.mBodyID2;
+-							mCCDBody.mSubShapeID2 = inResult.mSubShapeID2;
+-							mCCDBody.mFraction = fraction;
+-							mCCDBody.mFractionPlusSlop = fraction_plus_slop;
+-							mResult = inResult;
++							}
++
++							// This is the earliest hit so far, store it
++							mCCDBody.mContactNormal = normal;
++							mCCDBody.mBodyID2 = inResult.mBodyID2;
++							mCCDBody.mSubShapeID1 = inResult.mSubShapeID1;
++							mCCDBody.mSubShapeID2 = inResult.mSubShapeID2;
++							mCCDBody.mFraction = fraction;
++							mCCDBody.mFractionPlusSlop = fraction_plus_slop;
++							mResult = inResult;
+@@ -2113,9 +2113,24 @@
+-}
+-
+-template <EMotionType Type2>
+-void PhysicsSystem::sSolveCCDContact(Body &ioBody1, float inInvM1, Mat44Arg inInvI1, Vec3Arg inR1PlusU, Body &ioBody2, Vec3Arg inR2, Vec3Arg inContactNormal, float inNormalVelocityBias, Vec3Arg inFrictionDirection, const ContactSettings &inContactSettings)
+-{
+-	MotionProperties *body_mp = ioBody1.GetMotionProperties();
+-
+-	// Get inverse mass of body 2
+-	float inv_m2;
++}
++
++template <EMotionType Type2>
++void PhysicsSystem::sSolveCCDContact(Body &ioBody1, float inInvM1, Mat44Arg inInvI1, Vec3Arg inR1PlusU, Body &ioBody2, Vec3Arg inR2, Vec3Arg inContactNormal, float inNormalVelocityBias, Vec3Arg inFrictionDirection, const ContactSettings &inContactSettings, ContactImpulses *outImpulses)
++{
++	if (outImpulses != nullptr)
++	{
++		*outImpulses = ContactImpulses();
++		outImpulses->mWorldSpaceNormal = inContactNormal;
++		outImpulses->mNumContactPoints = 1;
++		Vec3 tangent1 = inFrictionDirection;
++		const float tangentLengthSq = tangent1.LengthSq();
++		if (tangentLengthSq > 1.0e-12f)
++			tangent1 = tangent1 / Sqrt(tangentLengthSq);
++		else
++			tangent1 = inContactNormal.GetNormalizedPerpendicular();
++		outImpulses->mWorldSpaceTangent1 = tangent1;
++		outImpulses->mWorldSpaceTangent2 = inContactNormal.Cross(tangent1);
++	}
++
++	MotionProperties *body_mp = ioBody1.GetMotionProperties();
++
++	// Get inverse mass of body 2
++	float inv_m2;
+@@ -2153,9 +2153,10 @@
+-	contact_constraint.CalculateConstraintProperties(inInvM1, inInvI1, inR1PlusU, inv_m2, inv_i2, inR2, inContactNormal, inNormalVelocityBias);
+-	contact_constraint.SolveVelocityConstraint(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, inInvM1, inv_m2, inContactNormal, -FLT_MAX, FLT_MAX);
+-
+-	// Apply friction
+-	if (inContactSettings.mCombinedFriction > 0.0f)
+-	{
+-		// Calculate friction direction by removing normal velocity from the relative velocity
+-		float friction_direction_len_sq = inFrictionDirection.LengthSq();
+-		if (friction_direction_len_sq > 1.0e-12f)
++	contact_constraint.CalculateConstraintProperties(inInvM1, inInvI1, inR1PlusU, inv_m2, inv_i2, inR2, inContactNormal, inNormalVelocityBias);
++	contact_constraint.SolveVelocityConstraint(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, inInvM1, inv_m2, inContactNormal, -FLT_MAX, FLT_MAX);
++
++	// Apply friction
++	float friction_impulse = 0.0f;
++	if (inContactSettings.mCombinedFriction > 0.0f)
++	{
++		// Calculate friction direction by removing normal velocity from the relative velocity
++		float friction_direction_len_sq = inFrictionDirection.LengthSq();
++		if (friction_direction_len_sq > 1.0e-12f)
+@@ -2168,12 +2168,19 @@
+-
+-			ContactConstraintPart<EMotionType::Dynamic, EMotionType::Dynamic> friction;
+-			friction.SetTotalLambda(0.0f);
+-			friction.CalculateConstraintProperties(inInvM1, inInvI1, inR1PlusU, inv_m2, inv_i2, inR2, friction_direction, 0.0f);
+-			friction.SolveVelocityConstraint(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, inInvM1, inv_m2, friction_direction, -max_lambda_f, max_lambda_f);
+-		}
+-	}
+-
+-	// Write back velocities
+-	body_mp->SetLinearVelocityClamped(linear_velocity1);
+-	body_mp->SetAngularVelocityClamped(angular_velocity1);
+-	if constexpr (Type2 != EMotionType::Static)
++
++			ContactConstraintPart<EMotionType::Dynamic, EMotionType::Dynamic> friction;
++			friction.SetTotalLambda(0.0f);
++			friction.CalculateConstraintProperties(inInvM1, inInvI1, inR1PlusU, inv_m2, inv_i2, inR2, friction_direction, 0.0f);
++			friction.SolveVelocityConstraint(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, inInvM1, inv_m2, friction_direction, -max_lambda_f, max_lambda_f);
++			friction_impulse = friction.GetTotalLambda();
++		}
++	}
++
++	if (outImpulses != nullptr)
++	{
++		outImpulses->mNormalImpulses[0] = contact_constraint.GetTotalLambda();
++		outImpulses->mFrictionImpulse1 = friction_impulse;
++	}
++
++	// Write back velocities
++	body_mp->SetLinearVelocityClamped(linear_velocity1);
++	body_mp->SetAngularVelocityClamped(angular_velocity1);
++	if constexpr (Type2 != EMotionType::Static)
+@@ -2300,13 +2300,39 @@
+-						Vec3 friction_direction = relative_velocity - normal_velocity * ccd_body->mContactNormal;
+-
+-						// Dispatch to the correct form
+-						using DispatchFunc = void (*)(Body &, float, Mat44Arg, Vec3Arg, Body &, Vec3Arg, Vec3Arg, float, Vec3Arg, const ContactSettings &);
+-						static const DispatchFunc table[3] = {
+-							sSolveCCDContact<EMotionType::Static>,
+-							sSolveCCDContact<EMotionType::Kinematic>,
+-							sSolveCCDContact<EMotionType::Dynamic>
+-						};
+-						table[(int)body2.GetMotionType()](body1, inv_m1, inv_i1, r1_plus_u, body2, r2, ccd_body->mContactNormal, normal_velocity_bias, friction_direction, contact_settings);
+-					}
+-					else
+-					{
++						Vec3 friction_direction = relative_velocity - normal_velocity * ccd_body->mContactNormal;
++
++						// Dispatch to the correct form
++						using DispatchFunc = void (*)(Body &, float, Mat44Arg, Vec3Arg, Body &, Vec3Arg, Vec3Arg, float, Vec3Arg, const ContactSettings &, ContactImpulses *);
++						static const DispatchFunc table[3] = {
++							sSolveCCDContact<EMotionType::Static>,
++							sSolveCCDContact<EMotionType::Kinematic>,
++							sSolveCCDContact<EMotionType::Dynamic>
++						};
++						ContactImpulses solved_impulses;
++						ContactImpulses *report_impulses = contact_settings.mReportContactSolved ? &solved_impulses : nullptr;
++						table[(int)body2.GetMotionType()](body1, inv_m1, inv_i1, r1_plus_u, body2, r2, ccd_body->mContactNormal, normal_velocity_bias, friction_direction, contact_settings, report_impulses);
++
++						if (report_impulses != nullptr)
++						{
++							// Rebuild the tangential impulse in world space before sorting
++							// body order so the reported signs remain physically correct.
++							const Vec3 world_friction_impulse =
++								-report_impulses->mWorldSpaceTangent1 * report_impulses->mFrictionImpulse1;
++							if (body1.GetID() < body2.GetID())
++							{
++								SubShapeIDPair pair { body1.GetID(), ccd_body->mSubShapeID1, body2.GetID(), ccd_body->mSubShapeID2 };
++								mContactManager.ReportCCDContactSolved(body1, body2, pair, *report_impulses);
++							}
++							else
++							{
++								ContactImpulses sorted_impulses = *report_impulses;
++								sorted_impulses.mWorldSpaceNormal = -sorted_impulses.mWorldSpaceNormal;
++								sorted_impulses.mWorldSpaceTangent1 = sorted_impulses.mWorldSpaceNormal.GetNormalizedPerpendicular();
++								sorted_impulses.mWorldSpaceTangent2 = sorted_impulses.mWorldSpaceNormal.Cross(sorted_impulses.mWorldSpaceTangent1);
++								sorted_impulses.mFrictionImpulse1 = world_friction_impulse.Dot(sorted_impulses.mWorldSpaceTangent1);
++								sorted_impulses.mFrictionImpulse2 = world_friction_impulse.Dot(sorted_impulses.mWorldSpaceTangent2);
++								SubShapeIDPair pair { body2.GetID(), ccd_body->mSubShapeID2, body1.GetID(), ccd_body->mSubShapeID1 };
++								mContactManager.ReportCCDContactSolved(body2, body1, pair, sorted_impulses);
++							}
++						}
++					}
++					else
++					{
