@@ -386,6 +386,7 @@ namespace
 		int serialNumber;
 		int modelIndex;
 		BodyID bodyID;
+		Quat defaultRotation;
 		Ref<Shape> collisionShape;
 		bool addedToPhysicsSystem;
 		bool motionEnabled;
@@ -398,6 +399,7 @@ namespace
 			  serialNumber( 0 ),
 			  modelIndex( 0 ),
 			  bodyID(),
+			  defaultRotation( Quat::sIdentity() ),
 			  addedToPhysicsSystem( false ),
 			  motionEnabled( true ),
 			  mass( 0.0f ),
@@ -432,6 +434,20 @@ namespace
 			  localHalfExtents( Vec3::sZero() ),
 			  previousTargetCOM( Vec3::sZero() ),
 			  hasPreviousTarget( false )
+		{
+		}
+	};
+
+	struct NPCPhysicsPlayerGrabInputBlock
+	{
+		int playerEntityIndex;
+		int playerSerialNumber;
+		int blockedButtons;
+
+		NPCPhysicsPlayerGrabInputBlock()
+			: playerEntityIndex( -1 ),
+			  playerSerialNumber( 0 ),
+			  blockedButtons( 0 )
 		{
 		}
 	};
@@ -1398,6 +1414,7 @@ namespace
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
 	static std::vector<NPCPhysicsPlayerGrab> g_playerGrabs;
+	static std::vector<NPCPhysicsPlayerGrabInputBlock> g_playerGrabInputBlocks;
 	static std::vector<NPCPhysicsTraceHullShape> g_traceHullShapes;
 	static bool g_brushCollisionUnavailableLogged = false;
 	static bool g_brushCollisionStatusLogged = false;
@@ -2719,6 +2736,7 @@ namespace
 			NPCPhysics_DestroyDynamicProp( g_dynamicProps[i] );
 		g_dynamicProps.clear();
 		g_playerGrabs.clear();
+		g_playerGrabInputBlocks.clear();
 	}
 
 	static void NPCPhysics_RemoveInvalidDynamicProps()
@@ -7545,7 +7563,7 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propEntityIndex = ENTINDEX( targetEntity );
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.bodyID;
-	grab.relativeRotation = ( playerYaw.Conjugated() * bodyRotation ).Normalized();
+	grab.relativeRotation = ( playerYaw.Conjugated() * prop.defaultRotation ).Normalized();
 	grab.localCenterFromCOM = shapeBounds.GetCenter();
 	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.holdDistance = 56.0f;
@@ -7556,12 +7574,12 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 
 	ALERT(
 		at_console,
-		"[Jolt physbox] Player grabbed entity %d (%.1f kg). Source-style dynamic carry engaged; press E again to drop.\n",
+		"[Jolt physbox] Player grabbed entity %d (%.1f kg). M1 throws; M2 or E drops.\n",
 		prop.entityIndex, prop.mass
 	);
 	return TRUE;
 }
-int NPCPhysics_HandlePlayerUse( edict_t *player )
+static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 {
 	if( !player || player->free )
 		return FALSE;
@@ -7581,16 +7599,38 @@ int NPCPhysics_HandlePlayerUse( edict_t *player )
 			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
 			if( bodyInterface.IsAdded( bodyID ) )
 			{
-				// Match Source's drop safety: preserve momentum, but prevent a
-				// carried prop from inheriting extreme controller velocities.
 				Vec3 linear = bodyInterface.GetLinearVelocity( bodyID );
 				Vec3 angular = bodyInterface.GetAngularVelocity( bodyID );
+				if( !std::isfinite( linear.LengthSq() ) )
+					linear = Vec3::sZero();
+				if( !std::isfinite( angular.LengthSq() ) )
+					angular = Vec3::sZero();
+
+				if( throwObject && gpGlobals )
+				{
+					// Apply a direct, mass-independent throw speed along the
+					// player's view. Existing carry momentum is retained.
+					UTIL_MakeVectors( player->v.v_angle );
+					Vec3 throwDirection(
+						gpGlobals->v_forward[0],
+						gpGlobals->v_forward[1],
+						gpGlobals->v_forward[2] );
+					const float directionLength = throwDirection.Length();
+					if( std::isfinite( directionLength ) && directionLength > 0.001f )
+					{
+						throwDirection *= 1.0f / directionLength;
+						linear += throwDirection * 800.0f;
+					}
+				}
+
 				const float linearSpeed = linear.Length();
 				const float angularSpeed = angular.Length();
-				if( std::isfinite( linearSpeed ) && linearSpeed > 480.0f )
-					linear *= 480.0f / linearSpeed;
+				const float maximumLinearSpeed = throwObject ? 1600.0f : 480.0f;
+				if( std::isfinite( linearSpeed ) && linearSpeed > maximumLinearSpeed )
+					linear *= maximumLinearSpeed / linearSpeed;
 				if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
 					angular *= 12.5663706f / angularSpeed;
+
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 				bodyInterface.ActivateBody( bodyID );
 			}
@@ -7598,11 +7638,95 @@ int NPCPhysics_HandlePlayerUse( edict_t *player )
 		g_playerGrabs.erase( g_playerGrabs.begin() + i );
 		ALERT(
 			at_console,
-			"[Jolt physbox] Player released entity %d.\n",
+			throwObject
+				? "[Jolt physbox] Player threw entity %d.\\n"
+				: "[Jolt physbox] Player released entity %d.\\n",
 			entityIndex
 		);
 		return TRUE;
 	}
+	return FALSE;
+}
+
+int NPCPhysics_HandlePlayerUse( edict_t *player )
+{
+	return NPCPhysics_ReleasePlayerGrab( player, false );
+}
+
+int NPCPhysics_HandlePlayerGrabInput(
+	edict_t *player,
+	int pressedButtons,
+	int currentButtons )
+{
+	if( !player || player->free )
+		return FALSE;
+
+	const int playerIndex = ENTINDEX( player );
+
+	// Keep consuming a mouse/use button until it is physically released.
+	// Otherwise a held M1 could immediately resume firing the active weapon
+	// on the frame after the prop leaves the player's hands.
+	for( size_t i = g_playerGrabInputBlocks.size(); i > 0; --i )
+	{
+		NPCPhysicsPlayerGrabInputBlock &block = g_playerGrabInputBlocks[i - 1];
+		if( block.playerEntityIndex <= 0 ||
+			!gpGlobals ||
+			block.playerEntityIndex >= gpGlobals->maxEntities )
+		{
+			g_playerGrabInputBlocks.erase( g_playerGrabInputBlocks.begin() + ( i - 1 ) );
+			continue;
+		}
+
+		edict_t *blockPlayer = INDEXENT( block.playerEntityIndex );
+		if( !blockPlayer || blockPlayer->free ||
+			blockPlayer->serialnumber != block.playerSerialNumber )
+		{
+			g_playerGrabInputBlocks.erase( g_playerGrabInputBlocks.begin() + ( i - 1 ) );
+			continue;
+		}
+
+		if( block.playerEntityIndex != playerIndex ||
+			block.playerSerialNumber != player->serialnumber )
+			continue;
+
+		block.blockedButtons &= currentButtons;
+		if( block.blockedButtons )
+			return TRUE;
+
+		g_playerGrabInputBlocks.erase( g_playerGrabInputBlocks.begin() + ( i - 1 ) );
+	}
+
+	for( size_t i = 0; i < g_playerGrabs.size(); ++i )
+	{
+		if( g_playerGrabs[i].playerEntityIndex != playerIndex ||
+			g_playerGrabs[i].playerSerialNumber != player->serialnumber )
+			continue;
+
+		const bool dropPressed = ( pressedButtons & IN_USE ) ||
+			( pressedButtons & IN_ATTACK2 );
+		const bool throwPressed = !dropPressed &&
+			( pressedButtons & IN_ATTACK );
+
+		if( dropPressed || throwPressed )
+		{
+			const int buttonsToBlock =
+				currentButtons & ( IN_USE | IN_ATTACK | IN_ATTACK2 );
+			if( buttonsToBlock )
+			{
+				NPCPhysicsPlayerGrabInputBlock block;
+				block.playerEntityIndex = playerIndex;
+				block.playerSerialNumber = player->serialnumber;
+				block.blockedButtons = buttonsToBlock;
+				g_playerGrabInputBlocks.push_back( block );
+			}
+
+			NPCPhysics_ReleasePlayerGrab( player, throwPressed );
+		}
+
+		// While a prop is held, all normal weapon input is suppressed.
+		return TRUE;
+	}
+
 	return FALSE;
 }
 int NPCPhysics_CreateDynamicProp(
@@ -7734,6 +7858,7 @@ int NPCPhysics_CreateDynamicProp(
 	prop.serialNumber = ent->serialnumber;
 	prop.modelIndex = static_cast<int>( bspModelIndex );
 	prop.bodyID = bodyID;
+	prop.defaultRotation = rotation;
 	prop.collisionShape = shape;
 	prop.addedToPhysicsSystem = true;
 	prop.motionEnabled = true;
