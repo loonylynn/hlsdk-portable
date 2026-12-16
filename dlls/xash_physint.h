@@ -201,6 +201,11 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 );
 int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player );
 int NPCPhysics_HandlePlayerUse( edict_t *player );
+int NPCPhysics_HandlePlayerGrabInput(
+	edict_t *player,
+	int pressedButtons,
+	int currentButtons
+);
 int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
 int NPCPhysics_TryCreateRagdoll( edict_t *ent );
