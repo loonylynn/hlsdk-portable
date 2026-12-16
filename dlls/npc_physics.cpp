@@ -6340,7 +6340,14 @@ namespace
 		BodyInterface &bodyInterface,
 		float deltaTime )
 	{
-		if( !gpGlobals || deltaTime <= 0.0f )
+		if( !gpGlobals )
+			return;
+		if( !NPCPhysics_Enabled() )
+		{
+			g_playerGrabs.clear();
+			return;
+		}
+		if( deltaTime <= 0.0f )
 			return;
 
 		for( size_t i = g_playerGrabs.size(); i > 0; --i )
@@ -6379,7 +6386,8 @@ namespace
 
 			UTIL_MakeVectors( player->v.v_angle );
 			const ::Vector eye = player->v.origin + player->v.view_ofs;
-			const ::Vector target = eye + gpGlobals->v_forward * grab.holdDistance +
+			const ::Vector forward( gpGlobals->v_forward );
+			const ::Vector target = eye + forward * grab.holdDistance +
 				::Vector( 0.0f, 0.0f, -8.0f );
 
 			const RVec3 center = bodyInterface.GetCenterOfMassPosition( grab.bodyID );
@@ -7392,8 +7400,6 @@ int NPCPhysics_HandlePlayerUse( edict_t *player )
 			g_playerGrabs[i].playerSerialNumber != player->serialnumber )
 			continue;
 
-		const int propIndex = NPCPhysics_FindDynamicPropByIndex(
-			g_playerGrabs[i].propEntityIndex );
 		const int entityIndex = g_playerGrabs[i].propEntityIndex;
 		g_playerGrabs.erase( g_playerGrabs.begin() + i );
 		ALERT(
@@ -7401,7 +7407,6 @@ int NPCPhysics_HandlePlayerUse( edict_t *player )
 			"[Jolt physbox] Player released entity %d.\n",
 			entityIndex
 		);
-		(void)propIndex;
 		return TRUE;
 	}
 	return FALSE;
