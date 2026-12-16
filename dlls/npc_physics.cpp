@@ -130,6 +130,10 @@ namespace
 	// contact listener that reads it during Jolt callbacks.
 	static bool g_npcPhysicsContactDebugEnabled = false;
 
+	// Set only while validating a Jolt player shadow against GoldSrc-owned
+	// collision. Its own dynamic-physbox contacts have already been solved by Jolt.
+	static bool g_playerControllerReconciliationTrace = false;
+
 	class RagdollBroadPhaseLayers final : public BroadPhaseLayerInterface
 	{
 	public:
@@ -3300,10 +3304,13 @@ namespace
 			RMat44::sRotationTranslation( Quat::sIdentity(), castStartCenter );
 		const RVec3 castStartBaseOffset = castStartTransform.GetTranslation();
 
+		// Match VPhysics-Jolt's Source-compatible sweep defaults. A moving
+		// player hull should stop at the first front-face contact; back-face
+		// and deepest-point hits can snag the hull around convex prop edges.
 		ShapeCastSettings castSettings;
-		castSettings.SetBackFaceMode( EBackFaceMode::CollideWithBackFaces );
-		castSettings.mReturnDeepestPoint = true;
-		castSettings.mActiveEdgeMovementDirection = displacement;
+		castSettings.SetBackFaceMode( EBackFaceMode::IgnoreBackFaces );
+		castSettings.mUseShrunkenShapeAndConvexRadius = false;
+		castSettings.mReturnDeepestPoint = false;
 		const RShapeCast shapeCast(
 			movingShape.GetPtr(),
 			Vec3::sReplicate( 1.0f ),
@@ -3556,8 +3563,17 @@ namespace
 		{
 			const int propIndex = NPCPhysics_FindDynamicProp( ent );
 			if( propIndex >= 0 )
-				traced = NPCPhysics_TraceDynamicProp(
-					g_dynamicProps[propIndex], start, mins, maxs, end, result );
+			{
+				if( g_playerControllerReconciliationTrace )
+				{
+					// Jolt has already resolved this player/physbox contact. Do not
+					// let a second zero-length GoldSrc trace veto the same result.
+					traced = true;
+				}
+				else
+					traced = NPCPhysics_TraceDynamicProp(
+						g_dynamicProps[propIndex], start, mins, maxs, end, result );
+			}
 
 			if( !traced )
 				traced = NPCPhysics_TraceAABB(
@@ -6619,6 +6635,13 @@ namespace
 			const ::Vector targetOrigin(
 				entityOrigin.GetX(), entityOrigin.GetY(), entityOrigin.GetZ() );
 			TraceResult trace;
+			// Source separates player-shadow contact resolution from the final
+			// GoldSrc stuck check. The Jolt shadow already collided with its
+			// dynamic physboxes; this validation must check only GoldSrc-owned
+			// world/ordinary entity collision, or solver contact slop can cause
+			// a false rollback to the pre-simulation PMove position.
+			const bool previousValidationTrace = g_playerControllerReconciliationTrace;
+			g_playerControllerReconciliationTrace = true;
 			UTIL_TraceHull(
 				targetOrigin,
 				targetOrigin,
@@ -6626,6 +6649,7 @@ namespace
 				( player->v.flags & FL_DUCKING ) ? head_hull : human_hull,
 				player,
 				&trace );
+			g_playerControllerReconciliationTrace = previousValidationTrace;
 
 			if( trace.fStartSolid || trace.fAllSolid )
 			{
