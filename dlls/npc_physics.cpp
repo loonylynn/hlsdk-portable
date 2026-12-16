@@ -6038,10 +6038,15 @@ namespace
 			Quat bodyRotation;
 			bodyInterface.GetPositionAndRotation( prop.bodyID, bodyPosition, bodyRotation );
 
+			/* Jolt stores body transforms at the compound's centre of mass,
+			 * while GoldSrc stores the model/entity origin. Convert back before
+			 * updating the edict and the client-visible collision bounds. */
+			const Vec3 worldCOMOffset =
+				bodyRotation * prop.collisionShape->GetCenterOfMass();
 			const float origin[3] = {
-				static_cast<float>( bodyPosition.GetX() ),
-				static_cast<float>( bodyPosition.GetY() ),
-				static_cast<float>( bodyPosition.GetZ() )
+				static_cast<float>( bodyPosition.GetX() ) - worldCOMOffset.GetX(),
+				static_cast<float>( bodyPosition.GetY() ) - worldCOMOffset.GetY(),
+				static_cast<float>( bodyPosition.GetZ() ) - worldCOMOffset.GetZ()
 			};
 			const bool originChanged =
 				fabsf( prop.entity->v.origin[0] - origin[0] ) > 0.001f ||
@@ -7091,10 +7096,14 @@ int NPCPhysics_CreateDynamicProp(
 		ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
 	const Quat rotation = NPCPhysics_AnglesToQuaternion( Vector(
 		ent->v.angles[0], ent->v.angles[1], ent->v.angles[2] ) );
+	const Vec3 worldCOMOffset = rotation * shape->GetCenterOfMass();
 
 	BodyCreationSettings bodySettings(
 		shape.GetPtr(),
-		RVec3( origin[0], origin[1], origin[2] ),
+		RVec3(
+			origin[0] + worldCOMOffset.GetX(),
+			origin[1] + worldCOMOffset.GetY(),
+			origin[2] + worldCOMOffset.GetZ() ),
 		rotation,
 		EMotionType::Dynamic,
 		DYNAMIC_PROP_OBJECT_LAYER
@@ -7312,7 +7321,6 @@ void NPCPhysics_Shutdown( void )
 	g_serverPhysicsAPI = NULL;
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
-	g_brushBSPCollisionAPI = NULL;
 	g_brushCollisionUnavailableLogged = false;
 	g_brushCollisionStatusLogged = false;
 	g_livePoses.clear();
