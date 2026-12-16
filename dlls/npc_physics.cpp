@@ -2685,6 +2685,15 @@ namespace
 			if( !entityInvalid )
 				continue;
 
+			// A removed physbox must not leave a player holding a stale handle.
+			for( size_t grab = g_playerGrabs.size(); grab > 0; --grab )
+			{
+				const NPCPhysicsPlayerGrab &held = g_playerGrabs[grab - 1];
+				if( held.propEntityIndex == prop.entityIndex &&
+					held.propSerialNumber == prop.serialNumber )
+					g_playerGrabs.erase( g_playerGrabs.begin() + ( grab - 1 ) );
+			}
+
 			NPCPhysics_DestroyDynamicProp( prop );
 			g_dynamicProps.erase( g_dynamicProps.begin() + ( i - 1 ) );
 		}
