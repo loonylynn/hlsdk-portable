@@ -12,6 +12,8 @@ on:
 jobs:
   sdk-build-i386:
     runs-on: ubuntu-24.04
+    env:
+      PKG_CONFIG_LIBDIR: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig:/usr/lib/pkgconfig
     steps:
       - name: Check out SDK and submodules
         uses: actions/checkout@v4
@@ -22,7 +24,12 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build build-essential gcc-multilib g++-multilib libc6-dev-i386
+          sudo apt-get install -y cmake ninja-build build-essential gcc-multilib g++-multilib libc6-dev-i386 libfreetype-dev:i386
+
+      - name: Verify 32-bit FreeType discovery
+        run: |
+          pkg-config --modversion freetype2
+          pkg-config --variable=libdir freetype2 | grep -F '/usr/lib/i386-linux-gnu'
 
       - name: Configure 32-bit SDK
         run: >-
