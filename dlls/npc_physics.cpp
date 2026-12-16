@@ -41,6 +41,7 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Geometry/AABox.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -397,6 +398,7 @@ namespace
 		Vec3 position;
 		Vec3 centerOffset;
 		Vec3 halfExtents;
+		Vec3 lastValidOrigin;
 		Vec3 targetPosition;
 		Vec3 targetVelocity;
 		Vec3 maximumSpeed;
@@ -411,6 +413,7 @@ namespace
 		bool controllerEnabled;
 		bool updatedSinceLast;
 		bool touchedPhysics;
+		bool hasLastValidOrigin;
 		std::vector<NPCPhysicsPlayerContactPlane> contactPlanes;
 
 		NPCPhysicsActorCollider()
@@ -420,6 +423,7 @@ namespace
 			  position( 0.0f, 0.0f, 0.0f ),
 			  centerOffset( 0.0f, 0.0f, 0.0f ),
 			  halfExtents( 0.0f, 0.0f, 0.0f ),
+			  lastValidOrigin( 0.0f, 0.0f, 0.0f ),
 			  targetPosition( 0.0f, 0.0f, 0.0f ),
 			  targetVelocity( 0.0f, 0.0f, 0.0f ),
 			  maximumSpeed( 0.0f, 0.0f, 0.0f ),
@@ -433,7 +437,8 @@ namespace
 			  isPlayerController( false ),
 			  controllerEnabled( false ),
 			  updatedSinceLast( false ),
-			  touchedPhysics( false )
+			  touchedPhysics( false ),
+			  hasLastValidOrigin( false )
 		{
 		}
 	};
@@ -3846,6 +3851,12 @@ namespace
 				collider.position = position;
 				collider.centerOffset = centerOffset;
 				collider.halfExtents = halfExtents;
+				if( isPlayerController )
+				{
+					collider.lastValidOrigin = Vec3(
+						ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
+					collider.hasLastValidOrigin = true;
+				}
 				collider.isPushable = isPushable;
 				collider.isMovableObject = isMovableObject;
 				collider.isPlayerController = isPlayerController;
@@ -3889,6 +3900,9 @@ namespace
 				collider.targetPosition = position;
 				collider.targetVelocity = Vec3(
 					ent->v.velocity[0], ent->v.velocity[1], ent->v.velocity[2] );
+				collider.lastValidOrigin = Vec3(
+					ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
+				collider.hasLastValidOrigin = true;
 				collider.secondsToArrival = frameTime;
 				const float targetSpeedSquared = collider.targetVelocity.LengthSq();
 				collider.controllerEnabled =
@@ -6583,6 +6597,12 @@ namespace
 		if( !gpGlobals || !g_engfuncs.pfnSetOrigin )
 			return;
 
+		// Match Source's shadow/game reconciliation tolerances. GoldSrc PMove
+		// remains authoritative; Jolt contributes only a bounded lateral impulse
+		// after a substantial physics contact, plus a clear-position correction.
+		static const float maxPositionErrorSquared = 2.0f * 2.0f;
+		static const float maxVelocityErrorSquared = 10.0f * 10.0f;
+
 		for( size_t i = 0; i < g_actorColliders.size(); ++i )
 		{
 			NPCPhysicsActorCollider &collider = g_actorColliders[i];
@@ -6607,97 +6627,209 @@ namespace
 				static_cast<float>( bodyPosition.GetX() ),
 				static_cast<float>( bodyPosition.GetY() ),
 				static_cast<float>( bodyPosition.GetZ() ) );
-			const Vec3 entityOrigin = bodyOrigin - collider.centerOffset;
-			if( !std::isfinite( entityOrigin.GetX() ) ||
-				!std::isfinite( entityOrigin.GetY() ) ||
-				!std::isfinite( entityOrigin.GetZ() ) )
+			const Vec3 shadowEntityOrigin = bodyOrigin - collider.centerOffset;
+			const Vec3 gameOrigin(
+				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+			if( !std::isfinite( shadowEntityOrigin.GetX() ) ||
+				!std::isfinite( shadowEntityOrigin.GetY() ) ||
+				!std::isfinite( shadowEntityOrigin.GetZ() ) )
 			{
 				collider.touchedPhysics = false;
 				continue;
 			}
 
 			const Vec3 groundVelocity =
-				NPCPhysics_GetPlayerDynamicGroundVelocity( player, bodyInterface, entityOrigin );
-			const Vec3 shadowVelocity =
+				NPCPhysics_GetPlayerDynamicGroundVelocity(
+					player, bodyInterface, shadowEntityOrigin );
+			const Vec3 worldShadowVelocity =
 				bodyInterface.GetLinearVelocity( collider.bodyID );
-			if( !std::isfinite( shadowVelocity.GetX() ) ||
-				!std::isfinite( shadowVelocity.GetY() ) ||
-				!std::isfinite( shadowVelocity.GetZ() ) )
+			if( !std::isfinite( worldShadowVelocity.GetX() ) ||
+				!std::isfinite( worldShadowVelocity.GetY() ) ||
+				!std::isfinite( worldShadowVelocity.GetZ() ) )
 			{
 				collider.touchedPhysics = false;
 				continue;
 			}
 
-			// Source's GetShadowVelocity reports velocity relative to its moving
-			// VPhysics support. GoldSrc's next PMove pass adds that support velocity
-			// through SV_UpdatePlayerBaseVelocity, so do not store it twice.
-			const Vec3 playerVelocity = shadowVelocity - groundVelocity;
-			const ::Vector targetOrigin(
-				entityOrigin.GetX(), entityOrigin.GetY(), entityOrigin.GetZ() );
-			TraceResult trace;
-			// Source separates player-shadow contact resolution from the final
-			// GoldSrc stuck check. The Jolt shadow already collided with its
-			// dynamic physboxes; this validation must check only GoldSrc-owned
-			// world/ordinary entity collision, or solver contact slop can cause
-			// a false rollback to the pre-simulation PMove position.
-			const bool previousValidationTrace = g_playerControllerReconciliationTrace;
-			g_playerControllerReconciliationTrace = true;
-			UTIL_TraceHull(
-				targetOrigin,
-				targetOrigin,
-				dont_ignore_monsters,
-				( player->v.flags & FL_DUCKING ) ? head_hull : human_hull,
-				player,
-				&trace );
-			g_playerControllerReconciliationTrace = previousValidationTrace;
-
-			if( trace.fStartSolid || trace.fAllSolid )
+			// GetShadowVelocity is relative to a moving VPhysics support. PMove
+			// stores the player's own velocity and adds dynamic base velocity
+			// separately, so compare and reconcile in that same relative frame.
+			const Vec3 shadowVelocity = worldShadowVelocity - groundVelocity;
+			Vec3 gameVelocity(
+				player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
+			const Vec3 positionError = shadowEntityOrigin - gameOrigin;
+			const Vec3 velocityError = shadowVelocity - gameVelocity;
+			const float positionErrorSquared = positionError.LengthSq();
+			const float velocityErrorSquared = velocityError.LengthSq();
+			if( !std::isfinite( positionErrorSquared ) ||
+				!std::isfinite( velocityErrorSquared ) )
 			{
-				// Keep GoldSrc's last valid PMove origin if the physics result
-				// would leave the player's standing/crouching hull embedded.
-				const Vec3 fallbackOrigin(
-					player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+				collider.touchedPhysics = false;
+				continue;
+			}
+
+			// This trace deliberately validates GoldSrc-owned world/entity
+			// collision only. The Jolt shadow has already resolved its physbox
+			// contacts; tracing those again here reintroduces solver-slop rollback.
+			const auto tracePlayerAt = [&]( const Vec3 &origin, TraceResult &trace )
+			{
+				const ::Vector requestedOrigin(
+					origin.GetX(), origin.GetY(), origin.GetZ() );
+				const bool previousValidationTrace =
+					g_playerControllerReconciliationTrace;
+				g_playerControllerReconciliationTrace = true;
+				UTIL_TraceHull(
+					requestedOrigin,
+					requestedOrigin,
+					dont_ignore_monsters,
+					( player->v.flags & FL_DUCKING ) ? head_hull : human_hull,
+					player,
+					&trace );
+				g_playerControllerReconciliationTrace = previousValidationTrace;
+			};
+
+			TraceResult shadowTrace;
+			tracePlayerAt( shadowEntityOrigin, shadowTrace );
+			if( shadowTrace.fStartSolid || shadowTrace.fAllSolid )
+			{
+				// Do not keep a physics shadow embedded in GoldSrc-owned geometry.
+				// Prefer the last known valid PMove origin; otherwise retain the
+				// current PMove origin rather than inventing a recovery position.
+				Vec3 fallbackOrigin = collider.hasLastValidOrigin
+					? collider.lastValidOrigin : gameOrigin;
+				TraceResult fallbackTrace;
+				tracePlayerAt( fallbackOrigin, fallbackTrace );
+				if( fallbackTrace.fStartSolid || fallbackTrace.fAllSolid )
+				{
+					fallbackOrigin = gameOrigin;
+					tracePlayerAt( fallbackOrigin, fallbackTrace );
+				}
+
+				if( !fallbackTrace.fStartSolid && !fallbackTrace.fAllSolid )
+				{
+					const float fallbackCoordinates[3] = {
+						fallbackOrigin.GetX(),
+						fallbackOrigin.GetY(),
+						fallbackOrigin.GetZ()
+					};
+					if( ( fallbackOrigin - gameOrigin ).LengthSq() > 1.0e-4f )
+						g_engfuncs.pfnSetOrigin( player, fallbackCoordinates );
+					collider.lastValidOrigin = fallbackOrigin;
+					collider.hasLastValidOrigin = true;
+				}
+				else
+				{
+					fallbackOrigin = gameOrigin;
+				}
+
 				const Vec3 fallbackBodyOrigin =
 					fallbackOrigin + collider.centerOffset;
 				const Vec3 fallbackGroundVelocity =
-					NPCPhysics_GetPlayerDynamicGroundVelocity( player, bodyInterface, fallbackOrigin );
-				Vec3 fallbackPlayerVelocity(
+					NPCPhysics_GetPlayerDynamicGroundVelocity(
+						player, bodyInterface, fallbackOrigin );
+				Vec3 fallbackWorldVelocity(
 					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
-				fallbackPlayerVelocity += fallbackGroundVelocity;
+				fallbackWorldVelocity += fallbackGroundVelocity;
 
 				bodyInterface.SetPositionAndRotation(
 					collider.bodyID,
-					RVec3( fallbackBodyOrigin.GetX(),
-						fallbackBodyOrigin.GetY(), fallbackBodyOrigin.GetZ() ),
+					RVec3(
+						fallbackBodyOrigin.GetX(),
+						fallbackBodyOrigin.GetY(),
+						fallbackBodyOrigin.GetZ() ),
 					Quat::sIdentity(),
 					EActivation::Activate );
 				bodyInterface.SetLinearVelocity(
-					collider.bodyID, fallbackPlayerVelocity );
+					collider.bodyID, fallbackWorldVelocity );
 
 				collider.position = fallbackBodyOrigin;
 				collider.targetPosition = fallbackBodyOrigin;
 				collider.targetVelocity = Vec3(
-					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
+					player->v.velocity[0],
+					player->v.velocity[1],
+					player->v.velocity[2] );
 				collider.contactPlanes.clear();
 				collider.touchedPhysics = false;
 				continue;
 			}
 
-			const float newOrigin[3] = {
-				entityOrigin.GetX(), entityOrigin.GetY(), entityOrigin.GetZ()
-			};
-			const Vec3 previousOrigin(
-				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
-			if( ( entityOrigin - previousOrigin ).LengthSq() > 1.0e-4f )
-				g_engfuncs.pfnSetOrigin( player, newOrigin );
+			const bool substantialDifference =
+				positionErrorSquared >= maxPositionErrorSquared ||
+				velocityErrorSquared >= maxVelocityErrorSquared;
+			if( substantialDifference )
+			{
+				if( velocityErrorSquared >= maxVelocityErrorSquared )
+				{
+					// Source applies only the shadow's lateral component. Preserve
+					// PMove's acceleration/braking along the player's current
+					// direction instead of replacing it with controller velocity.
+					Vec3 velocityDirection = gameVelocity;
+					const float gameSpeed = velocityDirection.Length();
+					Vec3 lateralImpulse = shadowVelocity;
+					if( std::isfinite( gameSpeed ) && gameSpeed > 0.0001f )
+					{
+						velocityDirection /= gameSpeed;
+						float alongVelocity = lateralImpulse.Dot( velocityDirection );
+						alongVelocity = (std::max)(
+							-gameSpeed, (std::min)( alongVelocity, gameSpeed ) );
+						lateralImpulse -= velocityDirection * alongVelocity;
+					}
 
-			player->v.velocity[0] = playerVelocity.GetX();
-			player->v.velocity[1] = playerVelocity.GetY();
-			player->v.velocity[2] = playerVelocity.GetZ();
+					if( std::isfinite( lateralImpulse.GetX() ) &&
+						std::isfinite( lateralImpulse.GetY() ) &&
+						std::isfinite( lateralImpulse.GetZ() ) )
+					{
+						player->v.velocity[0] += lateralImpulse.GetX();
+						player->v.velocity[1] += lateralImpulse.GetY();
+						player->v.velocity[2] += lateralImpulse.GetZ();
+						gameVelocity = Vec3(
+							player->v.velocity[0],
+							player->v.velocity[1],
+							player->v.velocity[2] );
+					}
+				}
 
+				if( positionErrorSquared > 1.0e-4f )
+				{
+					const float newOrigin[3] = {
+						shadowEntityOrigin.GetX(),
+						shadowEntityOrigin.GetY(),
+						shadowEntityOrigin.GetZ()
+					};
+					g_engfuncs.pfnSetOrigin( player, newOrigin );
+				}
+				collider.lastValidOrigin = shadowEntityOrigin;
+				collider.hasLastValidOrigin = true;
+			}
+			else
+			{
+				// A small controller offset is not allowed to slow normal PMove.
+				// Only use the shadow position when the game hull is actually stuck.
+				TraceResult gameTrace;
+				tracePlayerAt( gameOrigin, gameTrace );
+				if( gameTrace.fStartSolid || gameTrace.fAllSolid )
+				{
+					const float newOrigin[3] = {
+						shadowEntityOrigin.GetX(),
+						shadowEntityOrigin.GetY(),
+						shadowEntityOrigin.GetZ()
+					};
+					g_engfuncs.pfnSetOrigin( player, newOrigin );
+					collider.lastValidOrigin = shadowEntityOrigin;
+					collider.hasLastValidOrigin = true;
+				}
+				else
+				{
+					collider.lastValidOrigin = gameOrigin;
+					collider.hasLastValidOrigin = true;
+				}
+			}
+
+			// Keep the physics state for the next controller update, but never
+			// overwrite player->v.velocity with the shadow's full velocity.
 			collider.position = bodyOrigin;
 			collider.targetPosition = bodyOrigin;
-			collider.targetVelocity = playerVelocity;
+			collider.targetVelocity = gameVelocity;
 			collider.touchedPhysics = false;
 		}
 	}
@@ -7456,6 +7588,75 @@ namespace
 		return touchingHeavyObject;
 	}
 
+	static bool NPCPhysics_GetDynamicPropSupportOffset(
+		const Shape *shape,
+		const Quat &bodyRotation,
+		const Vec3 &worldDirection,
+		Vec3 &supportOffset )
+	{
+		if( !shape ||
+			shape->GetSubType() != EShapeSubType::StaticCompound )
+			return false;
+
+		// Dynamic func_physbox shapes are built as StaticCompoundShape objects
+		// containing the baked ConvexHullShape pieces. Each support point is
+		// transformed from child-COM space into the model-origin frame.
+		const StaticCompoundShape *compound =
+			static_cast<const StaticCompoundShape *>( shape );
+		if( compound->GetNumSubShapes() == 0 )
+			return false;
+
+		const Vec3 localDirection =
+			bodyRotation.Conjugated() * worldDirection;
+		const Vec3 compoundCenterOfMass = compound->GetCenterOfMass();
+		float bestProjection = -FLT_MAX;
+		bool foundSupport = false;
+
+		for( uint subShapeIndex = 0;
+			subShapeIndex < compound->GetNumSubShapes();
+			++subShapeIndex )
+		{
+			const CompoundShape::SubShape &subShape =
+				compound->GetSubShape( subShapeIndex );
+			if( !subShape.mShape.GetPtr() ||
+				subShape.mShape->GetSubType() != EShapeSubType::ConvexHull )
+				continue;
+
+			const ConvexShape *convex =
+				static_cast<const ConvexShape *>( subShape.mShape.GetPtr() );
+			ConvexShape::SupportBuffer supportBuffer;
+			const ConvexShape::Support *supportFunction =
+				convex->GetSupportFunction(
+					ConvexShape::ESupportMode::IncludeConvexRadius,
+					supportBuffer,
+					Vec3::sReplicate( 1.0f ) );
+			if( !supportFunction )
+				continue;
+
+			const Quat childRotation = subShape.GetRotation();
+			const Vec3 childDirection =
+				childRotation.Conjugated() * localDirection;
+			const Vec3 childSupport =
+				supportFunction->GetSupport( childDirection );
+			const Vec3 candidate =
+				compoundCenterOfMass +
+				subShape.GetPositionCOM() +
+				childRotation * childSupport;
+			const float projection = candidate.Dot( localDirection );
+			if( !std::isfinite( projection ) )
+				continue;
+
+			if( !foundSupport || projection > bestProjection )
+			{
+				bestProjection = projection;
+				supportOffset = candidate;
+				foundSupport = true;
+			}
+		}
+
+		return foundSupport;
+	}
+
 	static void NPCPhysics_UpdatePlayerGrabs(
 		BodyInterface &bodyInterface,
 		float deltaTime )
@@ -7533,22 +7734,37 @@ namespace
 			const Quat targetRotation =
 				( playerYaw * grab.relativeRotation ).Normalized();
 
-			// Source UpdateObject asks VPhysics for the support extent from
-			// the entity origin toward -forward. Reconstruct that support point
-			// from Jolt's COM-relative bounds and the shape's origin-to-COM
-			// offset instead of using only an AABB half-width.
+			// Source asks the collision model for its true support point in
+			// the direction opposite the player's view. Use Jolt's convex support
+			// functions across every baked hull piece; the bounds fallback is only
+			// for an unexpected non-compound shape.
 			const Quat bodyRotation = bodyInterface.GetRotation( grab.bodyID );
-			const Vec3 localDirection = bodyRotation.Conjugated() *
-				Vec3( -forward.x, -forward.y, -forward.z );
-			const Vec3 localSupport(
-				grab.localCenterFromOrigin.GetX() +
-					( localDirection.GetX() >= 0.0f ? grab.localHalfExtents.GetX() : -grab.localHalfExtents.GetX() ),
-				grab.localCenterFromOrigin.GetY() +
-					( localDirection.GetY() >= 0.0f ? grab.localHalfExtents.GetY() : -grab.localHalfExtents.GetY() ),
-				grab.localCenterFromOrigin.GetZ() +
-					( localDirection.GetZ() >= 0.0f ? grab.localHalfExtents.GetZ() : -grab.localHalfExtents.GetZ() )
-			);
-			const Vec3 radial = bodyRotation * localSupport;
+			Vec3 supportOffset = Vec3::sZero();
+			const Vec3 supportDirection(
+				-forward.x, -forward.y, -forward.z );
+			Vec3 radial = Vec3::sZero();
+			if( NPCPhysics_GetDynamicPropSupportOffset(
+				g_dynamicProps[propIndex].collisionShape.GetPtr(),
+				bodyRotation,
+				supportDirection,
+				supportOffset ) )
+			{
+				radial = bodyRotation * supportOffset;
+			}
+			else
+			{
+				const Vec3 localDirection =
+					bodyRotation.Conjugated() * supportDirection;
+				const Vec3 localSupport(
+					grab.localCenterFromOrigin.GetX() +
+						( localDirection.GetX() >= 0.0f ? grab.localHalfExtents.GetX() : -grab.localHalfExtents.GetX() ),
+					grab.localCenterFromOrigin.GetY() +
+						( localDirection.GetY() >= 0.0f ? grab.localHalfExtents.GetY() : -grab.localHalfExtents.GetY() ),
+					grab.localCenterFromOrigin.GetZ() +
+						( localDirection.GetZ() >= 0.0f ? grab.localHalfExtents.GetZ() : -grab.localHalfExtents.GetZ() )
+				);
+				radial = bodyRotation * localSupport;
+			}
 			const float propRadius = fabsf(
 				forward.x * radial.GetX() +
 				forward.y * radial.GetY() +
@@ -8634,12 +8850,11 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 
 	NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
 	if( !prop.motionEnabled || prop.bodyID.IsInvalid() ||
-		!std::isfinite( prop.mass ) || prop.mass <= 0.0f ||
-		prop.mass > 100.0f )
+		!std::isfinite( prop.mass ) || prop.mass <= 0.0f )
 	{
 		ALERT(
 			at_console,
-			"[Jolt physbox] Player cannot grab entity %d (mass %.1f kg; limit 100 kg).\n",
+			"[Jolt physbox] Player cannot grab entity %d (body is not movable or has invalid mass %.1f kg).\n",
 			ENTINDEX( targetEntity ), prop.mass
 		);
 		return FALSE;
