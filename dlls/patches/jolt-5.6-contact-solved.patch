@@ -1,7 +1,10 @@
 diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/ContactListener.h
 --- a/Jolt/Physics/Collision/ContactListener.h
 +++ b/Jolt/Physics/Collision/ContactListener.h
-@@ -12,8 +12,29 @@
+@@ -9,14 +9,35 @@
+ 
+ JPH_NAMESPACE_BEGIN
+ 
 -class Body;
 -class CollideShapeResult;
 -
@@ -39,7 +42,13 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +
 +/// Manifold class, describes the contact surface between two bodies
 +class ContactManifold
-@@ -46,7 +46,8 @@
+ {
+ public:
+ 	/// Swaps shape 1 and 2
+@@ -43,13 +64,14 @@
+ 	float					mCombinedFriction;					///< Combined friction for the body pair (see: PhysicsSystem::SetCombineFriction)
+ 	float					mCombinedRestitution;				///< Combined restitution for the body pair (see: PhysicsSystem::SetCombineRestitution)
+ 	float					mInvMassScale1 = 1.0f;				///< Scale factor for the inverse mass of body 1 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
 -	float					mInvInertiaScale1 = 1.0f;			///< Scale factor for the inverse inertia of body 1 (usually same as mInvMassScale1)
 -	float					mInvMassScale2 = 1.0f;				///< Scale factor for the inverse mass of body 2 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
 -	float					mInvInertiaScale2 = 1.0f;			///< Scale factor for the inverse inertia of body 2 (usually same as mInvMassScale2)
@@ -55,7 +64,13 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +	Vec3					mRelativeLinearSurfaceVelocity = Vec3::sZero(); ///< Relative linear surface velocity between the bodies (world space surface velocity of body 2 - world space surface velocity of body 1), can be used to create a conveyor belt effect
 +	Vec3					mRelativeAngularSurfaceVelocity = Vec3::sZero(); ///< Relative angular surface velocity between the bodies (world space angular surface velocity of body 2 - world space angular surface velocity of body 1). Note that this angular velocity is relative to the center of mass of body 1, so if you want it relative to body 2's center of mass you need to add body 2 angular velocity x (body 1 world space center of mass - body 2 world space center of mass) to mRelativeLinearSurfaceVelocity.
 +};
-@@ -120,9 +120,20 @@
+ 
+ /// Return value for the OnContactValidate callback. Determines if the contact is being processed or not.
+ /// Results are ordered so that the strongest accept has the lowest number and the strongest reject the highest number (which allows for easy combining of results)
+@@ -117,15 +139,26 @@
+ 	///
+ 	/// If the structure of the shape of a body changes between simulation steps (e.g. by adding/removing a child shape of a compound shape),
+ 	/// it is possible that the same sub shape ID used to identify the removed child shape is now reused for a different child shape. The physics
 -	/// system cannot detect this, so may send a 'contact persisted' callback even though the contact is now on a different child shape. You can
 -	/// detect this by keeping the old shape (before adding/removing a part) around until the next PhysicsSystem::Update (when the OnContactPersisted
 -	/// callbacks are triggered) and resolving the sub shape ID against both the old and new shape to see if they still refer to the same child shape.
@@ -85,11 +100,16 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +	///
 +	/// You cannot access the bodies at the time of this callback because:
 +	/// - All bodies are locked at the time of this callback.
-
+ 	/// - Some properties of the bodies are being modified from another thread at the same time.
+ 	/// - The body may have been removed and destroyed (you'll receive an OnContactRemoved callback in the PhysicsSystem::Update after the body has been removed).
+ 	///
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.h
 +++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
-@@ -17,9 +17,11 @@
+@@ -14,15 +14,17 @@
+ #include <Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h>
+ #include <Jolt/Physics/StateRecorder.h>
+ #include <Jolt/Core/HashCombine.h>
 -#include <Jolt/Core/NonCopyable.h>
 -#include <Jolt/Math/Vector.h>
 -
@@ -110,7 +130,13 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
 +
 +JPH_NAMESPACE_BEGIN
 +
-@@ -211,10 +211,16 @@
+ struct PhysicsSettings;
+ class PhysicsUpdateContext;
+ 
+@@ -208,16 +210,22 @@
+ 	///
+ 	/// e = the restitution coefficient, v_n^- is the normal velocity prior to the collision
+ 	///
 -	/// Restitution is only applied when v_n^- is large enough and the points are moving towards collision
 -	bool						SolveVelocityConstraints(const uint32 *inConstraintOffsetBegin, const uint32 *inConstraintOffsetEnd);
 -
@@ -137,7 +163,13 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
 +	/// This is using the approach described in 'Modeling and Solving Constraints' by Erin Catto presented at GDC 2007.
 +	/// On slide 78 it is suggested to split up the Baumgarte stabilization for positional drift so that it does not
 +	/// actually add to the momentum. We combine an Euler velocity integrate + a position integrate and then discard the velocity
-@@ -473,9 +473,10 @@
+ 	/// change.
+ 	///
+ 	/// Constraint force:
+@@ -470,15 +478,16 @@
+ 		Float3					mWorldSpaceNormal;
+ 		float					mCombinedFriction;
+ 		float					mInvMass1;
 -		float					mInvInertiaScale1;
 -		float					mInvMass2;
 -		float					mInvInertiaScale2;
@@ -157,7 +189,13 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
 +
 +	/// Contact constraint class, used for solving penetrations
 +	template <EMotionType Type1, EMotionType Type2>
-@@ -560,9 +560,15 @@
+ 	class ContactConstraint : public ContactConstraintBase
+ 	{
+ 	public:
+@@ -557,11 +566,17 @@
+ 	/// The constraints that were added this frame
+ 	uint8 *						mConstraints = nullptr; ///< Cast to ContactConstraint<MotionType1, MotionType2> depending on the motion types of the bodies in the constraint
+ 	uint32 *					mConstraintIdxToOffset = nullptr; ///< Maps from constraint index to offset in mConstraints
 -	uint32						mMaxConstraints = 0;
 -	atomic<uint64>				mNumConstraintsAndNextConstraintOffset { 0 }; // Lower 32 bits: number of constraints, upper 32 bits next constraint offset
 -
@@ -166,7 +204,6 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
 -};
 -
 -JPH_NAMESPACE_END
--
 +	uint32						mMaxConstraints = 0;
 +	atomic<uint64>				mNumConstraintsAndNextConstraintOffset { 0 }; // Lower 32 bits: number of constraints, upper 32 bits next constraint offset
 +
@@ -181,12 +218,13 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
 +};
 +
 +JPH_NAMESPACE_END
-+
-
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
 +++ b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
-@@ -748,9 +748,15 @@
+@@ -745,15 +745,21 @@
+ 
+ 	// Init the caches
+ 	mCache[0].Init(inMaxBodyPairs, mMaxConstraints, cached_manifolds_size);
 -	mCache[1].Init(inMaxBodyPairs, mMaxConstraints, cached_manifolds_size);
 -}
 -
@@ -211,7 +249,13 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +	mUpdateContext = inContext;
 +
 +	// Store read / write cache
-@@ -823,8 +823,9 @@
+ 	mReadCache = &mCache[mCacheWriteIdx ^ 1];
+ 	mWriteCache = &mCache[mCacheWriteIdx];
+ 
+@@ -820,14 +826,15 @@
+ 	JPH_ASSERT(IsAligned(constraint, alignof(ContactConstraint<Type1, Type2>)));
+ 	new (constraint) ContactConstraint<Type1, Type2>();
+ 	constraint->mBody1 = &inBody1;
 -	constraint->mBody2 = &inBody2;
 -	constraint->mSortKey = inSortKey;
 -	inWorldSpaceNormal.StoreFloat3(&constraint->mWorldSpaceNormal);
@@ -229,7 +273,13 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +	constraint->mInvInertiaScale2 = inSettings.mInvInertiaScale2;
 +	constraint->mCachedManifoldHandle = inCachedManifoldHandle;
 +	constraint->mNumContactPoints = inNumContactPoints;
-@@ -1872,13 +1872,63 @@
+ 
+ #ifdef JPH_TRACK_SIMULATION_STATS
+ 	// Track new contact constraints
+@@ -1869,19 +1876,69 @@
+ 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
+ 			PrefetchL1(next_constraint);
+ 		}
 -		else
 -			next_constraint = nullptr;
 -
@@ -306,11 +356,16 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +{
 +	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
 +	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
-
+ 
+ 	// Get transforms
+ 	RMat44 transform1 = ioBody1.GetCenterOfMassTransform();
 diff --git a/Jolt/Physics/PhysicsUpdateContext.h b/Jolt/Physics/PhysicsUpdateContext.h
 --- a/Jolt/Physics/PhysicsUpdateContext.h
 +++ b/Jolt/Physics/PhysicsUpdateContext.h
-@@ -106,7 +106,8 @@
+@@ -103,13 +103,14 @@
+ 
+ 			Vec3			mDeltaPosition;											///< Desired rotation step
+ 			Vec3			mContactNormal;											///< World space normal of closest hit (only valid if mFractionPlusSlop < 1)
 -			RVec3			mContactPointOn2;										///< World space contact point on body 2 of closest hit (only valid if mFractionPlusSlop < 1)
 -			BodyID			mBodyID1;												///< Body 1 (the body that is performing collision detection)
 -			BodyID			mBodyID2;												///< Body 2 (the body of the closest hit, only valid if mFractionPlusSlop < 1)
@@ -326,11 +381,16 @@ diff --git a/Jolt/Physics/PhysicsUpdateContext.h b/Jolt/Physics/PhysicsUpdateCon
 +			float			mFraction = 1.0f;										///< Fraction at which the hit occurred
 +			float			mFractionPlusSlop = 1.0f;								///< Fraction at which the hit occurred + extra delta to allow body to penetrate by mMaxPenetration
 +			float			mLinearCastThresholdSq;									///< Maximum allowed squared movement before doing a linear cast (determined by inner radius of shape)
-
+ 			float			mMaxPenetration;										///< Maximum allowed penetration (determined by inner radius of shape)
+ 			ContactSettings	mContactSettings;										///< The contact settings for this contact
+ 		};
 diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
 --- a/Jolt/Physics/PhysicsSystem.h
 +++ b/Jolt/Physics/PhysicsSystem.h
-@@ -310,7 +310,7 @@
+@@ -307,13 +307,13 @@
+ 
+ 	/// Called at the end of JobSolveVelocityConstraints to check if bodies need to go to sleep and to update their bounding box in the broadphase
+ 	void						CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep);
 -
 -	/// Helper function that solves the velocity of a CCD contact
 -	template <EMotionType Type2>
@@ -345,11 +405,16 @@ diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
 +
 +	/// Number of constraints to process at once in JobDetermineActiveConstraints
 +	static constexpr int		cDetermineActiveConstraintsBatchSize = 64;
-
+ 
+ 	/// Number of constraints to process at once in JobSetupVelocityConstraints, we want a low number of threads working on this so we take fairly large batches
+ 	static constexpr int		cSetupVelocityConstraintsBatchSize = 256;
 diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 --- a/Jolt/Physics/PhysicsSystem.cpp
 +++ b/Jolt/Physics/PhysicsSystem.cpp
-@@ -1563,9 +1563,13 @@
+@@ -1560,15 +1560,19 @@
+ 		}
+ 	}
+ }
 -
 -JPH_SUPPRESS_WARNING_POP
 -
@@ -372,7 +437,13 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +	TempAllocator *temp_allocator = ioContext->mTempAllocator;
 +	JPH_ASSERT(ioStep->mCCDBodies == nullptr);
 +	ioStep->mCCDBodiesCapacity = mBodyManager.GetNumActiveCCDBodies();
-@@ -1914,9 +1914,10 @@
+ 	ioStep->mCCDBodies = (CCDBody *)temp_allocator->Allocate(ioStep->mCCDBodiesCapacity * sizeof(CCDBody));
+ 
+ 	// Initialize the mapping table between active body and CCD body
+@@ -1911,15 +1915,16 @@
+ 										return;
+ 									}
+ 								}
 -							}
 -
 -							// This is the earliest hit so far, store it
@@ -392,7 +463,13 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +							mCCDBody.mFraction = fraction;
 +							mCCDBody.mFractionPlusSlop = fraction_plus_slop;
 +							mResult = inResult;
-@@ -2113,9 +2113,24 @@
+ 
+ 							// Result was assuming body 2 is not moving, but it is, so we need to correct for it
+ 							Vec3 movement2 = fraction * sCalculateBodyMotion(body2, mDeltaTime);
+@@ -2110,15 +2115,30 @@
+ 
+ 	// Collect information from the contact allocator and accumulate it in the step.
+ 	sFinalizeContactAllocator(*ioStep, contact_allocator);
 -}
 -
 -template <EMotionType Type2>
@@ -426,7 +503,13 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +
 +	// Get inverse mass of body 2
 +	float inv_m2;
-@@ -2153,9 +2153,10 @@
+ 	Mat44 inv_i2;
+ 	if constexpr (Type2 == EMotionType::Dynamic)
+ 	{
+@@ -2150,15 +2170,16 @@
+ 	// Solve contact constraint
+ 	ContactConstraintPart<EMotionType::Dynamic, EMotionType::Dynamic> contact_constraint;
+ 	contact_constraint.SetTotalLambda(0.0f);
 -	contact_constraint.CalculateConstraintProperties(inInvM1, inInvI1, inR1PlusU, inv_m2, inv_i2, inR2, inContactNormal, inNormalVelocityBias);
 -	contact_constraint.SolveVelocityConstraint(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, inInvM1, inv_m2, inContactNormal, -FLT_MAX, FLT_MAX);
 -
@@ -446,7 +529,13 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +		// Calculate friction direction by removing normal velocity from the relative velocity
 +		float friction_direction_len_sq = inFrictionDirection.LengthSq();
 +		if (friction_direction_len_sq > 1.0e-12f)
-@@ -2168,12 +2168,19 @@
+ 		{
+ 			// Normalize friction direction
+ 			Vec3 friction_direction = inFrictionDirection / Sqrt(friction_direction_len_sq);
+@@ -2165,18 +2186,25 @@
+ 
+ 			// Calculate max friction impulse
+ 			float max_lambda_f = inContactSettings.mCombinedFriction * contact_constraint.GetTotalLambda();
 -
 -			ContactConstraintPart<EMotionType::Dynamic, EMotionType::Dynamic> friction;
 -			friction.SetTotalLambda(0.0f);
@@ -478,7 +567,13 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +	body_mp->SetLinearVelocityClamped(linear_velocity1);
 +	body_mp->SetAngularVelocityClamped(angular_velocity1);
 +	if constexpr (Type2 != EMotionType::Static)
-@@ -2300,13 +2300,39 @@
+ 	{
+ 		MotionProperties *body2_mp = ioBody2.GetMotionProperties();
+ 		body2_mp->SetLinearVelocityClamped(linear_velocity2);
+@@ -2297,19 +2325,45 @@
+ 							normal_velocity_bias = 0.0f;
+ 
+ 						// Calculate direction in which the friction operates
 -						Vec3 friction_direction = relative_velocity - normal_velocity * ccd_body->mContactNormal;
 -
 -						// Dispatch to the correct form
@@ -531,3 +626,6 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +					}
 +					else
 +					{
+ 						SoftBodyMotionProperties *soft_mp = static_cast<SoftBodyMotionProperties *>(body2.GetMotionProperties());
+ 						const SoftBodyShape *soft_shape = static_cast<const SoftBodyShape *>(body2.GetShape());
+ 
