@@ -7688,6 +7688,146 @@ namespace
 		return foundSupport;
 	}
 
+	static void NPCPhysics_ConstrainPlayerGrabTargetWithShapeSweep(
+		BodyInterface &bodyInterface,
+		const NPCPhysicsDynamicProp &prop,
+		const std::vector<BodyID> &ignoredActorBodies,
+		const Quat &targetRotation,
+		const Vec3 &desiredBodyOrigin,
+		Vec3 &safeBodyOrigin )
+	{
+		safeBodyOrigin = desiredBodyOrigin;
+		if( !g_npcPhysics.system || !prop.collisionShape.GetPtr() ||
+			prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
+			return;
+
+		const Shape *shape = prop.collisionShape.GetPtr();
+		const RVec3 currentBodyOrigin = bodyInterface.GetPosition( prop.bodyID );
+		// Shape casts operate around the shape's center of mass. Build both
+		// endpoints from the entity-origin targets using the requested carry
+		// orientation, so the cast and the shadow controller share one pivot.
+		const Vec3 targetCenterOfMassOffset =
+			targetRotation * shape->GetCenterOfMass();
+		RVec3 workingCenterOfMass(
+			currentBodyOrigin.GetX() + targetCenterOfMassOffset.GetX(),
+			currentBodyOrigin.GetY() + targetCenterOfMassOffset.GetY(),
+			currentBodyOrigin.GetZ() + targetCenterOfMassOffset.GetZ() );
+		const RVec3 desiredCenterOfMass(
+			desiredBodyOrigin.GetX() + targetCenterOfMassOffset.GetX(),
+			desiredBodyOrigin.GetY() + targetCenterOfMassOffset.GetY(),
+			desiredBodyOrigin.GetZ() + targetCenterOfMassOffset.GetZ() );
+
+		Vec3 remaining(
+			float( desiredCenterOfMass.GetX() - workingCenterOfMass.GetX() ),
+			float( desiredCenterOfMass.GetY() - workingCenterOfMass.GetY() ),
+			float( desiredCenterOfMass.GetZ() - workingCenterOfMass.GetZ() ) );
+		if( !std::isfinite( remaining.LengthSq() ) ||
+			remaining.LengthSq() <= 0.0001f )
+			return;
+
+		// Keep Source's intentional collision policy: BSP/world geometry
+		// constrains the carry target, while dynamic props remain pushable.
+		const NPCPhysicsCarryTraceObjectLayerFilter layerFilter;
+		const NPCPhysicsCarryTraceBodyFilter bodyFilter(
+			prop.bodyID, ignoredActorBodies );
+		ShapeCastSettings castSettings;
+		castSettings.SetBackFaceMode( EBackFaceMode::IgnoreBackFaces );
+		castSettings.mUseShrunkenShapeAndConvexRadius = false;
+		castSettings.mReturnDeepestPoint = true;
+
+		const NarrowPhaseQuery &query =
+			g_npcPhysics.system->GetNarrowPhaseQuery();
+		const float contactSkin = 0.5f;
+
+		// Sweep the real collision shape. Recasting after each contact allows
+		// the held object to slide around corners instead of being shortened
+		// using only a centre ray.
+		for( int iteration = 0; iteration < 8; ++iteration )
+		{
+			const float moveLength = remaining.Length();
+			if( !std::isfinite( moveLength ) || moveLength <= 0.001f )
+				break;
+
+			const RMat44 startTransform =
+				RMat44::sRotationTranslation(
+					targetRotation, workingCenterOfMass );
+			const RShapeCast shapeCast(
+				shape,
+				Vec3::sReplicate( 1.0f ),
+				startTransform,
+				remaining );
+			ClosestHitCollisionCollector<CastShapeCollector> collector;
+			query.CastShape(
+				shapeCast,
+				castSettings,
+				startTransform.GetTranslation(),
+				collector,
+				BroadPhaseLayerFilter(),
+				layerFilter,
+				bodyFilter );
+
+			if( !collector.HadHit() )
+			{
+				workingCenterOfMass = RVec3(
+					workingCenterOfMass.GetX() + remaining.GetX(),
+					workingCenterOfMass.GetY() + remaining.GetY(),
+					workingCenterOfMass.GetZ() + remaining.GetZ() );
+				remaining = Vec3::sZero();
+				break;
+			}
+
+			const ShapeCastResult &hit = collector.mHit;
+			Vec3 normal = hit.mPenetrationAxis;
+			const float normalLength = normal.Length();
+			if( !std::isfinite( hit.mFraction ) ||
+				!std::isfinite( normalLength ) || normalLength <= 0.0001f )
+				break;
+			normal /= normalLength;
+
+			const float fraction =
+				(std::max)( 0.0f, (std::min)( hit.mFraction, 1.0f ) );
+			if( fraction > 0.0001f )
+			{
+				// Stop just before first contact, then slide the remaining
+				// target displacement along the contact plane.
+				const float safeFraction =
+					(std::max)( 0.0f, fraction - contactSkin / moveLength );
+				workingCenterOfMass = RVec3(
+					workingCenterOfMass.GetX() + remaining.GetX() * safeFraction,
+					workingCenterOfMass.GetY() + remaining.GetY() * safeFraction,
+					workingCenterOfMass.GetZ() + remaining.GetZ() * safeFraction );
+			}
+			else
+			{
+				// The prop can already be touching the floor or a wall when
+				// grabbed. Nudge it slightly out of that contact before testing
+				// the rest of the path, allowing motion away from the surface.
+				const float penetration =
+					std::isfinite( hit.mPenetrationDepth )
+					? (std::max)( 0.0f, hit.mPenetrationDepth ) : 0.0f;
+				const float separation =
+					(std::min)( penetration + contactSkin, 8.0f );
+				workingCenterOfMass = RVec3(
+					workingCenterOfMass.GetX() - normal.GetX() * separation,
+					workingCenterOfMass.GetY() - normal.GetY() * separation,
+					workingCenterOfMass.GetZ() - normal.GetZ() * separation );
+			}
+
+			remaining = Vec3(
+				float( desiredCenterOfMass.GetX() - workingCenterOfMass.GetX() ),
+				float( desiredCenterOfMass.GetY() - workingCenterOfMass.GetY() ),
+				float( desiredCenterOfMass.GetZ() - workingCenterOfMass.GetZ() ) );
+			const float intoContact = remaining.Dot( normal );
+			if( std::isfinite( intoContact ) && intoContact > 0.001f )
+				remaining -= normal * intoContact;
+		}
+
+		safeBodyOrigin = Vec3(
+			float( workingCenterOfMass.GetX() - targetCenterOfMassOffset.GetX() ),
+			float( workingCenterOfMass.GetY() - targetCenterOfMassOffset.GetY() ),
+			float( workingCenterOfMass.GetZ() - targetCenterOfMassOffset.GetZ() ) );
+	}
+
 	static void NPCPhysics_UpdatePlayerGrabs(
 		BodyInterface &bodyInterface,
 		float deltaTime )
@@ -7738,6 +7878,13 @@ namespace
 				continue;
 			}
 
+			if( player->v.groundentity == propEntity )
+			{
+				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+				continue;
+			}
+
 			const int propIndex = NPCPhysics_FindDynamicProp( propEntity );
 			if( propIndex < 0 || g_dynamicProps[propIndex].bodyID != grab.bodyID )
 			{
@@ -7769,23 +7916,22 @@ namespace
 			// the direction opposite the player's view. Use Jolt's convex support
 			// functions across every baked hull piece; the bounds fallback is only
 			// for an unexpected non-compound shape.
-			const Quat bodyRotation = bodyInterface.GetRotation( grab.bodyID );
 			Vec3 supportOffset = Vec3::sZero();
 			const Vec3 supportDirection(
 				-forward.x, -forward.y, -forward.z );
 			Vec3 radial = Vec3::sZero();
 			if( NPCPhysics_GetDynamicPropSupportOffset(
 				g_dynamicProps[propIndex].collisionShape.GetPtr(),
-				bodyRotation,
+				targetRotation,
 				supportDirection,
 				supportOffset ) )
 			{
-				radial = bodyRotation * supportOffset;
+				radial = targetRotation * supportOffset;
 			}
 			else
 			{
 				const Vec3 localDirection =
-					bodyRotation.Conjugated() * supportDirection;
+					targetRotation.Conjugated() * supportDirection;
 				const Vec3 localSupport(
 					grab.localCenterFromOrigin.GetX() +
 						( localDirection.GetX() >= 0.0f ? grab.localHalfExtents.GetX() : -grab.localHalfExtents.GetX() ),
@@ -7794,7 +7940,7 @@ namespace
 					grab.localCenterFromOrigin.GetZ() +
 						( localDirection.GetZ() >= 0.0f ? grab.localHalfExtents.GetZ() : -grab.localHalfExtents.GetZ() )
 				);
-				radial = bodyRotation * localSupport;
+				radial = targetRotation * localSupport;
 			}
 			const float propRadius = fabsf(
 				forward.x * radial.GetX() +
@@ -7809,31 +7955,15 @@ namespace
 			// The brush-only trace shortens this only when the obstruction is
 			// inside the first half of that ray.
 			const float distance = 24.0f + radius * 2.0f;
-			float carryDistance = distance - radius;
-			const RRayCast carryRay(
-				RVec3( eye.x, eye.y, eye.z ),
-				Vec3( forward.x, forward.y, forward.z ) * distance
-			);
-			RayCastResult carryHit;
-			const NPCPhysicsCarryTraceObjectLayerFilter carryLayerFilter;
-			const NPCPhysicsCarryTraceBodyFilter carryBodyFilter( grab.bodyID, ignoredActorBodies );
-			if( g_npcPhysics.system->GetNarrowPhaseQuery().CastRay(
-				carryRay, carryHit, BroadPhaseLayerFilter(),
-				carryLayerFilter, carryBodyFilter ) )
-			{
-				carryDistance = carryHit.mFraction < 0.5f
-					? radius * 0.5f
-					: distance - radius;
-			}
-
+			const float carryDistance = distance - radius;
 			::Vector targetCenter = eye + forward * carryDistance;
 
 			// Source clamps the target away from the player's vertical collision
 			// line so a wide prop cannot be pulled through the player's hull.
 			const ::Vector playerCenter = player->v.origin +
 				( player->v.mins + player->v.maxs ) * 0.5f;
-			const float playerBottom = playerCenter.z + player->v.mins[2];
-			const float playerTop = playerCenter.z + player->v.maxs[2];
+			const float playerBottom = player->v.origin[2] + player->v.mins[2];
+			const float playerTop = player->v.origin[2] + player->v.maxs[2];
 			const ::Vector nearest(
 				playerCenter.x,
 				playerCenter.y,
@@ -7854,8 +7984,16 @@ namespace
 			// and the bounds centre to preserve that same geometric anchor.
 			const Vec3 targetOriginVector(
 				targetCenter.x, targetCenter.y, targetCenter.z );
-			const Vec3 targetOrigin =
+			const Vec3 desiredTargetOrigin =
 				targetOriginVector - targetRotation * grab.localCenterFromOrigin;
+			Vec3 targetOrigin = desiredTargetOrigin;
+			NPCPhysics_ConstrainPlayerGrabTargetWithShapeSweep(
+				bodyInterface,
+				g_dynamicProps[propIndex],
+				ignoredActorBodies,
+				targetRotation,
+				desiredTargetOrigin,
+				targetOrigin );
 
 			// SetTargetPosition resets Source's time-to-arrive to the current
 			// server frame time. Jolt may execute several fixed substeps during
@@ -8935,8 +9073,24 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.bodyID;
 	grab.relativeRotation = alignedRotation;
-	grab.localCenterFromOrigin =
-		prop.collisionShape->GetCenterOfMass() + shapeBounds.GetCenter();
+	// The GoldSrc entity bounds are synchronized to the world-aligned
+	// collision bounds. Transform their centre back into object space,
+	// matching Source's WorldSpaceCenter attachment pivot.
+	const ::Vector worldBoundsCenter =
+		( targetEntity->v.mins + targetEntity->v.maxs ) * 0.5f;
+	const bool hasValidEntityBounds =
+		std::isfinite( worldBoundsCenter[0] ) &&
+		std::isfinite( worldBoundsCenter[1] ) &&
+		std::isfinite( worldBoundsCenter[2] ) &&
+		targetEntity->v.maxs[0] - targetEntity->v.mins[0] > 0.001f &&
+		targetEntity->v.maxs[1] - targetEntity->v.mins[1] > 0.001f &&
+		targetEntity->v.maxs[2] - targetEntity->v.mins[2] > 0.001f;
+	grab.localCenterFromOrigin = hasValidEntityBounds
+		? currentBodyRotation.Conjugated() * Vec3(
+			worldBoundsCenter[0],
+			worldBoundsCenter[1],
+			worldBoundsCenter[2] )
+		: prop.collisionShape->GetCenterOfMass() + shapeBounds.GetCenter();
 	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.targetPosition = Vec3(
 		float( bodyInterface.GetPosition( prop.bodyID ).GetX() ),
