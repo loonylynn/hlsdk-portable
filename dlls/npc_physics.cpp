@@ -3585,6 +3585,38 @@ namespace
 		return ent->v.solid == SOLID_SLIDEBOX || ent->v.solid == SOLID_BBOX;
 	}
 
+	static Vec3 NPCPhysics_GetPlayerDynamicGroundVelocity(
+		edict_t *player,
+		BodyInterface &bodyInterface,
+		const Vec3 &origin )
+	{
+		if( !player || player->free ||
+			!( player->v.flags & FL_ONGROUND ) ||
+			!player->v.groundentity || player->v.groundentity->free )
+			return Vec3::sZero();
+
+		const int propIndex = NPCPhysics_FindDynamicProp( player->v.groundentity );
+		if( propIndex < 0 )
+			return Vec3::sZero();
+
+		const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
+		if( prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
+			return Vec3::sZero();
+
+		const RVec3 contactPoint(
+			origin.GetX() + ( player->v.mins[0] + player->v.maxs[0] ) * 0.5f,
+			origin.GetY() + ( player->v.mins[1] + player->v.maxs[1] ) * 0.5f,
+			origin.GetZ() + player->v.mins[2] + 0.5f );
+		const Vec3 groundVelocity =
+			bodyInterface.GetPointVelocity( prop.bodyID, contactPoint );
+		if( !std::isfinite( groundVelocity.GetX() ) ||
+			!std::isfinite( groundVelocity.GetY() ) ||
+			!std::isfinite( groundVelocity.GetZ() ) )
+			return Vec3::sZero();
+
+		return groundVelocity;
+	}
+
 	static void NPCPhysics_UpdateActorColliders()
 	{
 		if( !g_npcPhysics.initialized || !gpGlobals )
@@ -3761,7 +3793,12 @@ namespace
 					std::isfinite( targetSpeedSquared ) && targetSpeedSquared > 0.1f;
 				collider.updatedSinceLast = true;
 
-				const Vec3 currentVelocity = bodyInterface.GetLinearVelocity( collider.bodyID );
+				const Vec3 playerOrigin(
+					ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
+				const Vec3 groundVelocity =
+					NPCPhysics_GetPlayerDynamicGroundVelocity( ent, bodyInterface, playerOrigin );
+				const Vec3 currentVelocity =
+					bodyInterface.GetLinearVelocity( collider.bodyID ) - groundVelocity;
 				const float targetSpeed = std::sqrt(
 					(std::max)( 0.0f, targetSpeedSquared ) );
 				Vec3 available = collider.targetVelocity;
@@ -3785,7 +3822,7 @@ namespace
 						RVec3( position.GetX(), position.GetY(), position.GetZ() ),
 						Quat::sIdentity(), EActivation::Activate );
 					bodyInterface.SetLinearVelocity(
-						collider.bodyID, collider.targetVelocity );
+						collider.bodyID, collider.targetVelocity + groundVelocity );
 					collider.lastImpulse = Vec3::sZero();
 					collider.secondsToArrival = 0.0f;
 				}
@@ -3846,7 +3883,17 @@ namespace
 				!bodyInterface.IsAdded( collider.bodyID ) )
 				continue;
 
-			Vec3 currentVelocity = bodyInterface.GetLinearVelocity( collider.bodyID );
+			edict_t *player = INDEXENT( collider.entityIndex );
+			if( !player || player->free ||
+				player->serialnumber != collider.serialNumber )
+				continue;
+
+			const Vec3 playerOrigin(
+				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+			const Vec3 groundVelocity =
+				NPCPhysics_GetPlayerDynamicGroundVelocity( player, bodyInterface, playerOrigin );
+			Vec3 currentVelocity =
+				bodyInterface.GetLinearVelocity( collider.bodyID ) - groundVelocity;
 			if( currentVelocity.LengthSq() < 1.0e-6f )
 				currentVelocity = Vec3::sZero();
 
@@ -3884,13 +3931,14 @@ namespace
 					acceleration[axis] = -limit;
 			}
 
-			const Vec3 nextVelocity = currentVelocity + acceleration;
-			if( !std::isfinite( nextVelocity.GetX() ) ||
-				!std::isfinite( nextVelocity.GetY() ) ||
-				!std::isfinite( nextVelocity.GetZ() ) )
+			const Vec3 nextRelativeVelocity = currentVelocity + acceleration;
+			const Vec3 nextWorldVelocity = nextRelativeVelocity + groundVelocity;
+			if( !std::isfinite( nextWorldVelocity.GetX() ) ||
+				!std::isfinite( nextWorldVelocity.GetY() ) ||
+				!std::isfinite( nextWorldVelocity.GetZ() ) )
 				continue;
 
-			bodyInterface.SetLinearVelocity( collider.bodyID, nextVelocity );
+			bodyInterface.SetLinearVelocity( collider.bodyID, nextWorldVelocity );
 			collider.lastImpulse = acceleration;
 			collider.updatedSinceLast = false;
 		}
@@ -6425,35 +6473,8 @@ namespace
 				continue;
 			}
 
-			const auto getGroundVelocity = [&]( const Vec3 &origin ) -> Vec3
-			{
-				if( !( player->v.flags & FL_ONGROUND ) ||
-					!player->v.groundentity || player->v.groundentity->free )
-					return Vec3::sZero();
-
-				const int propIndex = NPCPhysics_FindDynamicProp( player->v.groundentity );
-				if( propIndex < 0 )
-					return Vec3::sZero();
-
-				const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-				if( prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
-					return Vec3::sZero();
-
-				const RVec3 contactPoint(
-					origin.GetX() + ( player->v.mins[0] + player->v.maxs[0] ) * 0.5f,
-					origin.GetY() + ( player->v.mins[1] + player->v.maxs[1] ) * 0.5f,
-					origin.GetZ() + player->v.mins[2] + 0.5f );
-				const Vec3 groundVelocity =
-					bodyInterface.GetPointVelocity( prop.bodyID, contactPoint );
-				if( !std::isfinite( groundVelocity.GetX() ) ||
-					!std::isfinite( groundVelocity.GetY() ) ||
-					!std::isfinite( groundVelocity.GetZ() ) )
-					return Vec3::sZero();
-
-				return groundVelocity;
-			};
-
-			const Vec3 groundVelocity = getGroundVelocity( entityOrigin );
+			const Vec3 groundVelocity =
+				NPCPhysics_GetPlayerDynamicGroundVelocity( player, bodyInterface, entityOrigin );
 			const Vec3 shadowVelocity =
 				bodyInterface.GetLinearVelocity( collider.bodyID );
 			if( !std::isfinite( shadowVelocity.GetX() ) ||
@@ -6488,7 +6509,7 @@ namespace
 				const Vec3 fallbackBodyOrigin =
 					fallbackOrigin + collider.centerOffset;
 				const Vec3 fallbackGroundVelocity =
-					getGroundVelocity( fallbackOrigin );
+					NPCPhysics_GetPlayerDynamicGroundVelocity( player, bodyInterface, fallbackOrigin );
 				Vec3 fallbackPlayerVelocity(
 					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
 				fallbackPlayerVelocity += fallbackGroundVelocity;
