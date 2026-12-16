@@ -799,6 +799,21 @@ namespace
 				std::cerr << "BSP inline model " << modelIndex << " has non-finite bounds/origin.\n";
 				return false;
 			}
+			/*
+			 * Match Mod_LoadSubmodels: normalize empty sentinel bounds and
+			 * expand the stored model bounds by one unit before applying the
+			 * inline-model origin offset.
+			 */
+			if( model.mins.x == 999999.0 ) model.mins.x = 0.0;
+			if( model.mins.y == 999999.0 ) model.mins.y = 0.0;
+			if( model.mins.z == 999999.0 ) model.mins.z = 0.0;
+			if( model.maxs.x == -999999.0 ) model.maxs.x = 0.0;
+			if( model.maxs.y == -999999.0 ) model.maxs.y = 0.0;
+			if( model.maxs.z == -999999.0 ) model.maxs.z = 0.0;
+			model.mins = Vec3d(
+				model.mins.x - 1.0, model.mins.y - 1.0, model.mins.z - 1.0 );
+			model.maxs = Vec3d(
+				model.maxs.x + 1.0, model.maxs.y + 1.0, model.maxs.z + 1.0 );
 			model.mins = model.mins - model.origin;
 			model.maxs = model.maxs - model.origin;
 			if( model.maxs.x <= model.mins.x || model.maxs.y <= model.mins.y ||
