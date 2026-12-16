@@ -23,6 +23,17 @@ public:
 		Vector vecDir,
 		TraceResult *ptr,
 		int bitsDamageType ) override;
+	int TakeDamage(
+		entvars_t *pevInflictor,
+		entvars_t *pevAttacker,
+		float flDamage,
+		int bitsDamageType ) override;
+	int TakeDamage(
+		entvars_t *pevInflictor,
+		entvars_t *pevAttacker,
+		float flDamage,
+		int bitsDamageType,
+		int bitsDamageTypeMod ) override;
 
 private:
 	float m_flMass;
@@ -116,6 +127,27 @@ void CPhysBox::TraceAttack(
 		pevAttacker, flDamage, vecDir, ptr, bitsDamageType );
 }
 
+int CPhysBox::TakeDamage(
+	entvars_t *,
+	entvars_t *,
+	float,
+	int )
+{
+	// func_physbox receives impact traces for Jolt impulses, not health damage.
+	return TRUE;
+}
+
+int CPhysBox::TakeDamage(
+	entvars_t *,
+	entvars_t *,
+	float,
+	int,
+	int )
+{
+	// Keep the secondary-damage path consistent with the legacy overload.
+	return TRUE;
+}
+
 void CPhysBox::Spawn( void )
 {
 	if( pev->model == iStringNull )
@@ -127,7 +159,7 @@ void CPhysBox::Spawn( void )
 
 	pev->movetype = MOVETYPE_NONE;
 	pev->solid = SOLID_CUSTOM;
-	pev->takedamage = DAMAGE_EVENTS_ONLY;
+	pev->takedamage = DAMAGE_YES;
 
 	// Register as a custom solid before linking the inline model. Xash routes
 	// server traces and PMove traces through the callbacks installed below.
