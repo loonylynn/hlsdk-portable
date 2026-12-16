@@ -830,7 +830,11 @@ namespace
 			BuildContext build( out.planes, out.nodes, out.leafContents, model );
 			bool built = true;
 			if( rootNode < 0 )
-				built = build.VisitLeaf( -1 - rootNode );
+			{
+				/* A negative model headnode is a direct contents value. */
+				if( rootNode == CONTENTS_SOLID )
+					built = build.BuildSolidLeaf();
+			}
 			else if( static_cast<size_t>( rootNode ) >= nodeCount )
 				built = false;
 			else
