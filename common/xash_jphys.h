@@ -2,7 +2,8 @@
  * Offline Jolt collision sidecar format for GoldSrc inline brush models.
  *
  * The .jphys file is generated from a compiled BSP before the map is shipped.
- * Runtime code consumes only convex point sets; it never walks the BSP tree.
+ * Runtime code consumes convex point sets and their polygon boundaries; it
+ * never walks the BSP tree or reconstructs brush geometry during entity spawn.
  */
 #pragma once
 
@@ -11,14 +12,16 @@
 #include <string.h>
 #include <math.h>
 
-#define XASH_JPHYS_VERSION 1u
+#define XASH_JPHYS_VERSION 2u
 #define XASH_JPHYS_HEADER_SIZE 24u
 #define XASH_JPHYS_MODEL_HEADER_SIZE 56u
-#define XASH_JPHYS_PIECE_HEADER_SIZE 4u
+#define XASH_JPHYS_PIECE_HEADER_SIZE 8u
+#define XASH_JPHYS_FACE_HEADER_SIZE 20u
 #define XASH_JPHYS_MAX_FILE_BYTES (128u * 1024u * 1024u)
 #define XASH_JPHYS_MAX_MODELS 2048u
 #define XASH_JPHYS_MAX_PIECES_PER_MODEL 512u
 #define XASH_JPHYS_MAX_POINTS_PER_PIECE 256u
+#define XASH_JPHYS_MAX_FACES_PER_PIECE 512u
 
 static inline uint32_t XASH_Jphys_ReadU32LE( const unsigned char *p )
 {
@@ -52,8 +55,14 @@ static inline uint32_t XASH_Jphys_CRC32( const void *data, size_t length )
 }
 
 /*
- * Validate the complete file before a caller follows any variable-length
- * offsets. expectedBspSize/CRC bind the cache to the exact compiled map.
+ * File layout (all integers/floats little-endian):
+ *
+ * Header: magic[8], version, BSP byte size, BSP CRC32, model count.
+ * Model:  model index, piece count, mins[3], maxs[3], origin[3], COM[3].
+ * Piece:  point count, face count, point xyz records, then face records.
+ * Face:   vertex count, normal xyz, plane distance, point-index array.
+ *
+ * The BSP size + CRC bind the sidecar to the exact map that was baked.
  */
 static inline int XASH_Jphys_Validate(
 	const unsigned char *data,
@@ -61,7 +70,7 @@ static inline int XASH_Jphys_Validate(
 	uint32_t expectedBspSize,
 	uint32_t expectedBspCRC )
 {
-	static const unsigned char magic[8] = { 'X', 'J', 'P', 'H', 'Y', 'S', '1', 0 };
+	static const unsigned char magic[8] = { 'X', 'J', 'P', 'H', 'Y', 'S', '2', 0 };
 	unsigned char seen[XASH_JPHYS_MAX_MODELS];
 	uint32_t modelCount;
 	size_t cursor;
@@ -91,11 +100,11 @@ static inline int XASH_Jphys_Validate(
 		modelIndex = XASH_Jphys_ReadU32LE( data + cursor );
 		pieceCount = XASH_Jphys_ReadU32LE( data + cursor + 4 );
 		if( modelIndex == 0 || modelIndex >= XASH_JPHYS_MAX_MODELS ||
-			seen[modelIndex] || pieceCount > XASH_JPHYS_MAX_PIECES_PER_MODEL )
+			seen[modelIndex] || pieceCount == 0 ||
+			pieceCount > XASH_JPHYS_MAX_PIECES_PER_MODEL )
 			return 0;
 		seen[modelIndex] = 1;
 
-		/* mins, maxs, origin offset and precomputed centre of mass */
 		for( axis = 0; axis < 12; ++axis )
 		{
 			const float value = XASH_Jphys_ReadF32LE(
@@ -116,26 +125,57 @@ static inline int XASH_Jphys_Validate(
 		cursor += XASH_JPHYS_MODEL_HEADER_SIZE;
 		for( piece = 0; piece < pieceCount; ++piece )
 		{
-			uint32_t pointCount;
+			uint32_t pointCount, faceCount;
 			size_t pointBytes;
-			size_t point;
+			uint32_t point, face;
 			if( cursor > length || length - cursor < XASH_JPHYS_PIECE_HEADER_SIZE )
 				return 0;
 			pointCount = XASH_Jphys_ReadU32LE( data + cursor );
-			if( pointCount < 4 || pointCount > XASH_JPHYS_MAX_POINTS_PER_PIECE )
+			faceCount = XASH_Jphys_ReadU32LE( data + cursor + 4 );
+			if( pointCount < 4 || pointCount > XASH_JPHYS_MAX_POINTS_PER_PIECE ||
+				faceCount < 4 || faceCount > XASH_JPHYS_MAX_FACES_PER_PIECE )
 				return 0;
-			pointBytes = (size_t)pointCount * 3u * 4u;
+
 			cursor += XASH_JPHYS_PIECE_HEADER_SIZE;
+			pointBytes = (size_t)pointCount * 3u * 4u;
 			if( cursor > length || pointBytes > length - cursor )
 				return 0;
-			for( point = 0; point < (size_t)pointCount * 3u; ++point )
+			for( point = 0; point < pointCount * 3u; ++point )
 			{
 				const float value = XASH_Jphys_ReadF32LE(
-					data + cursor + point * 4u );
+					data + cursor + (size_t)point * 4u );
 				if( !isfinite( value ) || fabs( value ) > 131072.0 )
 					return 0;
 			}
 			cursor += pointBytes;
+
+			for( face = 0; face < faceCount; ++face )
+			{
+				uint32_t vertexCount, index;
+				float nx, ny, nz, dist;
+				float normalLengthSq;
+				size_t indexBytes;
+				if( cursor > length || length - cursor < XASH_JPHYS_FACE_HEADER_SIZE )
+					return 0;
+				vertexCount = XASH_Jphys_ReadU32LE( data + cursor );
+				nx = XASH_Jphys_ReadF32LE( data + cursor + 4 );
+				ny = XASH_Jphys_ReadF32LE( data + cursor + 8 );
+				nz = XASH_Jphys_ReadF32LE( data + cursor + 12 );
+				dist = XASH_Jphys_ReadF32LE( data + cursor + 16 );
+				normalLengthSq = nx * nx + ny * ny + nz * nz;
+				if( vertexCount < 3 || vertexCount > pointCount ||
+					!isfinite( nx ) || !isfinite( ny ) || !isfinite( nz ) ||
+					!isfinite( dist ) || normalLengthSq < 0.5f || normalLengthSq > 1.5f )
+					return 0;
+				cursor += XASH_JPHYS_FACE_HEADER_SIZE;
+				indexBytes = (size_t)vertexCount * 4u;
+				if( cursor > length || indexBytes > length - cursor )
+					return 0;
+				for( index = 0; index < vertexCount; ++index )
+					if( XASH_Jphys_ReadU32LE( data + cursor + (size_t)index * 4u ) >= pointCount )
+						return 0;
+				cursor += indexBytes;
+			}
 		}
 	}
 
@@ -175,15 +215,29 @@ static inline const unsigned char *XASH_Jphys_FindModel(
 		cursor += XASH_JPHYS_MODEL_HEADER_SIZE;
 		for( piece = 0; piece < pieceCount; ++piece )
 		{
-			uint32_t pointCount;
+			uint32_t pointCount, faceCount, face;
 			if( cursor > length || length - cursor < XASH_JPHYS_PIECE_HEADER_SIZE )
 				return NULL;
 			pointCount = XASH_Jphys_ReadU32LE( data + cursor );
-			if( pointCount > XASH_JPHYS_MAX_POINTS_PER_PIECE )
+			faceCount = XASH_Jphys_ReadU32LE( data + cursor + 4 );
+			if( pointCount > XASH_JPHYS_MAX_POINTS_PER_PIECE ||
+				faceCount > XASH_JPHYS_MAX_FACES_PER_PIECE )
 				return NULL;
 			cursor += XASH_JPHYS_PIECE_HEADER_SIZE + (size_t)pointCount * 12u;
 			if( cursor > length )
 				return NULL;
+			for( face = 0; face < faceCount; ++face )
+			{
+				uint32_t vertexCount;
+				if( cursor > length || length - cursor < XASH_JPHYS_FACE_HEADER_SIZE )
+					return NULL;
+				vertexCount = XASH_Jphys_ReadU32LE( data + cursor );
+				if( vertexCount > XASH_JPHYS_MAX_POINTS_PER_PIECE )
+					return NULL;
+				cursor += XASH_JPHYS_FACE_HEADER_SIZE + (size_t)vertexCount * 4u;
+				if( cursor > length )
+					return NULL;
+			}
 		}
 	}
 	return NULL;
