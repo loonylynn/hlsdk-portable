@@ -351,6 +351,8 @@ namespace
 		Ref<Shape> collisionShape;
 		bool addedToPhysicsSystem;
 		bool motionEnabled;
+		float mass;
+		float nextPlayerPushDebugTime;
 
 		NPCPhysicsDynamicProp()
 			: entity( NULL ),
@@ -359,7 +361,9 @@ namespace
 			  modelIndex( 0 ),
 			  bodyID(),
 			  addedToPhysicsSystem( false ),
-			  motionEnabled( true )
+			  motionEnabled( true ),
+			  mass( 0.0f ),
+			  nextPlayerPushDebugTime( 0.0f )
 		{
 		}
 	};
@@ -2718,6 +2722,7 @@ namespace
 		Vec3 endPosition;
 		Vec3 planeNormal;
 		float planeDistance;
+		Vec3 contactPoint;
 
 		NPCPhysicsTraceResult()
 			: hit( false ),
@@ -2726,7 +2731,8 @@ namespace
 			  fraction( 1.0f ),
 			  endPosition( 0.0f, 0.0f, 0.0f ),
 			  planeNormal( 0.0f, 0.0f, 0.0f ),
-			  planeDistance( 0.0f )
+			  planeDistance( 0.0f ),
+			  contactPoint( 0.0f, 0.0f, 0.0f )
 		{
 		}
 	};
@@ -2862,6 +2868,7 @@ namespace
 				float( startBaseOffset.GetY() ) + startOverlap.mHit.mContactPointOn2.GetY(),
 				float( startBaseOffset.GetZ() ) + startOverlap.mHit.mContactPointOn2.GetZ() );
 			trace.planeDistance = trace.planeNormal.Dot( contactPoint );
+			trace.contactPoint = contactPoint;
 
 			AnyHitCollisionCollector<CollideShapeCollector> endOverlap;
 			const RVec3 endBaseOffset = endTransform.GetTranslation();
@@ -2929,6 +2936,7 @@ namespace
 			float( startBaseOffset.GetY() ) + hit.mContactPointOn2.GetY(),
 			float( startBaseOffset.GetZ() ) + hit.mContactPointOn2.GetZ() );
 		trace.planeDistance = trace.planeNormal.Dot( contactPoint );
+		trace.contactPoint = contactPoint;
 		return true;
 	}
 
@@ -3172,8 +3180,14 @@ namespace
 		{
 			const int propIndex = NPCPhysics_FindDynamicPropByIndex( pe->info );
 			if( propIndex >= 0 )
+			{
+				NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
 				traced = NPCPhysics_TraceDynamicProp(
-					g_dynamicProps[propIndex], start, mins, maxs, end, result );
+					prop, start, mins, maxs, end, result );
+				if( traced && result.hit && !result.startSolid )
+					NPCPhysics_ApplyPlayerPushToDynamicProp(
+						prop, result, start, end );
+			}
 
 			if( !traced )
 			{
@@ -3190,6 +3204,115 @@ namespace
 			}
 		}
 		NPCPhysics_WritePMTrace( trace, result );
+	}
+
+	/*
+	 * GoldSrc PMove treats the dynamic physbox as a blocking trace target.
+	 * Source's player controller would transfer this attempted movement into
+	 * the contacted VPhysics body, subject to a mass and push-speed limit.
+	 * We preserve GoldSrc's normal trace/slide response, but apply the same
+	 * bounded push to the Jolt-owned prop before returning the trace.
+	 */
+	static void NPCPhysics_ApplyPlayerPushToDynamicProp(
+		NPCPhysicsDynamicProp &prop,
+		const NPCPhysicsTraceResult &trace,
+		const float *start,
+		const float *end )
+	{
+		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
+			!gpGlobals || !start || !end ||
+			!trace.hit || trace.startSolid ||
+			!prop.motionEnabled || prop.bodyID.IsInvalid() ||
+			!prop.addedToPhysicsSystem || prop.mass <= 0.0f )
+			return;
+
+		const float massLimit = NPCPhysics_GetCvar(
+			"sv_npc_vphysics_player_push_mass", 350.0f );
+		const float speedLimit = NPCPhysics_GetCvar(
+			"sv_npc_vphysics_player_push_speed", 50.0f );
+		if( !std::isfinite( massLimit ) || !std::isfinite( speedLimit ) ||
+			massLimit <= 0.0f || speedLimit <= 0.0f ||
+			prop.mass > massLimit )
+			return;
+
+		float frameTime = gpGlobals->frametime;
+		if( !std::isfinite( frameTime ) || frameTime <= 0.0001f )
+			return;
+		frameTime = (std::min)( frameTime, 0.1f );
+
+		/*
+		 * The GoldSrc trace plane faces away from the prop. Flatten it so
+		 * walking/jogging pushes horizontally rather than launching a crate
+		 * when the player's hull catches a top/bottom bevel.
+		 */
+		Vec3 pushDirection = -trace.planeNormal;
+		pushDirection.SetZ( 0.0f );
+		const float normalLength = pushDirection.Length();
+		if( !std::isfinite( normalLength ) || normalLength < 0.05f )
+			return;
+		pushDirection = pushDirection / normalLength;
+
+		const Vec3 displacement(
+			end[0] - start[0],
+			end[1] - start[1],
+			end[2] - start[2] );
+		const float approachDistance = displacement.Dot( pushDirection );
+		if( !std::isfinite( approachDistance ) || approachDistance <= 0.001f )
+			return;
+
+		const float approachSpeed = approachDistance / frameTime;
+		if( !std::isfinite( approachSpeed ) || approachSpeed < 1.0f )
+			return;
+
+		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+		if( !bodyInterface.IsAdded( prop.bodyID ) )
+			return;
+
+		const Vec3 currentVelocity = bodyInterface.GetLinearVelocity( prop.bodyID );
+		const float currentPushSpeed = currentVelocity.Dot( pushDirection );
+		if( !std::isfinite( currentPushSpeed ) )
+			return;
+
+		/*
+		 * Match Source's IPhysicsPlayerController push limits. A prop is
+		 * accelerated only up to the configured normal speed, not the full
+		 * player movement speed.
+		 */
+		const float targetPushSpeed = (std::min)( approachSpeed, speedLimit );
+		float deltaSpeed = targetPushSpeed - currentPushSpeed;
+		if( !std::isfinite( deltaSpeed ) || deltaSpeed <= 0.05f )
+			return;
+		deltaSpeed = (std::min)( deltaSpeed, speedLimit );
+
+		const Vec3 impulse = pushDirection * ( prop.mass * deltaSpeed );
+		if( !std::isfinite( impulse.GetX() ) ||
+			!std::isfinite( impulse.GetY() ) ||
+			!std::isfinite( impulse.GetZ() ) ||
+			impulse.LengthSq() <= 1.0e-6f )
+			return;
+
+		bodyInterface.ActivateBody( prop.bodyID );
+		bodyInterface.AddImpulse(
+			prop.bodyID,
+			impulse,
+			RVec3(
+				trace.contactPoint.GetX(),
+				trace.contactPoint.GetY(),
+				trace.contactPoint.GetZ() )
+		);
+
+		if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+			gpGlobals->time >= prop.nextPlayerPushDebugTime )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Player push: entity=%d mass=%.1f kg speed=%.1f->%.1f (limit=%.1f) impulse=(%.1f %.1f %.1f).\n",
+				prop.entityIndex, prop.mass, currentPushSpeed,
+				currentPushSpeed + deltaSpeed, speedLimit,
+				impulse.GetX(), impulse.GetY(), impulse.GetZ()
+			);
+			prop.nextPlayerPushDebugTime = gpGlobals->time + 0.5f;
+		}
 	}
 
 	static bool NPCPhysics_IsActorColliderCandidate( edict_t *ent )
@@ -7206,6 +7329,7 @@ int NPCPhysics_CreateDynamicProp(
 	prop.collisionShape = shape;
 	prop.addedToPhysicsSystem = true;
 	prop.motionEnabled = true;
+	prop.mass = mass;
 	g_dynamicProps.push_back( prop );
 
 	ALERT(
