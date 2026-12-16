@@ -5458,6 +5458,13 @@ void CBasePlayer::ItemPostFrame()
 	if( m_pTank != 0 )
 		return;
 
+#ifndef CLIENT_DLL
+	// A held Jolt prop owns mouse input: M1 throws, M2/E drops. Do this
+	// before weapon cooldown checks so carry controls remain responsive.
+	if( NPCPhysics_HandlePlayerGrabInput( ENT( pev ), m_afButtonPressed, pev->button ) )
+		return;
+#endif
+
 #if CLIENT_WEAPONS
 	if( m_flNextAttack > 0 )
 #else
