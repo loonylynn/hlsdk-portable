@@ -6062,6 +6062,16 @@ namespace
 		for( size_t i = 0; i < pending.size(); ++i )
 		{
 			const NPCPhysicsPendingPlayerControllerContact &event = pending[i];
+			bool alreadyProcessed = false;
+			for( size_t previous = 0; previous < i; ++previous )
+				if( pending[previous].playerBodyID == event.playerBodyID )
+				{
+					alreadyProcessed = true;
+					break;
+				}
+			if( alreadyProcessed )
+				continue;
+
 			if( event.playerBodyID.IsInvalid() ||
 				!bodyInterface.IsAdded( event.playerBodyID ) ||
 				event.otherBodyID.IsInvalid() ||
@@ -6887,7 +6897,8 @@ namespace
 		for( size_t i = 0; i < collector.mHits.size(); ++i )
 		{
 			const CollideShapeResult &hit = collector.mHits[i];
-			if( hit.mBodyID2.IsInvalid() || hit.mPenetrationDepth < -0.05f )
+			if( hit.mBodyID2.IsInvalid() || hit.mPenetrationDepth < -0.05f ||
+				bodyInterface.GetObjectLayer( hit.mBodyID2 ) == PLAYER_CONTROLLER_OBJECT_LAYER )
 				continue;
 
 			bool heavyContact = false;
