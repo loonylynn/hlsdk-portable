@@ -3857,8 +3857,7 @@ namespace
 
 				ALERT(
 					at_console,
-					"[NPC physics] Added %s hull: entity=%d half=(%.1f %.1f %.1f) mass=%.1f.
-",
+					"[NPC physics] Added %s hull: entity=%d half=(%.1f %.1f %.1f) mass=%.1f.\n",
 					isPlayerController ? "dynamic player-shadow" : "kinematic actor",
 					entityIndex, halfExtents.GetX(), halfExtents.GetY(),
 					halfExtents.GetZ(), isPlayerController ? 85.0f : 0.0f
@@ -4036,10 +4035,18 @@ namespace
 					for( int axis = 0; axis < 3; ++axis )
 					{
 						const float limit = (std::max)( 0.0f, maximumSpeed[axis] );
-						if( controllerAcceleration[axis] > limit )
-							controllerAcceleration[axis] = limit;
-						else if( controllerAcceleration[axis] < -limit )
-							controllerAcceleration[axis] = -limit;
+						float component = controllerAcceleration[axis];
+						if( component > limit )
+							component = limit;
+						else if( component < -limit )
+							component = -limit;
+
+						if( axis == 0 )
+							controllerAcceleration.SetX( component );
+						else if( axis == 1 )
+							controllerAcceleration.SetY( component );
+						else
+							controllerAcceleration.SetZ( component );
 					}
 
 					nextWorldVelocity =
@@ -4110,10 +4117,15 @@ namespace
 						std::isfinite( groundVelocity.GetY() ) &&
 						std::isfinite( groundVelocity.GetZ() ) )
 					{
+						const ::Vector goldSrcGroundVelocity(
+							groundVelocity.GetX(),
+							groundVelocity.GetY(),
+							groundVelocity.GetZ() );
 						if( player->v.flags & FL_BASEVELOCITY )
-							player->v.basevelocity += groundVelocity;
+							player->v.basevelocity =
+								player->v.basevelocity + goldSrcGroundVelocity;
 						else
-							player->v.basevelocity = groundVelocity;
+							player->v.basevelocity = goldSrcGroundVelocity;
 						player->v.flags |= FL_BASEVELOCITY;
 					}
 				}
@@ -4126,7 +4138,8 @@ namespace
 			return;
 		const ::Vector conveyorVelocity = ground->v.movedir * ground->v.speed;
 		if( player->v.flags & FL_BASEVELOCITY )
-			player->v.basevelocity += conveyorVelocity;
+			player->v.basevelocity =
+				player->v.basevelocity + conveyorVelocity;
 		else
 			player->v.basevelocity = conveyorVelocity;
 		player->v.flags |= FL_BASEVELOCITY;
@@ -7558,7 +7571,7 @@ namespace
 				playerToTargetLength > 0.0001f &&
 				playerToTargetLength < radius )
 			{
-				playerToTarget *= radius / playerToTargetLength;
+				playerToTarget = playerToTarget * ( radius / playerToTargetLength );
 				targetCenter = nearest + playerToTarget;
 			}
 
