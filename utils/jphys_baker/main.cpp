@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,7 @@ namespace
 	static const size_t BSP_NODE_SIZE = 24;
 	static const size_t BSP_LEAF_SIZE = 28;
 	static const size_t BSP_MODEL_SIZE = 64;
+	static const int BSP_LUMP_ENTITIES = 0;
 	static const int BSP_LUMP_PLANES = 1;
 	static const int BSP_LUMP_NODES = 5;
 	static const int BSP_LUMP_LEAFS = 10;
@@ -54,6 +56,129 @@ namespace
 		Vec3d operator-( const Vec3d &other ) const { return Vec3d( x - other.x, y - other.y, z - other.z ); }
 		Vec3d operator*( double scale ) const { return Vec3d( x * scale, y * scale, z * scale ); }
 	};
+
+	static bool ReadEntityToken(
+		const std::string &text,
+		size_t &cursor,
+		std::string &token )
+	{
+		while( cursor < text.size() &&
+			std::isspace( static_cast<unsigned char>( text[cursor] ) ) )
+			++cursor;
+		if( cursor >= text.size() || text[cursor] == '\0' )
+			return false;
+
+		token.clear();
+		if( text[cursor] == '{' || text[cursor] == '}' )
+		{
+			token.push_back( text[cursor++] );
+			return true;
+		}
+		if( text[cursor] != '"' )
+			return false;
+
+		++cursor;
+		while( cursor < text.size() )
+		{
+			const char c = text[cursor++];
+			if( c == '"' )
+				return true;
+			if( c == '\\' )
+			{
+				if( cursor >= text.size() )
+					return false;
+				token.push_back( text[cursor++] );
+			}
+			else
+				token.push_back( c );
+		}
+		return false;
+	}
+
+	static bool ParseOriginString( const std::string &text, Vec3d &origin )
+	{
+		const char *cursor = text.c_str();
+		double values[3];
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			while( std::isspace( static_cast<unsigned char>( *cursor ) ) )
+				++cursor;
+			char *end = NULL;
+			values[axis] = std::strtod( cursor, &end );
+			if( end == cursor || !std::isfinite( values[axis] ) ||
+				std::fabs( values[axis] ) > 131072.0 )
+				return false;
+			cursor = end;
+		}
+		while( std::isspace( static_cast<unsigned char>( *cursor ) ) )
+			++cursor;
+		if( *cursor != '\0' )
+			return false;
+		origin = Vec3d( values[0], values[1], values[2] );
+		return true;
+	}
+
+	/*
+	 * Xash's Mod_FindModelOrigin uses the BSP entity lump only when the
+	 * dmodel.origin vector is zero. Mirror that compatibility fallback here.
+	 */
+	static bool FindEntityModelOrigin(
+		const std::string &entities,
+		uint32_t modelIndex,
+		Vec3d &originOut,
+		bool &foundOut )
+	{
+		foundOut = false;
+		const std::string expectedModel = "*" + std::to_string( modelIndex );
+		size_t cursor = 0;
+		std::string token;
+
+		while( ReadEntityToken( entities, cursor, token ) )
+		{
+			if( token != "{" )
+				return false;
+
+			std::string modelName;
+			std::string originText;
+			bool hasOrigin = false;
+			bool closed = false;
+			while( ReadEntityToken( entities, cursor, token ) )
+			{
+				if( token == "}" )
+				{
+					closed = true;
+					break;
+				}
+
+				const std::string key = token;
+				std::string value;
+				if( !ReadEntityToken( entities, cursor, value ) || value == "{" || value == "}" )
+					return false;
+				if( key == "model" )
+					modelName = value;
+				else if( key == "origin" )
+				{
+					originText = value;
+					hasOrigin = true;
+				}
+			}
+			if( !closed )
+				return false;
+
+			if( modelName == expectedModel )
+			{
+				if( hasOrigin )
+				{
+					if( !ParseOriginString( originText, originOut ) )
+						return false;
+					foundOut = true;
+				}
+				return true;
+			}
+		}
+		return true;
+	}
+
 
 	static double Dot( const Vec3d &a, const Vec3d &b )
 	{
@@ -563,7 +688,8 @@ namespace
 			lumps[i].length = ReadU32( bytes.data() + offset + 4 );
 		}
 
-		if( !CheckLump( bytes, lumps[BSP_LUMP_PLANES], BSP_PLANE_SIZE, "planes" ) ||
+		if( !CheckLump( bytes, lumps[BSP_LUMP_ENTITIES], 1, "entities" ) ||
+			!CheckLump( bytes, lumps[BSP_LUMP_PLANES], BSP_PLANE_SIZE, "planes" ) ||
 			!CheckLump( bytes, lumps[BSP_LUMP_NODES], BSP_NODE_SIZE, "nodes" ) ||
 			!CheckLump( bytes, lumps[BSP_LUMP_LEAFS], BSP_LEAF_SIZE, "leafs" ) ||
 			!CheckLump( bytes, lumps[BSP_LUMP_MODELS], BSP_MODEL_SIZE, "models" ) )
@@ -581,6 +707,10 @@ namespace
 			std::cerr << "BSP has unreasonable or missing collision lumps.\n";
 			return false;
 		}
+
+		const std::string entities(
+			reinterpret_cast<const char *>( bytes.data() + lumps[BSP_LUMP_ENTITIES].offset ),
+			lumps[BSP_LUMP_ENTITIES].length );
 
 		out.planes.reserve( planeCount );
 		for( size_t i = 0; i < planeCount; ++i )
@@ -643,6 +773,22 @@ namespace
 			model.origin = Vec3d(
 				ReadF32( record + 24 ), ReadF32( record + 28 ), ReadF32( record + 32 ) );
 			const int32_t rootNode = ReadI32( record + 36 );
+
+			if( model.origin.x == 0.0 && model.origin.y == 0.0 && model.origin.z == 0.0 )
+			{
+				Vec3d entityOrigin;
+				bool foundEntityOrigin = false;
+				if( !FindEntityModelOrigin(
+					entities, static_cast<uint32_t>( modelIndex ),
+					entityOrigin, foundEntityOrigin ) )
+				{
+					std::cerr << "Could not parse BSP entity origin for inline model *"
+						<< modelIndex << ".\n";
+					return false;
+				}
+				if( foundEntityOrigin )
+					model.origin = entityOrigin;
+			}
 
 			if( !IsFinite( model.mins.x ) || !IsFinite( model.mins.y ) ||
 				!IsFinite( model.mins.z ) || !IsFinite( model.maxs.x ) ||
