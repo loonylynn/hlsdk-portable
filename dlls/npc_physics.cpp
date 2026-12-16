@@ -7531,17 +7531,13 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	const Quat bodyRotation = bodyInterface.GetRotation( prop.bodyID );
 	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
 		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
-	const RVec3 bodyOriginR = bodyInterface.GetPosition( prop.bodyID );
-	const RVec3 bodyCOMR = bodyInterface.GetCenterOfMassPosition( prop.bodyID );
-	const Vec3 localBoundsCenter(
-		( targetEntity->v.mins[0] + targetEntity->v.maxs[0] ) * 0.5f,
-		( targetEntity->v.mins[1] + targetEntity->v.maxs[1] ) * 0.5f,
-		( targetEntity->v.mins[2] + targetEntity->v.maxs[2] ) * 0.5f );
-	const Vec3 worldCenterOffset = bodyRotation * localBoundsCenter;
-	const Vec3 centerFromCOM(
-		float( bodyOriginR.GetX() ) + worldCenterOffset.GetX() - float( bodyCOMR.GetX() ),
-		float( bodyOriginR.GetY() ) + worldCenterOffset.GetY() - float( bodyCOMR.GetY() ),
-		float( bodyOriginR.GetZ() ) + worldCenterOffset.GetZ() - float( bodyCOMR.GetZ() ) );
+	// Jolt's shape bounds are expressed relative to the true COM. Unlike
+	// pev->mins/maxs, they remain local-space bounds when the brush rotates.
+	if( !prop.collisionShape.GetPtr() )
+		return FALSE;
+	const AABox shapeBounds = prop.collisionShape->GetLocalBounds();
+	if( !shapeBounds.IsValid() )
+		return FALSE;
 
 	NPCPhysicsPlayerGrab grab;
 	grab.playerEntityIndex = playerIndex;
@@ -7550,12 +7546,8 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.bodyID;
 	grab.relativeRotation = ( playerYaw.Conjugated() * bodyRotation ).Normalized();
-	grab.localCenterFromCOM = bodyRotation.Conjugated() * centerFromCOM;
-	grab.localHalfExtents = Vec3(
-		( targetEntity->v.maxs[0] - targetEntity->v.mins[0] ) * 0.5f,
-		( targetEntity->v.maxs[1] - targetEntity->v.mins[1] ) * 0.5f,
-		( targetEntity->v.maxs[2] - targetEntity->v.mins[2] ) * 0.5f
-	);
+	grab.localCenterFromCOM = shapeBounds.GetCenter();
+	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.holdDistance = 56.0f;
 	grab.previousTargetCOM = Vec3::sZero();
 	grab.hasPreviousTarget = false;
