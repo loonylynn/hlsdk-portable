@@ -6386,7 +6386,10 @@ namespace
 
 			UTIL_MakeVectors( player->v.v_angle );
 			const ::Vector eye = player->v.origin + player->v.view_ofs;
-			const ::Vector forward( gpGlobals->v_forward );
+			const ::Vector forward(
+				gpGlobals->v_forward[0],
+				gpGlobals->v_forward[1],
+				gpGlobals->v_forward[2] );
 			const ::Vector target = eye + forward * grab.holdDistance +
 				::Vector( 0.0f, 0.0f, -8.0f );
 
