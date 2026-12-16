@@ -1401,7 +1401,18 @@ namespace
 				return;
 
 			const Body &playerBody = body1IsPlayer ? body1 : body2;
-			if( playerBody.GetMotionType() == EMotionType::Dynamic )
+			const Body &otherBody = body1IsPlayer ? body2 : body1;
+
+			// Source CPlayerController::IsInContact deliberately ignores static
+			// world/brush geometry and game-controlled collision proxies. Only
+			// real movable physics bodies should trigger player-shadow
+			// reconciliation; otherwise ordinary floor contact makes PMove
+			// follow the Jolt shadow and inherit its contact-friction response.
+			const ObjectLayer otherLayer = otherBody.GetObjectLayer();
+			if( playerBody.GetMotionType() == EMotionType::Dynamic &&
+				otherBody.GetMotionType() == EMotionType::Dynamic &&
+				( otherLayer == DYNAMIC_PROP_OBJECT_LAYER ||
+				  otherLayer == RAGDOLL_OBJECT_LAYER ) )
 				settings.mReportContactSolved = true;
 		}
 
@@ -1419,7 +1430,14 @@ namespace
 
 			const Body &playerBody = body1IsPlayer ? body1 : body2;
 			const Body &otherBody = body1IsPlayer ? body2 : body1;
-			if( playerBody.GetMotionType() != EMotionType::Dynamic )
+			const ObjectLayer otherLayer = otherBody.GetObjectLayer();
+
+			// Keep the solved-contact queue consistent with the Source
+			// IsInContact filter, even if another caller requests reporting.
+			if( playerBody.GetMotionType() != EMotionType::Dynamic ||
+				otherBody.GetMotionType() != EMotionType::Dynamic ||
+				( otherLayer != DYNAMIC_PROP_OBJECT_LAYER &&
+				  otherLayer != RAGDOLL_OBJECT_LAYER ) )
 				return;
 
 			const int playerEntityIndex = static_cast<int>( playerBody.GetUserData() );
