@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -645,13 +646,13 @@ namespace
 
 		result.hit = true;
 		result.fraction = firstHit->enter;
+		const float movementComponents[3] = {
+			movement.x, movement.y, movement.z
+		};
 		for( int axis = 0; axis < 3; ++axis )
 		{
-			result.endPosition[axis] = start[axis] + movement.x * firstHit->enter;
-			if( axis == 1 )
-				result.endPosition[axis] = start[axis] + movement.y * firstHit->enter;
-			else if( axis == 2 )
-				result.endPosition[axis] = start[axis] + movement.z * firstHit->enter;
+			result.endPosition[axis] =
+				start[axis] + movementComponents[axis] * firstHit->enter;
 			result.normal[axis] = firstHit->normal[axis];
 		}
 		result.planeDistance = firstHit->planeDistance;
