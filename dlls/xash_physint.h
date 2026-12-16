@@ -20,6 +20,13 @@ typedef void (*xash_physics_callback_fn)( void );
 struct xash_trace_s;
 struct physent_s;
 struct pmtrace_s;
+struct playermove_s;
+
+typedef void (*xash_sv_update_player_base_velocity_fn)( edict_t *ent );
+typedef void (*xash_pm_player_touch_fn)(
+	struct playermove_s *pmove,
+	edict_t *client
+);
 
 typedef void (*xash_sv_clip_move_entity_fn)(
 	edict_t *ent,
@@ -45,7 +52,7 @@ struct xash_physics_interface_s
 	xash_sv_create_entity_fn SV_CreateEntity;
 	xash_sv_physics_entity_fn SV_PhysicsEntity;
 	xash_physics_callback_fn SV_LoadEntities;
-	xash_physics_callback_fn SV_UpdatePlayerBaseVelocity;
+	xash_sv_update_player_base_velocity_fn SV_UpdatePlayerBaseVelocity;
 	xash_physics_callback_fn SV_AllowSaveGame;
 	xash_physics_callback_fn SV_TriggerTouch;
 	xash_physics_callback_fn SV_CheckFeatures;
@@ -61,7 +68,7 @@ struct xash_physics_interface_s
 	xash_physics_callback_fn pfnMakeString;
 	xash_physics_callback_fn pfnGetString;
 	xash_physics_callback_fn pfnRestoreDecal;
-	xash_physics_callback_fn PM_PlayerTouch;
+	xash_pm_player_touch_fn PM_PlayerTouch;
 	xash_physics_callback_fn Mod_ProcessUserData;
 	xash_physics_callback_fn SV_HullForBsp;
 	xash_physics_callback_fn SV_PlayerThink;
