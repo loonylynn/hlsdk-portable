@@ -7034,6 +7034,16 @@ int NPCPhysics_CreateDynamicProp(
 		!NPCPhysics_Initialize() )
 		return FALSE;
 
+	/* The BSP submodel ordinal in "*N" is not the engine model-precache index. */
+	const char *inlineModelName = STRING( ent->v.model );
+	if( !inlineModelName || inlineModelName[0] != '*' || !inlineModelName[1] )
+		return FALSE;
+	char *modelNameEnd = NULL;
+	const long bspModelIndex = strtol( inlineModelName + 1, &modelNameEnd, 10 );
+	if( !modelNameEnd || *modelNameEnd != '\0' ||
+		bspModelIndex <= 0 || bspModelIndex >= XASH_JPHYS_MAX_MODELS )
+		return FALSE;
+
 	if( NPCPhysics_FindDynamicProp( ent ) >= 0 )
 		return TRUE;
 
@@ -7049,13 +7059,14 @@ int NPCPhysics_CreateDynamicProp(
 
 	NPCPhysics_UpdateBrushColliders();
 
-	Ref<Shape> shape = NPCPhysics_GetDynamicPropShape( ent->v.modelindex );
+	Ref<Shape> shape = NPCPhysics_GetDynamicPropShape(
+		static_cast<int>( bspModelIndex ) );
 	if( !shape.GetPtr() )
 	{
 		ALERT(
 			at_console,
 			"[Jolt physbox] Refusing entity %d: no valid BSP compound collision shape for model %d.\n",
-			ENTINDEX( ent ), ent->v.modelindex
+			ENTINDEX( ent ), static_cast<int>( bspModelIndex )
 		);
 		return FALSE;
 	}
