@@ -45,6 +45,7 @@ project (HLSDK-PORTABLE)
 ################\
 option(BUILD_CLIENT "Build client dll" ON)
 option(BUILD_SERVER "Build server dll" ON)
+option(BUILD_JPHYS_BAKER "Build offline func_physbox collision sidecar baker" ON)
 option(LTO "Enable interprocedural optimization" OFF)
 option(POLLY "Enable pollyhedral optimization" OFF)
 option(ANDROID_APK "Enable APK styled deploy" OFF)
@@ -224,7 +225,11 @@ if(BUILD_SERVER)
 	add_subdirectory(dlls)
 endif()
 
-if(NOT BUILD_SERVER AND NOT BUILD_CLIENT)
+if(BUILD_JPHYS_BAKER)
+	add_subdirectory(utils/jphys_baker)
+endif()
+
+if(NOT BUILD_SERVER AND NOT BUILD_CLIENT AND NOT BUILD_JPHYS_BAKER)
 	message(FATAL_ERROR "Nothing to build")
 endif()
 
