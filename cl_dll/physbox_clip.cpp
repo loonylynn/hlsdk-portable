@@ -592,14 +592,18 @@ namespace
 			return;
 
 		bool startSolid = false;
-		const HUDPieceInterval *nearestStart = NULL;
+		bool hasNearestStart = false;
+		HUDPieceInterval nearestStart;
 		for( size_t i = 0; i < intervals.size(); ++i )
 		{
 			if( intervals[i].startInside )
 			{
 				startSolid = true;
-				if( !nearestStart || intervals[i].startDepth < nearestStart->startDepth )
-					nearestStart = &intervals[i];
+				if( !hasNearestStart || intervals[i].startDepth < nearestStart.startDepth )
+				{
+					nearestStart = intervals[i];
+					hasNearestStart = true;
+				}
 			}
 		}
 
@@ -629,11 +633,11 @@ namespace
 			for( int axis = 0; axis < 3; ++axis )
 			{
 				result.endPosition[axis] = result.allSolid ? start[axis] : end[axis];
-				if( nearestStart )
-					result.normal[axis] = nearestStart->normal[axis];
+				if( hasNearestStart )
+					result.normal[axis] = nearestStart.normal[axis];
 			}
-			if( nearestStart )
-				result.planeDistance = nearestStart->planeDistance;
+			if( hasNearestStart )
+				result.planeDistance = nearestStart.planeDistance;
 			return;
 		}
 
