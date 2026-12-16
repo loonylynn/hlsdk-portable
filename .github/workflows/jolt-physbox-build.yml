@@ -1,0 +1,43 @@
+name: Jolt physbox build
+
+on:
+  push:
+    branches:
+      - feature/jolt-physbox-core
+  pull_request:
+    branches:
+      - master
+
+jobs:
+  sdk-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out SDK and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build build-essential
+
+      - name: Configure 64-bit SDK
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -D64BIT=ON
+          -DBUILD_CLIENT=ON
+          -DBUILD_SERVER=ON
+          -DBUILD_JPHYS_BAKER=ON
+
+      - name: Build client, server and offline baker
+        run: cmake --build build --parallel 2
+
+      - name: Verify expected outputs
+        run: |
+          test -s build/dlls/hl.so
+          test -s build/cl_dll/client.so
+          test -x build/utils/jphys_baker/xash_jphys_baker
+          nm -D --defined-only build/cl_dll/client.so | grep -E '[[:space:]]HUD_ClipMoveToEntity$'
+          strings build/dlls/hl.so | grep -q 'func_physbox'
