@@ -368,6 +368,26 @@ namespace
 		}
 	};
 
+	struct NPCPhysicsPlayerGrab
+	{
+		int playerEntityIndex;
+		int playerSerialNumber;
+		int propEntityIndex;
+		int propSerialNumber;
+		BodyID bodyID;
+		float holdDistance;
+
+		NPCPhysicsPlayerGrab()
+			: playerEntityIndex( -1 ),
+			  playerSerialNumber( 0 ),
+			  propEntityIndex( -1 ),
+			  propSerialNumber( 0 ),
+			  bodyID(),
+			  holdDistance( 56.0f )
+		{
+		}
+	};
+
 	struct NPCPhysicsTraceHullShape
 	{
 		Vec3 halfExtents;
@@ -1329,6 +1349,7 @@ namespace
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
+	static std::vector<NPCPhysicsPlayerGrab> g_playerGrabs;
 	static std::vector<NPCPhysicsTraceHullShape> g_traceHullShapes;
 	static bool g_brushCollisionUnavailableLogged = false;
 	static bool g_brushCollisionStatusLogged = false;
@@ -2649,6 +2670,7 @@ namespace
 		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
 			NPCPhysics_DestroyDynamicProp( g_dynamicProps[i] );
 		g_dynamicProps.clear();
+		g_playerGrabs.clear();
 	}
 
 	static void NPCPhysics_RemoveInvalidDynamicProps()
@@ -6314,6 +6336,88 @@ namespace
 		}
 	}
 
+	static void NPCPhysics_UpdatePlayerGrabs(
+		BodyInterface &bodyInterface,
+		float deltaTime )
+	{
+		if( !gpGlobals || deltaTime <= 0.0f )
+			return;
+
+		for( size_t i = g_playerGrabs.size(); i > 0; --i )
+		{
+			NPCPhysicsPlayerGrab &grab = g_playerGrabs[i - 1];
+			if( grab.playerEntityIndex <= 0 ||
+				grab.playerEntityIndex >= gpGlobals->maxEntities ||
+				grab.propEntityIndex <= 0 ||
+				grab.propEntityIndex >= gpGlobals->maxEntities ||
+				grab.bodyID.IsInvalid() ||
+				!bodyInterface.IsAdded( grab.bodyID ) )
+			{
+				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+				continue;
+			}
+
+			edict_t *player = INDEXENT( grab.playerEntityIndex );
+			edict_t *propEntity = INDEXENT( grab.propEntityIndex );
+			if( !player || player->free ||
+				player->serialnumber != grab.playerSerialNumber ||
+				!( player->v.flags & FL_CLIENT ) ||
+				player->v.deadflag != DEAD_NO || player->v.health <= 0.0f ||
+				!propEntity || propEntity->free ||
+				propEntity->serialnumber != grab.propSerialNumber )
+			{
+				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+				continue;
+			}
+
+			const int propIndex = NPCPhysics_FindDynamicProp( propEntity );
+			if( propIndex < 0 || g_dynamicProps[propIndex].bodyID != grab.bodyID )
+			{
+				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+				continue;
+			}
+
+			UTIL_MakeVectors( player->v.v_angle );
+			const ::Vector eye = player->v.origin + player->v.view_ofs;
+			const ::Vector target = eye + gpGlobals->v_forward * grab.holdDistance +
+				::Vector( 0.0f, 0.0f, -8.0f );
+
+			const RVec3 center = bodyInterface.GetCenterOfMassPosition( grab.bodyID );
+			const Vec3 error(
+				target.x - float( center.GetX() ),
+				target.y - float( center.GetY() ),
+				target.z - float( center.GetZ() ) );
+			const Vec3 velocity = bodyInterface.GetLinearVelocity( grab.bodyID );
+
+			// Critically damped-style spring approximation. This applies force,
+			// never teleports the body or changes its motion type, so contacts
+			// with walls/floors continue to be resolved by Jolt.
+			Vec3 acceleration = error * 24.0f - velocity * 9.0f;
+			const float accelerationLength = acceleration.Length();
+			const float maximumAcceleration = 1600.0f;
+			if( !std::isfinite( accelerationLength ) )
+				continue;
+			if( accelerationLength > maximumAcceleration )
+				acceleration *= maximumAcceleration / accelerationLength;
+
+			const float mass = g_dynamicProps[propIndex].mass;
+			if( !std::isfinite( mass ) || mass <= 0.0f )
+				continue;
+
+			bodyInterface.AddForce(
+				grab.bodyID,
+				acceleration * mass,
+				EActivation::Activate
+			);
+
+			// Dampen unwanted spin while held without forcing an orientation.
+			const Vec3 angularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
+			const float angularDamping = expf( -5.0f * deltaTime );
+			bodyInterface.SetAngularVelocity(
+				grab.bodyID, angularVelocity * angularDamping );
+		}
+	}
+
 	static void NPCPhysics_EndFrame( void )
 	{
 		if( !g_npcPhysics.initialized || !gpGlobals )
@@ -6360,6 +6464,8 @@ namespace
 		{
 			if( steps == 0 )
 				g_npcPhysics.contactListener.BeginSeparationContactFrame();
+
+			NPCPhysics_UpdatePlayerGrabs( bodyInterface, RAGDOLL_FIXED_STEP );
 
 			g_npcPhysics.system->Update(
 				RAGDOLL_FIXED_STEP,
@@ -7202,6 +7308,103 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 	bodyInterface.ActivateBody( prop.bodyID );
 	bodyInterface.AddImpulse( prop.bodyID, impulseVector, applicationPoint );
 	return TRUE;
+}
+
+int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
+{
+	if( !NPCPhysics_Enabled() || !g_npcPhysics.initialized ||
+		!g_npcPhysics.system || !targetEntity || targetEntity->free ||
+		!player || player->free || !( player->v.flags & FL_CLIENT ) ||
+		player->v.deadflag != DEAD_NO || player->v.health <= 0.0f )
+		return FALSE;
+
+	const int propIndex = NPCPhysics_FindDynamicProp( targetEntity );
+	if( propIndex < 0 )
+		return FALSE;
+
+	NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
+	if( !prop.motionEnabled || prop.bodyID.IsInvalid() ||
+		!std::isfinite( prop.mass ) || prop.mass <= 0.0f ||
+		prop.mass > 100.0f )
+	{
+		ALERT(
+			at_console,
+			"[Jolt physbox] Player cannot grab entity %d (mass %.1f kg; limit 100 kg).\n",
+			ENTINDEX( targetEntity ), prop.mass
+		);
+		return FALSE;
+	}
+
+	const int playerIndex = ENTINDEX( player );
+	for( size_t i = 0; i < g_playerGrabs.size(); ++i )
+	{
+		if( g_playerGrabs[i].playerEntityIndex == playerIndex &&
+			g_playerGrabs[i].playerSerialNumber == player->serialnumber )
+		{
+			// A player may hold only one physbox at a time.
+			return FALSE;
+		}
+	}
+
+	BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+	if( !bodyInterface.IsAdded( prop.bodyID ) )
+		return FALSE;
+
+	UTIL_MakeVectors( player->v.v_angle );
+	const ::Vector eye = player->v.origin + player->v.view_ofs;
+	const RVec3 center = bodyInterface.GetCenterOfMassPosition( prop.bodyID );
+	const Vec3 offset(
+		float( center.GetX() ) - eye.x,
+		float( center.GetY() ) - eye.y,
+		float( center.GetZ() ) - eye.z );
+	float holdDistance = offset.Length();
+	if( !std::isfinite( holdDistance ) )
+		return FALSE;
+	holdDistance = (std::max)( 36.0f, (std::min)( holdDistance, 80.0f ) );
+
+	NPCPhysicsPlayerGrab grab;
+	grab.playerEntityIndex = playerIndex;
+	grab.playerSerialNumber = player->serialnumber;
+	grab.propEntityIndex = ENTINDEX( targetEntity );
+	grab.propSerialNumber = targetEntity->serialnumber;
+	grab.bodyID = prop.bodyID;
+	grab.holdDistance = holdDistance;
+	g_playerGrabs.push_back( grab );
+	bodyInterface.ActivateBody( prop.bodyID );
+
+	ALERT(
+		at_console,
+		"[Jolt physbox] Player grabbed entity %d (%.1f kg; hold distance %.1f). Press E again to drop.\n",
+		prop.entityIndex, prop.mass, holdDistance
+	);
+	return TRUE;
+}
+
+int NPCPhysics_HandlePlayerUse( edict_t *player )
+{
+	if( !player || player->free )
+		return FALSE;
+
+	const int playerIndex = ENTINDEX( player );
+	for( size_t i = 0; i < g_playerGrabs.size(); ++i )
+	{
+		if( g_playerGrabs[i].playerEntityIndex != playerIndex ||
+			g_playerGrabs[i].playerSerialNumber != player->serialnumber )
+			continue;
+
+		const int propIndex = NPCPhysics_FindDynamicPropByIndex(
+			g_playerGrabs[i].propEntityIndex );
+		const int entityIndex = g_playerGrabs[i].propEntityIndex;
+		g_playerGrabs.erase( g_playerGrabs.begin() + i );
+		ALERT(
+			at_console,
+			"[Jolt physbox] Player released entity %d.\n",
+			entityIndex
+		);
+		(void)propIndex;
+		return TRUE;
+	}
+	return FALSE;
 }
 
 int NPCPhysics_CreateDynamicProp(

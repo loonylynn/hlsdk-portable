@@ -37,6 +37,7 @@
 #include "game.h"
 #include "pm_shared.h"
 #include "hltv.h"
+#include "xash_physint.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1964,6 +1965,11 @@ void CBasePlayer::PlayerUse( void )
 
 	// Was use pressed or released?
 	if( !( ( pev->button | m_afButtonPressed | m_afButtonReleased) & IN_USE ) )
+		return;
+
+	// A held Jolt prop is released by the next E press, even if the player
+	// is no longer aiming at it. This runs before ordinary train/entity use.
+	if( ( m_afButtonPressed & IN_USE ) && NPCPhysics_HandlePlayerUse( ENT( pev ) ) )
 		return;
 
 	// Hit Use on a train?

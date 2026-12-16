@@ -199,6 +199,8 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 	const float *impactPosition,
 	const float *impulse
 );
+int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player );
+int NPCPhysics_HandlePlayerUse( edict_t *player );
 int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
 int NPCPhysics_TryCreateRagdoll( edict_t *ent );
