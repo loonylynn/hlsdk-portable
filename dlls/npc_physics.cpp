@@ -143,7 +143,8 @@ namespace
 				layer == BRUSH_KINEMATIC_OBJECT_LAYER ||
 				layer == PUSHABLE_KINEMATIC_OBJECT_LAYER ||
 				layer == MOVABLE_KINEMATIC_OBJECT_LAYER ||
-				layer == DYNAMIC_PROP_OBJECT_LAYER;
+				layer == DYNAMIC_PROP_OBJECT_LAYER ||
+				layer == RAGDOLL_OBJECT_LAYER;
 		}
 	};
 
@@ -6807,9 +6808,10 @@ namespace
 			}
 			else if( gpGlobals->time > grab.lastTargetUpdateTime + 0.000001f )
 			{
-				const float targetFrameTime = gpGlobals->frametime;
+				const float targetFrameTime =
+					gpGlobals->time - grab.lastTargetUpdateTime;
 				if( std::isfinite( targetFrameTime ) &&
-					targetFrameTime > 0.0001f && targetFrameTime <= 0.1f )
+					targetFrameTime > 0.0001f && targetFrameTime <= 0.25f )
 				{
 					grab.targetVelocity =
 						( targetCOM - grab.previousTargetCOM ) / targetFrameTime;
@@ -6842,7 +6844,7 @@ namespace
 			Vec3 acceleration =
 				( desiredVelocity + targetVelocity - currentVelocity ) * 16.0f;
 			const float accelerationLength = acceleration.Length();
-			const float maximumAcceleration = 4000.0f;
+			const float maximumAcceleration = 8000.0f;
 			if( !std::isfinite( accelerationLength ) )
 				continue;
 			if( accelerationLength > maximumAcceleration )
