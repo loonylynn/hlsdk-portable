@@ -151,6 +151,7 @@ set (SVDLL_SOURCES
 	xen.cpp
 	zombie.cpp
 	npc_physics.cpp
+	func_physbox.cpp
 	../game_shared/voice_gamemgr.cpp
 	../pm_shared/pm_debug.c
 	../pm_shared/pm_math.c

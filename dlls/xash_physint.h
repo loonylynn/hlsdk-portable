@@ -17,6 +17,28 @@ typedef int (*xash_sv_create_entity_fn)( edict_t *ent, const char *classname );
 typedef int (*xash_sv_physics_entity_fn)( edict_t *ent );
 typedef void (*xash_physics_callback_fn)( void );
 
+struct xash_trace_s;
+struct physent_s;
+struct pmtrace_s;
+
+typedef void (*xash_sv_clip_move_entity_fn)(
+	edict_t *ent,
+	const float *start,
+	float *mins,
+	float *maxs,
+	const float *end,
+	struct xash_trace_s *trace
+);
+
+typedef void (*xash_sv_clip_pmove_entity_fn)(
+	struct physent_s *pe,
+	const float *start,
+	float *mins,
+	float *maxs,
+	const float *end,
+	struct pmtrace_s *trace
+);
+
 struct xash_physics_interface_s
 {
 	int version;
@@ -30,8 +52,8 @@ struct xash_physics_interface_s
 	xash_physics_callback_fn DrawDebugTriangles;
 	xash_physics_callback_fn DrawNormalTriangles;
 	xash_physics_callback_fn DrawOrthoTriangles;
-	xash_physics_callback_fn ClipMoveToEntity;
-	xash_physics_callback_fn ClipPMoveToEntity;
+	xash_sv_clip_move_entity_fn ClipMoveToEntity;
+	xash_sv_clip_pmove_entity_fn ClipPMoveToEntity;
 	xash_physics_callback_fn SV_EndFrame;
 	xash_physics_callback_fn pfnPrepWorldFrame;
 	xash_physics_callback_fn pfnCreateEntitiesInRestoreList;
@@ -116,6 +138,8 @@ struct xash_brush_collision_mesh_api_s
 	);
 };
 
+
+
 struct xash_world_collision_mesh_api_s
 {
 	int version;
@@ -145,6 +169,20 @@ static_assert(
 
 typedef xash_trace_s xash_trace_t;
 
+int NPCPhysics_CreateDynamicProp(
+	edict_t *ent,
+	float mass,
+	float density,
+	float friction,
+	float restitution,
+	float linearDamping,
+	float angularDamping
+);
+int NPCPhysics_ApplyImpulseToDynamicProp(
+	edict_t *targetEntity,
+	const float *impactPosition,
+	const float *impulse
+);
 int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
 int NPCPhysics_TryCreateRagdoll( edict_t *ent );
