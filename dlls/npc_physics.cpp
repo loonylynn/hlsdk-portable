@@ -7334,6 +7334,8 @@ void NPCPhysics_Shutdown( void )
 	g_serverPhysicsAPI = NULL;
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
+	g_jphysSidecarData.clear();
+	g_jphysSidecarLoadAttempted = false;
 	g_brushCollisionUnavailableLogged = false;
 	g_brushCollisionStatusLogged = false;
 	g_livePoses.clear();
