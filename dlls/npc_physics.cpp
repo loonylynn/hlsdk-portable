@@ -502,11 +502,6 @@ namespace
 			return physicsObject && physicsObject->IsMotionEnabled();
 		}
 
-		void SetMotionEnabled( bool enabled )
-		{
-			if( physicsObject )
-				physicsObject->SetMotionEnabled( enabled );
-		}
 	};
 
 	struct NPCPhysicsPlayerGrab
@@ -1095,15 +1090,11 @@ namespace
 		void BeginGrabContactStep()
 		{
 			m_grabContactSnapshots.BeginStep();
-			if( m_frictionSnapshots )
-				m_frictionSnapshots->BeginStep();
 		}
 
 		void PublishGrabContactStep()
 		{
 			m_grabContactSnapshots.PublishStep();
-			if( m_frictionSnapshots )
-				m_frictionSnapshots->PublishStep();
 		}
 
 		std::vector<JoltPhysicsBackend::ContactSnapshot> GetGrabContacts(
@@ -1169,8 +1160,6 @@ namespace
 			m_activeContactDiagnostics.clear();
 			m_playerControllerContacts.clear();
 			m_grabContactSnapshots.Clear();
-			if( m_frictionSnapshots )
-				m_frictionSnapshots->Clear();
 			m_movableImpacts.clear();
 		}
 
@@ -1680,6 +1669,7 @@ namespace
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_activeContactDiagnostics;
 		std::vector<NPCPhysicsPendingPlayerControllerContact> m_playerControllerContacts;
 		JoltPhysicsBackend::ContactSnapshotCache m_grabContactSnapshots;
+		JoltPhysicsBackend::FrictionSnapshotCache *m_frictionSnapshots = nullptr;
 
 		std::vector<NPCPhysicsPendingMovableImpact> m_movableImpacts;
 	};
@@ -7977,7 +7967,7 @@ namespace
 			}
 
 			const int propIndex = NPCPhysics_FindDynamicProp( propEntity );
-			if( propIndex < 0 || g_dynamicProps[propIndex].bodyID != grab.bodyID )
+			if( propIndex < 0 || g_dynamicProps[propIndex].GetBodyID() != grab.bodyID )
 			{
 				NPCPhysics_RestorePlayerGrabPhysics( grab );
 				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
@@ -8012,7 +8002,7 @@ namespace
 				-forward.x, -forward.y, -forward.z );
 			Vec3 radial = Vec3::sZero();
 			if( NPCPhysics_GetDynamicPropSupportOffset(
-				g_dynamicProps[propIndex].collisionShape.GetPtr(),
+				g_dynamicProps[propIndex].GetCollisionShape(),
 				targetRotation,
 				supportDirection,
 				supportOffset ) )
@@ -9262,7 +9252,7 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 		const int propIndex = NPCPhysics_FindDynamicPropByIndex( entityIndex );
 		if( g_npcPhysics.initialized && g_npcPhysics.system &&
 			!bodyID.IsInvalid() && propIndex >= 0 &&
-			g_dynamicProps[propIndex].bodyID == bodyID )
+			g_dynamicProps[propIndex].GetBodyID() == bodyID )
 		{
 			NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
 			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
