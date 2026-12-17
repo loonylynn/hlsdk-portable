@@ -13,6 +13,7 @@
 
 #include <Jolt/Physics/PhysicsSystem.h>
 
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -45,8 +46,8 @@ public:
 	void EndSimulation();
 	bool IsInSimulation() const;
 
-	size_t GetObjectCount() const;
-	PhysicsObject *GetObject( size_t index ) const;
+	std::size_t GetObjectCount() const;
+	PhysicsObject *GetObject( std::size_t index ) const;
 
 private:
 	void DestroyImmediately( PhysicsObject *object );
