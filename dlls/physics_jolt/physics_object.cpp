@@ -90,6 +90,49 @@ bool PhysicsObject::GetPositionAndRotation(
 	return true;
 }
 
+bool PhysicsObject::GetCenterOfMassPosition(
+	JPH::BodyInterface &bodyInterface,
+	JPH::RVec3 &position ) const
+{
+	if( !IsAdded( bodyInterface ) )
+		return false;
+	position = bodyInterface.GetCenterOfMassPosition( m_bodyID );
+	return std::isfinite( float( position.GetX() ) ) &&
+		std::isfinite( float( position.GetY() ) ) &&
+		std::isfinite( float( position.GetZ() ) );
+}
+
+bool PhysicsObject::GetRotation(
+	JPH::BodyInterface &bodyInterface,
+	JPH::Quat &rotation ) const
+{
+	if( !IsAdded( bodyInterface ) )
+		return false;
+	rotation = bodyInterface.GetRotation( m_bodyID );
+	return true;
+}
+
+bool PhysicsObject::IsActive( JPH::BodyInterface &bodyInterface ) const
+{
+	return IsAdded( bodyInterface ) && bodyInterface.IsActive( m_bodyID );
+}
+
+bool PhysicsObject::Activate( JPH::BodyInterface &bodyInterface )
+{
+	if( !IsAdded( bodyInterface ) )
+		return false;
+	bodyInterface.ActivateBody( m_bodyID );
+	return true;
+}
+
+bool PhysicsObject::Deactivate( JPH::BodyInterface &bodyInterface )
+{
+	if( !IsAdded( bodyInterface ) )
+		return false;
+	bodyInterface.DeactivateBody( m_bodyID );
+	return true;
+}
+
 bool PhysicsObject::SetPositionAndRotation(
 	JPH::BodyInterface &bodyInterface,
 	JPH::RVec3Arg position,
@@ -162,11 +205,14 @@ bool PhysicsObject::SetAngularVelocity(
 bool PhysicsObject::AddImpulse(
 	JPH::BodyInterface &bodyInterface,
 	JPH::Vec3Arg impulse,
-	JPH::RVec3Arg worldPoint )
+	JPH::RVec3Arg worldPoint,
+	bool activate )
 {
 	if( !IsAdded( bodyInterface ) || !IsFinite( impulse ) )
 		return false;
 	bodyInterface.AddImpulse( m_bodyID, impulse, worldPoint );
+	if( activate )
+		bodyInterface.ActivateBody( m_bodyID );
 	return true;
 }
 
