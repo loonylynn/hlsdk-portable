@@ -7647,49 +7647,61 @@ namespace
 		bool carrying )
 	{
 		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
-			grab.bodyID.IsInvalid() )
+			!g_npcPhysics.environment || grab.bodyID.IsInvalid() )
 			return false;
 
+		JoltPhysicsBackend::PhysicsObject *object =
+			g_npcPhysics.environment->FindObject( grab.bodyID );
+		if( !object || !object->IsAlive() )
+			return false;
+
+		JPH::BodyInterface &bodyInterface =
+			g_npcPhysics.system->GetBodyInterface();
+		const JPH::BodyLockInterface &lockInterface =
+			g_npcPhysics.system->GetBodyLockInterface();
+
+		if( carrying )
 		{
-			BodyLockWrite lock(
-				g_npcPhysics.system->GetBodyLockInterface(), grab.bodyID );
-			if( !lock.Succeeded() )
+			if( grab.massOverrideApplied )
+				return true;
+
+			float linearDamping = 0.0f;
+			float angularDamping = 0.0f;
+			grab.savedMass = object->GetMass();
+			if( !std::isfinite( grab.savedMass ) || grab.savedMass <= 0.0f ||
+				!object->GetDamping( lockInterface, linearDamping, angularDamping ) ||
+				!std::isfinite( angularDamping ) )
 				return false;
 
-			MotionProperties *motion = lock.GetBody().GetMotionProperties();
-			if( !motion )
+			grab.savedAngularDamping = angularDamping;
+
+			// CGrabController::AttachEntity saves the original mass,
+			// reduces the held VPhysics body to 1 kg, and sets rotational
+			// damping to 10. The shared object adapter applies that mass
+			// change together with the matching inertia scaling.
+			if( !object->SetMass( lockInterface, 1.0f ) )
 				return false;
-
-			if( carrying )
+			if( !object->SetDamping( lockInterface, linearDamping, 10.0f ) )
 			{
-				const float inverseMass = motion->GetInverseMass();
-				if( !std::isfinite( inverseMass ) || inverseMass <= 0.0f )
-					return false;
-
-				grab.savedMass = 1.0f / inverseMass;
-				grab.savedAngularDamping = motion->GetAngularDamping();
-				if( !std::isfinite( grab.savedMass ) || grab.savedMass <= 0.0f ||
-					!std::isfinite( grab.savedAngularDamping ) )
-					return false;
-
-				// CGrabController::AttachEntity saves the original mass,
-				// reduces the held VPhysics body to 1 kg, and sets rotational
-				// damping to 10. Scaling the mass also scales Jolt's inertia
-				// tensor for the same shape, instead of faking it with force.
-				motion->ScaleToMass( 1.0f );
-				motion->SetAngularDamping( 10.0f );
-				grab.massOverrideApplied = true;
+				object->SetMass( lockInterface, grab.savedMass );
+				return false;
 			}
-			else if( grab.massOverrideApplied )
-			{
-				motion->ScaleToMass( grab.savedMass );
-				motion->SetAngularDamping( grab.savedAngularDamping );
-				grab.massOverrideApplied = false;
-			}
+			grab.massOverrideApplied = true;
+		}
+		else if( grab.massOverrideApplied )
+		{
+			float linearDamping = 0.0f;
+			float currentAngularDamping = 0.0f;
+			if( !object->GetDamping(
+				lockInterface, linearDamping, currentAngularDamping ) ||
+				!object->SetMass( lockInterface, grab.savedMass ) ||
+				!object->SetDamping(
+					lockInterface, linearDamping, grab.savedAngularDamping ) )
+				return false;
+			grab.massOverrideApplied = false;
 		}
 
-		g_npcPhysics.system->GetBodyInterface().ActivateBody( grab.bodyID );
-		return true;
+		return object->Wake( bodyInterface );
 	}
 
 	static void NPCPhysics_RestorePlayerGrabPhysics(
