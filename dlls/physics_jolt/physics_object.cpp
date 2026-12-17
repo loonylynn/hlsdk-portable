@@ -1,4 +1,6 @@
 #include "physics_object.h"
+#include "physics_environment.h"
+#include "friction_snapshot.h"
 
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -25,6 +27,7 @@ namespace
 }
 
 PhysicsObject::PhysicsObject(
+	PhysicsEnvironment *environment,
 	const JPH::BodyID &bodyID,
 	JPH::Ref<JPH::Shape> collisionShape,
 	int entityIndex,
@@ -34,7 +37,8 @@ PhysicsObject::PhysicsObject(
 	JPH::ObjectLayer collisionLayer,
 	JPH::EMotionType motionType,
 	float gravityFactor )
-	: m_bodyID( bodyID ),
+	: m_environment( environment ),
+	  m_bodyID( bodyID ),
 	  m_collisionShape( collisionShape ),
 	  m_entityIndex( entityIndex ),
 	  m_entitySerial( entitySerial ),
@@ -73,6 +77,13 @@ int PhysicsObject::GetEntitySerial() const
 float PhysicsObject::GetMass() const
 {
 	return m_mass;
+}
+
+FrictionSnapshot PhysicsObject::CreateFrictionSnapshot() const
+{
+	return IsAlive() && m_environment
+		? m_environment->GetFrictionSnapshot( m_bodyID )
+		: FrictionSnapshot();
 }
 
 bool PhysicsObject::IsStatic( JPH::BodyInterface &bodyInterface ) const
@@ -404,6 +415,7 @@ void PhysicsObject::MarkForDeletion()
 
 void PhysicsObject::MarkDestroyed()
 {
+	m_environment = nullptr;
 	m_bodyID = JPH::BodyID();
 	m_collisionShape = JPH::Ref<JPH::Shape>();
 	m_alive = false;
