@@ -8430,11 +8430,13 @@ namespace
 			{
 				const Vec3 grabPositionError =
 					grab.targetPosition - currentOrigin;
+				const Vec3 targetWorldCenter =
+					grab.targetPosition + grab.targetRotation * grab.localCenterFromOrigin;
 				const std::vector<JoltPhysicsBackend::ContactSnapshot> grabContacts =
 					g_npcPhysics.contactListener.GetGrabContacts( grab.bodyID );
 				ALERT(
 					at_console,
-					"[Jolt physbox] Grab state: player=%d prop=%d mass=%.1f error=%.2f contact-scale=%.2f contacts=%u heavy-planes=%u origin=(%.1f %.1f %.1f) target=(%.1f %.1f %.1f) com-offset=%.1f v-origin=(%.1f %.1f %.1f) v-com=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
+					"[Jolt physbox] Grab state: player=%d prop=%d mass=%.1f error=%.2f contact-scale=%.2f contacts=%u heavy-planes=%u origin=(%.1f %.1f %.1f) target-origin=(%.1f %.1f %.1f) carry-center=(%.1f %.1f %.1f) pivot-local=(%.1f %.1f %.1f) com-offset=%.1f v-origin=(%.1f %.1f %.1f) v-com=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
 					grab.playerEntityIndex, grab.propEntityIndex, grab.savedMass,
 					grabPositionError.Length(), grab.contactAmount,
 					static_cast<unsigned int>( grabContacts.size() ),
@@ -8442,6 +8444,11 @@ namespace
 					currentOrigin.GetX(), currentOrigin.GetY(), currentOrigin.GetZ(),
 					grab.targetPosition.GetX(), grab.targetPosition.GetY(),
 					grab.targetPosition.GetZ(),
+					targetWorldCenter.GetX(), targetWorldCenter.GetY(),
+					targetWorldCenter.GetZ(),
+					grab.localCenterFromOrigin.GetX(),
+					grab.localCenterFromOrigin.GetY(),
+					grab.localCenterFromOrigin.GetZ(),
 					centerOfMassOffsetLength,
 					( linearVelocity - worldAngularVelocity.Cross(
 						worldCenterOfMassOffset ) ).GetX(),
