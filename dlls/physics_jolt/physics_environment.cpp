@@ -156,8 +156,11 @@ PhysicsConstraint *PhysicsEnvironment::CreateFixedConstraint(
 
 	const JPH::BodyLockInterfaceNoLock &lockInterface =
 		m_system->GetBodyLockInterfaceNoLock();
-	JPH::BodyLockRead firstLock( lockInterface, firstBodyID );
-	JPH::BodyLockRead secondLock( lockInterface, secondBodyID );
+	// FixedConstraintSettings::Create requires mutable Body references.
+	// These write locks are safe here because constraint creation is rejected
+	// while the physics environment is simulating.
+	JPH::BodyLockWrite firstLock( lockInterface, firstBodyID );
+	JPH::BodyLockWrite secondLock( lockInterface, secondBodyID );
 	if( !firstLock.Succeeded() || !secondLock.Succeeded() )
 		return nullptr;
 
