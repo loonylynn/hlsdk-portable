@@ -497,6 +497,8 @@ namespace
 		Quat targetRotation;
 		float timeToArrive;
 		float lastTargetUpdateTime;
+		float errorTime;
+		float error;
 		float contactAmount;
 		float savedMass;
 		float savedAngularDamping;
@@ -517,6 +519,8 @@ namespace
 			  targetRotation( Quat::sIdentity() ),
 			  timeToArrive( 0.0f ),
 			  lastTargetUpdateTime( -1.0f ),
+			  errorTime( -1.0f ),
+			  error( 0.0f ),
 			  contactAmount( 0.0f ),
 			  savedMass( 0.0f ),
 			  savedAngularDamping( 0.0f ),
@@ -7998,6 +8002,59 @@ namespace
 			if( !grab.hasPreviousTarget ||
 				gpGlobals->time > grab.lastTargetUpdateTime + 0.000001f )
 			{
+				// Source CGrabController::ComputeError: allow one second for a
+				// newly attached object to settle, then measure smoothed target
+				// lag once per game frame. A lost controller releases the prop
+				// instead of continuously accelerating it toward an impossible pose.
+				if( grab.hasPreviousTarget && grab.errorTime > 0.0f )
+				{
+					if( !std::isfinite( grab.errorTime ) ||
+						!std::isfinite( grab.error ) )
+					{
+						NPCPhysics_RestorePlayerGrabPhysics( grab );
+						g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+						continue;
+					}
+
+					const float errorSampleTime =
+						(std::min)( grab.errorTime, 1.0f );
+					const RVec3 actualPositionR =
+						bodyInterface.GetPosition( grab.bodyID );
+					const Vec3 actualPosition(
+						float( actualPositionR.GetX() ),
+						float( actualPositionR.GetY() ),
+						float( actualPositionR.GetZ() ) );
+					float positionError =
+						( grab.targetPosition - actualPosition ).Length();
+					if( !std::isfinite( positionError ) ||
+						errorSampleTime <= 0.0f )
+					{
+						NPCPhysics_RestorePlayerGrabPhysics( grab );
+						g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+						continue;
+					}
+
+					const float errorSpeed = positionError / errorSampleTime;
+					if( errorSpeed > 1000.0f )
+						positionError *= 0.5f;
+					grab.error =
+						( 1.0f - errorSampleTime ) * grab.error +
+						errorSampleTime * positionError;
+					grab.errorTime = 0.0f;
+
+					if( !std::isfinite( grab.error ) || grab.error > 12.0f )
+					{
+						if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+							ALERT(
+								at_console,
+								"[Jolt physbox] Releasing held entity %d: Source-style target error %.2f units exceeded 12.\n",
+								grab.propEntityIndex, grab.error );
+						NPCPhysics_RestorePlayerGrabPhysics( grab );
+						g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+						continue;
+					}
+				}
+
 				grab.targetPosition = targetOrigin;
 				grab.targetRotation = targetRotation;
 				grab.timeToArrive = gpGlobals->frametime;
@@ -8059,6 +8116,11 @@ namespace
 
 			bodyInterface.SetLinearAndAngularVelocity(
 				grab.bodyID, linearVelocity, worldAngularVelocity );
+
+			// Source CGrabController::Simulate advances this timer by the
+			// actual physics delta, not by render-frame count.
+			if( std::isfinite( grab.errorTime ) )
+				grab.errorTime += deltaTime;
 
 		}
 	}
