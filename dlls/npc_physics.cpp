@@ -8092,19 +8092,23 @@ namespace
 			// CPlayerPickupController sets ignore-relative-pitch. The held
 			// orientation follows player yaw, while the target follows the
 			// player's clamped eye direction.
-			::Vector holdAngles = player->v.v_angle;
-			if( holdAngles[0] > 180.0f )
-				holdAngles[0] -= 360.0f;
-			holdAngles[0] = (std::max)( -75.0f, (std::min)( holdAngles[0], 75.0f ) );
-			UTIL_MakeVectors( holdAngles );
+			// Portal 2 calculates the carry ray from the unmodified eye
+			// angles. Its pitch clamp is applied only when calculating the
+			// held object's orientation below.
+			const ::Vector eyeAngles = player->v.v_angle;
+			UTIL_MakeVectors( eyeAngles );
 			const ::Vector eye = player->v.origin + player->v.view_ofs;
 			const ::Vector forward(
 				gpGlobals->v_forward[0],
 				gpGlobals->v_forward[1],
 				gpGlobals->v_forward[2] );
 
+			::Vector holdAngles = eyeAngles;
+			if( holdAngles[0] > 180.0f )
+				holdAngles[0] -= 360.0f;
+			holdAngles[0] = (std::max)( -75.0f, (std::min)( holdAngles[0], 75.0f ) );
 			const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
-				::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
+				::Vector( 0.0f, eyeAngles[1], 0.0f ) );
 			const Quat targetRotation =
 				( playerYaw * grab.relativeRotation ).Normalized();
 
@@ -8125,8 +8129,9 @@ namespace
 				// Support points are expressed relative to the entity origin.
 				// Measure the carry radius from the same WorldSpaceCenter pivot
 				// that the target solver keeps in front of the player.
-				radial = targetRotation *
-					( supportOffset - grab.localCenterFromOrigin );
+				// Source CollideGetExtent measures from the entity origin,
+				// not from WorldSpaceCenter. Preserve the local pivot offset.
+				radial = targetRotation * supportOffset;
 			}
 			else
 			{
@@ -8140,8 +8145,7 @@ namespace
 					grab.localCenterFromOrigin.GetZ() +
 						( localDirection.GetZ() >= 0.0f ? grab.localHalfExtents.GetZ() : -grab.localHalfExtents.GetZ() )
 				);
-				radial = targetRotation *
-					( localSupport - grab.localCenterFromOrigin );
+				radial = targetRotation * localSupport;
 			}
 			const float propRadius = fabsf(
 				forward.x * radial.GetX() +
