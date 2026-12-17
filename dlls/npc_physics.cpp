@@ -9352,9 +9352,9 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 		// Source checks for a live contact after restoring the held object's
 		// normal mass/damping. Jolt's immutable contact cache contains the
 		// contacts from the last completed solver step.
-		const bool releaseWhileInContact =
-			!bodyID.IsInvalid() &&
-			!g_npcPhysics.contactListener.GetGrabContacts( bodyID ).empty();
+		const size_t releaseContactCount = !bodyID.IsInvalid()
+			? g_npcPhysics.contactListener.GetGrabContacts( bodyID ).size() : 0;
+		const bool releaseWhileInContact = releaseContactCount > 0;
 		NPCPhysics_RestorePlayerGrabPhysics( grab );
 		const int propIndex = NPCPhysics_FindDynamicPropByIndex( entityIndex );
 		if( g_npcPhysics.initialized && g_npcPhysics.system &&
@@ -9371,6 +9371,8 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 					linear = Vec3::sZero();
 				if( !std::isfinite( angular.LengthSq() ) )
 					angular = Vec3::sZero();
+				const Vec3 preReleaseLinear = linear;
+				const Vec3 preReleaseAngular = angular;
 
 				// Source's PhysForceClearVelocity is used when the object is
 				// released in contact: clear its velocity rather than allowing
@@ -9393,6 +9395,26 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 				}
 
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
+
+				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+				{
+					const RVec3 releasePosition = bodyInterface.GetPosition( bodyID );
+					ALERT(
+						at_console,
+						"[Jolt physbox] Release state: player=%d prop=%d throw=%d contact=%d contact-count=%u position=(%.1f %.1f %.1f) pre-v=(%.1f %.1f %.1f) pre-w=(%.2f %.2f %.2f) final-v=(%.1f %.1f %.1f) final-w=(%.2f %.2f %.2f).\n",
+						playerIndex, entityIndex, throwObject ? 1 : 0,
+						releaseWhileInContact ? 1 : 0,
+						static_cast<unsigned int>( releaseContactCount ),
+						float( releasePosition.GetX() ),
+						float( releasePosition.GetY() ),
+						float( releasePosition.GetZ() ),
+						preReleaseLinear.GetX(), preReleaseLinear.GetY(),
+						preReleaseLinear.GetZ(),
+						preReleaseAngular.GetX(), preReleaseAngular.GetY(),
+						preReleaseAngular.GetZ(),
+						linear.GetX(), linear.GetY(), linear.GetZ(),
+						angular.GetX(), angular.GetY(), angular.GetZ() );
+				}
 
 				if( throwObject && gpGlobals )
 				{
