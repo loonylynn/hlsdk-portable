@@ -1,10 +1,12 @@
 /*
  * Engine-loaded Xash Jolt backend module ABI.
  *
- * This is a C-compatible bootstrap interface. Jolt implementation details
- * remain private to libjphys; opaque native handles are used only by the
- * lockstep SDK integration while the remaining backend calls are migrated
- * behind this interface.
+ * This is the versioned C-compatible bootstrap interface between Xash and
+ * libjphys. The module owns Jolt's process-wide runtime resources. The current
+ * SDK bridge is built against the same pinned Jolt shared-library ABI and
+ * receives runtime service pointers during initialization; a fully opaque
+ * physics-object API can be introduced separately without changing the
+ * engine loader contract.
  */
 #pragma once
 
