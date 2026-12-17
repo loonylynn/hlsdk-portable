@@ -34,6 +34,7 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +	Vec3					mWorldSpaceTangent1 = Vec3::sZero();
 +	Vec3					mWorldSpaceTangent2 = Vec3::sZero();
 +	RVec3				mContactPoints[cMaxContactPoints] = {};
++	RVec3				mFrictionCenter = {};
 +	uint32				mNumContactPoints = 0;
 +	float				mNormalImpulses[cMaxContactPoints] = {};
 +	float				mFrictionImpulse1 = 0.0f;
@@ -489,13 +490,19 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +		impulses.mNumContactPoints = manifold.mNumContactPoints < ContactImpulses::cMaxContactPoints
 +			? manifold.mNumContactPoints : ContactImpulses::cMaxContactPoints;
 +		const RMat44 body1_transform = constraint->mBody1->GetCenterOfMassTransform();
++		const RMat44 body2_transform = constraint->mBody2->GetCenterOfMassTransform();
++		RVec3 friction_center = RVec3::sZero();
 +		for (uint32 i = 0; i < impulses.mNumContactPoints; ++i)
 +		{
 +			const ContactConstraintManager::CachedContactPoint &contact = manifold.mContactPoints[i];
 +			impulses.mNormalImpulses[i] = contact.mNonPenetrationLambda;
-+			impulses.mContactPoints[i] =
-+				body1_transform * Vec3::sLoadFloat3Unsafe(contact.mPosition1);
++			const RVec3 point1 = body1_transform * Vec3::sLoadFloat3Unsafe(contact.mPosition1);
++			const RVec3 point2 = body2_transform * Vec3::sLoadFloat3Unsafe(contact.mPosition2);
++			impulses.mContactPoints[i] = point1;
++			friction_center += 0.5_r * (point1 + point2);
 +		}
++		if (impulses.mNumContactPoints > 0)
++			impulses.mFrictionCenter = friction_center / Real(impulses.mNumContactPoints);
 +		impulses.mFrictionImpulse1 = manifold.mFrictionLambda[0];
 +		impulses.mFrictionImpulse2 = manifold.mFrictionLambda[1];
 +		impulses.mAngularFrictionImpulse = manifold.mAngularFrictionLambda;
@@ -773,6 +780,7 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +						{
 +							// Forward the exact world-space point used by the CCD response solver.
 +							report_impulses->mContactPoints[0] = ccd_body->mContactPointOn2;
++							report_impulses->mFrictionCenter = ccd_body->mContactPointOn2;
 +							// Rebuild the tangential impulse in world space before sorting
 +							// body order so the reported signs remain physically correct.
 +							const Vec3 world_friction_impulse =
