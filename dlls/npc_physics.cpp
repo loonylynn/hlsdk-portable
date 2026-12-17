@@ -4323,8 +4323,7 @@ namespace
 			// sv_npc_vphysics_debug now exposes the support/controller state
 			// involved in the physbox ride-height and lateral-drift path. Keep
 			// this throttled because UpdatePlayerControllers runs per fixed step.
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
-				gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
+			if( gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
 				player->v.groundentity && !player->v.groundentity->free )
 			{
 				edict_t *ground = player->v.groundentity;
@@ -4340,24 +4339,26 @@ namespace
 						supportMass, NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
 					!supportProp->GetBodyID().IsInvalid() &&
 					bodyInterface.IsAdded( supportProp->GetBodyID() );
-				const Vec3 relativeShadowVelocity =
-					currentWorldVelocity - groundVelocity;
-				const char *groundClass = STRING( ground->v.classname );
-				ALERT(
-					at_console,
-					"[Jolt player] Support: player=%d ground=%d class='%s' prop=%d mass=%.1f rideable=%d onground=%d touched=%d controller=%d pmove-v=(%.1f %.1f %.1f) ground-v=(%.1f %.1f %.1f) shadow-world-v=(%.1f %.1f %.1f) shadow-relative-v=(%.1f %.1f %.1f).\n",
-					collider.entityIndex, ENTINDEX( ground ),
-					groundClass ? groundClass : "unknown",
-					supportProp ? supportProp->entityIndex : 0,
-					supportMass, rideableSupport ? 1 : 0,
-					( player->v.flags & FL_ONGROUND ) ? 1 : 0,
-					collider.touchedPhysics ? 1 : 0,
-					collider.controllerEnabled ? 1 : 0,
-					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2],
-					groundVelocity.GetX(), groundVelocity.GetY(), groundVelocity.GetZ(),
-					currentWorldVelocity.GetX(), currentWorldVelocity.GetY(), currentWorldVelocity.GetZ(),
-					relativeShadowVelocity.GetX(), relativeShadowVelocity.GetY(),
-					relativeShadowVelocity.GetZ() );
+				if( supportProp )
+				{
+					const Vec3 relativeShadowVelocity =
+						currentWorldVelocity - groundVelocity;
+					const char *groundClass = STRING( ground->v.classname );
+					ALERT(
+						at_console,
+						"[Jolt player] Support: player=%d ground=%d class='%s' mass=%.1f rideable=%d onground=%d touched=%d controller=%d pmove-v=(%.1f %.1f %.1f) ground-v=(%.1f %.1f %.1f) shadow-world-v=(%.1f %.1f %.1f) shadow-relative-v=(%.1f %.1f %.1f).\\n",
+						collider.entityIndex, ENTINDEX( ground ),
+						groundClass ? groundClass : "unknown",
+						supportMass, rideableSupport ? 1 : 0,
+						( player->v.flags & FL_ONGROUND ) ? 1 : 0,
+						collider.touchedPhysics ? 1 : 0,
+						collider.controllerEnabled ? 1 : 0,
+						player->v.velocity[0], player->v.velocity[1], player->v.velocity[2],
+						groundVelocity.GetX(), groundVelocity.GetY(), groundVelocity.GetZ(),
+						currentWorldVelocity.GetX(), currentWorldVelocity.GetY(), currentWorldVelocity.GetZ(),
+						relativeShadowVelocity.GetX(), relativeShadowVelocity.GetY(),
+						relativeShadowVelocity.GetZ() );
+				}
 				collider.nextPushDebugTime = gpGlobals->time + 0.5f;
 			}
 
@@ -8297,8 +8298,7 @@ namespace
 			// Report target lag, solver contacts and commanded body velocity
 			// while a prop is held. This is the telemetry needed to diagnose
 			// wall tunnelling, runaway angular correction and release snaps.
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
-				gpGlobals && gpGlobals->time >= grab.nextDebugTime )
+			if( gpGlobals && gpGlobals->time >= grab.nextDebugTime )
 			{
 				const Vec3 grabPositionError =
 					grab.targetPosition - currentOrigin;
@@ -9329,7 +9329,7 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 
 	ALERT(
 		at_console,
-		"[Jolt physbox] Player grabbed entity %d (%.1f kg). M1 throws; M2 or E drops.\n",
+		"[Jolt physbox] Player grabbed entity %d (%.1f kg). Grab telemetry is active; M1 throws, M2 or E drops.\n",
 		prop.entityIndex, prop.GetMass()
 	);
 	return TRUE;
@@ -9396,7 +9396,6 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 
-				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
 				{
 					const RVec3 releasePosition = bodyInterface.GetPosition( bodyID );
 					ALERT(
