@@ -1,7 +1,7 @@
 diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/ContactListener.h
 --- a/Jolt/Physics/Collision/ContactListener.h
 +++ b/Jolt/Physics/Collision/ContactListener.h
-@@ -9,14 +9,35 @@
+@@ -9,14 +9,37 @@
  
  JPH_NAMESPACE_BEGIN
  
@@ -47,7 +47,7 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
  {
  public:
  	/// Swaps shape 1 and 2
-@@ -43,13 +64,14 @@
+@@ -43,13 +66,14 @@
  	float					mCombinedFriction;					///< Combined friction for the body pair (see: PhysicsSystem::SetCombineFriction)
  	float					mCombinedRestitution;				///< Combined restitution for the body pair (see: PhysicsSystem::SetCombineRestitution)
  	float					mInvMassScale1 = 1.0f;				///< Scale factor for the inverse mass of body 1 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
@@ -69,7 +69,7 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
  
  /// Return value for the OnContactValidate callback. Determines if the contact is being processed or not.
  /// Results are ordered so that the strongest accept has the lowest number and the strongest reject the highest number (which allows for easy combining of results)
-@@ -117,15 +139,26 @@
+@@ -117,15 +141,26 @@
  	///
  	/// If the structure of the shape of a body changes between simulation steps (e.g. by adding/removing a child shape of a compound shape),
  	/// it is possible that the same sub shape ID used to identify the removed child shape is now reused for a different child shape. The physics
@@ -278,7 +278,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  #ifdef JPH_TRACK_SIMULATION_STATS
  	// Track new contact constraints
-@@ -1869,19 +1876,69 @@
+@@ -1869,19 +1876,76 @@
  			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
  			PrefetchL1(next_constraint);
  		}
