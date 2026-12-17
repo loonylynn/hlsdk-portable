@@ -12,12 +12,8 @@
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Vec3.h>
 #include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
-
-namespace JPH
-{
-class BodyInterface;
-}
 
 namespace JoltPhysicsBackend
 {
