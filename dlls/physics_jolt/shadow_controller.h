@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Vec3.h>
@@ -35,7 +37,7 @@ namespace JoltPhysicsBackend
 	 * Returns false for a non-positive step or non-finite result and leaves the
 	 * supplied velocities untouched in that case.
 	 */
-	bool ComputeShadowControl(
+	XASH_JPHYS_MODULE_EXPORT bool ComputeShadowControl(
 		JPH::Vec3Arg currentPosition,
 		JPH::QuatArg currentRotation,
 		JPH::Vec3Arg targetPosition,
