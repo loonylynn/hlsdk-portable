@@ -1212,9 +1212,9 @@ namespace
 				std::isfinite( impulses.mFrictionEnergyAbsorbed )
 				? (std::max)( 0.0f, impulses.mFrictionEnergyAbsorbed ) : 0.0f;
 
-			// Jolt reports one measured friction-work value for the complete
-			// manifold. Preserve that total while attributing it to contact
-			// samples in proportion to their solved normal-load shares.
+			// Jolt applies its linear friction constraints at the averaged
+			// manifold friction center. Publish one snapshot there with the
+			// aggregate solved normal load and measured manifold friction work.
 			float totalNormalImpulse = 0.0f;
 			for( uint32_t i = 0; i < contactCount; ++i )
 			{
@@ -1223,30 +1223,18 @@ namespace
 				totalNormalImpulse += impulse;
 			}
 
-			for( uint32_t i = 0; i < contactCount; ++i )
-			{
-				const RVec3 point = impulses.mContactPoints[i];
-				const float normalImpulse = std::isfinite( impulses.mNormalImpulses[i] )
-					? (std::max)( 0.0f, impulses.mNormalImpulses[i] ) : 0.0f;
-				const float normalForce = normalImpulse * inverseStep;
-				const float energyShare = totalNormalImpulse > 1.0e-6f
-					? normalImpulse / totalNormalImpulse
-					: 1.0f / static_cast<float>( contactCount );
-				const float absorbedEnergy = manifoldFrictionEnergy * energyShare;
-				if( !std::isfinite( normalForce ) ||
-					!std::isfinite( absorbedEnergy ) )
-					continue;
+			const float normalForce = totalNormalImpulse * inverseStep;
+			if( !std::isfinite( normalForce ) ||
+				!std::isfinite( manifoldFrictionEnergy ) ||
+				!m_frictionSnapshots )
+				return;
 
-				if( !m_frictionSnapshots )
-					continue;
-
-				m_frictionSnapshots->Record(
-					body1.GetID(), body2.GetID(), point, unitNormal,
-					normalForce, absorbedEnergy, friction, body2Mass );
-				m_frictionSnapshots->Record(
-					body2.GetID(), body1.GetID(), point, -unitNormal,
-					normalForce, absorbedEnergy, friction, body1Mass );
-			}
+			m_frictionSnapshots->Record(
+				body1.GetID(), body2.GetID(), impulses.mFrictionCenter, unitNormal,
+				normalForce, manifoldFrictionEnergy, friction, body2Mass );
+			m_frictionSnapshots->Record(
+				body2.GetID(), body1.GetID(), impulses.mFrictionCenter, -unitNormal,
+				normalForce, manifoldFrictionEnergy, friction, body1Mass );
 		}
 
 		void QueueSingleGrabContact( const Body &heldBody, const Body &otherBody,
