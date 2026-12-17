@@ -41,7 +41,7 @@ PhysicsObject *PhysicsEnvironment::RegisterObject(
 	const float gravityFactor = bodyInterface.GetGravityFactor( bodyID );
 	std::unique_ptr<PhysicsObject> object(
 		new( std::nothrow ) PhysicsObject(
-			bodyID, collisionShape, entityIndex, entitySerial, mass, motionEnabled,
+			this, bodyID, collisionShape, entityIndex, entitySerial, mass, motionEnabled,
 			collisionLayer, motionType, gravityFactor ) );
 	if( !object )
 		return nullptr;
@@ -74,6 +74,42 @@ PhysicsObject *PhysicsEnvironment::FindObjectByEntity(
 			object->GetEntitySerial() == entitySerial )
 			return object.get();
 	return nullptr;
+}
+
+void PhysicsEnvironment::BeginContactStep()
+{
+	m_frictionSnapshots.BeginStep();
+}
+
+void PhysicsEnvironment::PublishContactStep()
+{
+	m_frictionSnapshots.PublishStep();
+}
+
+void PhysicsEnvironment::RecordFrictionContact(
+	const JPH::BodyID &body,
+	const JPH::BodyID &otherBody,
+	JPH::RVec3Arg contactPoint,
+	JPH::Vec3Arg surfaceNormal,
+	float normalForce,
+	float energyAbsorbed,
+	float frictionCoefficient,
+	float otherMass )
+{
+	m_frictionSnapshots.Record(
+		body, otherBody, contactPoint, surfaceNormal,
+		normalForce, energyAbsorbed, frictionCoefficient, otherMass );
+}
+
+FrictionSnapshot PhysicsEnvironment::GetFrictionSnapshot(
+	const JPH::BodyID &body ) const
+{
+	return m_frictionSnapshots.GetForBody( body );
+}
+
+void PhysicsEnvironment::InvalidateFrictionContacts( const JPH::BodyID &body )
+{
+	m_frictionSnapshots.InvalidateBody( body );
 }
 
 bool PhysicsEnvironment::OwnsObject( const PhysicsObject *object ) const
