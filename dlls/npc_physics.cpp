@@ -3809,7 +3809,9 @@ namespace
 			? &g_dynamicProps[propIndex] : NULL;
 		const bool hasRideableDynamicGround = rideableProp &&
 			std::isfinite( rideableProp->mass ) &&
-			rideableProp->mass > NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS;
+			rideableProp->mass > NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS &&
+			!rideableProp->bodyID.IsInvalid() &&
+			bodyInterface.IsAdded( rideableProp->bodyID );
 		if( hasRideableDynamicGround )
 		{
 			const NPCPhysicsDynamicProp &prop = *rideableProp;
