@@ -99,7 +99,7 @@ bool PhysicsObject::IsCollisionEnabled() const
 
 bool PhysicsObject::IsGravityEnabled() const
 {
-	return m_gravityFactor != 0.0f;
+	return m_gravityEnabled;
 }
 
 bool PhysicsObject::IsMotionEnabled() const
@@ -133,6 +133,7 @@ bool PhysicsObject::EnableGravity(
 	if( !IsAdded( bodyInterface ) )
 		return false;
 	bodyInterface.SetGravityFactor( m_bodyID, enabled ? m_gravityFactor : 0.0f );
+	m_gravityEnabled = enabled;
 	return true;
 }
 
