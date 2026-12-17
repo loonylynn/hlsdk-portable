@@ -13,6 +13,7 @@
 #include "xash_jphys.h"
 #include "xash_jphys_builder.h"
 #include "physics_jolt/shadow_controller.h"
+#include "physics_jolt/contact_snapshot.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -784,18 +785,6 @@ namespace
 		}
 	};
 
-	struct NPCPhysicsPendingGrabContact
-	{
-		BodyID heldBodyID;
-		BodyID otherBodyID;
-		Vec3 intoContactNormal;
-		float otherMass;
-		NPCPhysicsPendingGrabContact()
-			: heldBodyID(), otherBodyID(),
-			  intoContactNormal( 0.0f, 0.0f, 0.0f ),
-			  otherMass( FLT_MAX ) {}
-	};
-
 	struct NPCPhysicsPendingMovableImpact
 	{
 		int entityIndex;
@@ -1067,25 +1056,18 @@ namespace
 
 		void BeginGrabContactStep()
 		{
-			std::lock_guard<std::mutex> lock( m_mutex );
-			m_pendingGrabContacts.clear();
+			m_grabContactSnapshots.BeginStep();
 		}
 
 		void PublishGrabContactStep()
 		{
-			std::lock_guard<std::mutex> lock( m_mutex );
-			m_publishedGrabContacts.swap( m_pendingGrabContacts );
-			m_pendingGrabContacts.clear();
+			m_grabContactSnapshots.PublishStep();
 		}
 
-		std::vector<NPCPhysicsPendingGrabContact> GetGrabContacts( const BodyID &heldBodyID )
+		std::vector<JoltPhysicsBackend::ContactSnapshot> GetGrabContacts(
+			const BodyID &heldBodyID ) const
 		{
-			std::vector<NPCPhysicsPendingGrabContact> result;
-			std::lock_guard<std::mutex> lock( m_mutex );
-			for( size_t i = 0; i < m_publishedGrabContacts.size(); ++i )
-				if( m_publishedGrabContacts[i].heldBodyID == heldBodyID )
-					result.push_back( m_publishedGrabContacts[i] );
-			return result;
+			return m_grabContactSnapshots.GetForBody( heldBodyID );
 		}
 
 		std::vector<NPCPhysicsPendingMovableImpact> DrainMovableImpacts()
@@ -1144,8 +1126,7 @@ namespace
 			m_contactDiagnostics.clear();
 			m_activeContactDiagnostics.clear();
 			m_playerControllerContacts.clear();
-			m_pendingGrabContacts.clear();
-			m_publishedGrabContacts.clear();
+			m_grabContactSnapshots.Clear();
 			m_movableImpacts.clear();
 		}
 
@@ -1161,22 +1142,17 @@ namespace
 			if( !std::isfinite( normalLength ) || normalLength <= 0.0001f )
 				return;
 
-			NPCPhysicsPendingGrabContact contact;
-			contact.heldBodyID = heldBody.GetID();
-			contact.otherBodyID = otherBody.GetID();
-			contact.intoContactNormal = intoContactNormal / normalLength;
+			float otherMass = FLT_MAX;
 			if( otherBody.GetMotionType() == EMotionType::Dynamic )
 			{
 				const MotionProperties *motion = otherBody.GetMotionProperties();
 				const float inverseMass = motion ? motion->GetInverseMass() : 0.0f;
 				if( std::isfinite( inverseMass ) && inverseMass > 0.0f )
-					contact.otherMass = 1.0f / inverseMass;
+					otherMass = 1.0f / inverseMass;
 			}
-			if( !std::isfinite( contact.otherMass ) || contact.otherMass <= 0.0f )
-				contact.otherMass = FLT_MAX;
-			std::lock_guard<std::mutex> lock( m_mutex );
-			if( m_pendingGrabContacts.size() < RAGDOLL_MAX_CONTACT_CONSTRAINTS )
-				m_pendingGrabContacts.push_back( contact );
+			m_grabContactSnapshots.Record(
+				heldBody.GetID(), otherBody.GetID(),
+				intoContactNormal / normalLength, otherMass );
 		}
 
 		void QueueGrabContacts( const Body &body1, const Body &body2,
@@ -1592,8 +1568,8 @@ namespace
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_contactDiagnostics;
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_activeContactDiagnostics;
 		std::vector<NPCPhysicsPendingPlayerControllerContact> m_playerControllerContacts;
-		std::vector<NPCPhysicsPendingGrabContact> m_pendingGrabContacts;
-		std::vector<NPCPhysicsPendingGrabContact> m_publishedGrabContacts;
+		JoltPhysicsBackend::ContactSnapshotCache m_grabContactSnapshots;
+
 		std::vector<NPCPhysicsPendingMovableImpact> m_movableImpacts;
 	};
 
@@ -7733,19 +7709,19 @@ namespace
 			!g_npcPhysics.system->GetBodyInterface().IsAdded( prop.bodyID ) )
 			return false;
 
-		const std::vector<NPCPhysicsPendingGrabContact> contacts =
+		const std::vector<JoltPhysicsBackend::ContactSnapshot> contacts =
 			g_npcPhysics.contactListener.GetGrabContacts( prop.bodyID );
 		bool touchingHeavyObject = false;
 		heavyContactNormals.reserve( 8 );
 		for( size_t i = 0; i < contacts.size(); ++i )
 		{
-			const NPCPhysicsPendingGrabContact &contact = contacts[i];
+			const JoltPhysicsBackend::ContactSnapshot &contact = contacts[i];
 			if( contact.otherBodyID.IsInvalid() ||
 				!g_npcPhysics.system->GetBodyInterface().IsAdded( contact.otherBodyID ) ||
 				contact.otherMass <= loadWeight )
 				continue;
 			touchingHeavyObject = true;
-			Vec3 normal = contact.intoContactNormal;
+			Vec3 normal = contact.normal;
 			const float normalLength = normal.Length();
 			if( !std::isfinite( normalLength ) || normalLength <= 0.0001f )
 				continue;
