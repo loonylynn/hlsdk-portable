@@ -14,6 +14,7 @@
 #include "xash_jphys_builder.h"
 #include "physics_jolt/shadow_controller.h"
 #include "physics_jolt/contact_snapshot.h"
+#include "physics_jolt/friction_snapshot.h"
 #include "physics_jolt/player_controller.h"
 #include "physics_jolt/player_support.h"
 #include "physics_jolt/physics_environment.h"
@@ -1068,6 +1069,7 @@ namespace
 			const SubShapeIDPair &,
 			const ContactImpulses &impulses ) override
 		{
+			QueueFrictionContacts( body1, body2, impulses );
 			QueuePlayerControllerSolvedContact( body1, body2, impulses );
 		}
 
@@ -1087,11 +1089,19 @@ namespace
 		void BeginGrabContactStep()
 		{
 			m_grabContactSnapshots.BeginStep();
+			m_frictionContactSnapshots.BeginStep();
 		}
 
 		void PublishGrabContactStep()
 		{
 			m_grabContactSnapshots.PublishStep();
+			m_frictionContactSnapshots.PublishStep();
+		}
+
+		JoltPhysicsBackend::FrictionSnapshot GetFrictionSnapshot(
+			const BodyID &bodyID ) const
+		{
+			return m_frictionContactSnapshots.GetForBody( bodyID );
 		}
 
 		std::vector<JoltPhysicsBackend::ContactSnapshot> GetGrabContacts(
@@ -1157,10 +1167,76 @@ namespace
 			m_activeContactDiagnostics.clear();
 			m_playerControllerContacts.clear();
 			m_grabContactSnapshots.Clear();
+			m_frictionContactSnapshots.Clear();
 			m_movableImpacts.clear();
 		}
 
 	private:
+		static float GetContactBodyMass( const Body &body )
+		{
+			if( body.GetMotionType() != EMotionType::Dynamic )
+				return FLT_MAX;
+			const MotionProperties *motion = body.GetMotionProperties();
+			const float inverseMass = motion ? motion->GetInverseMass() : 0.0f;
+			return std::isfinite( inverseMass ) && inverseMass > 0.0f
+				? 1.0f / inverseMass : FLT_MAX;
+		}
+
+		void QueueFrictionContacts(
+			const Body &body1,
+			const Body &body2,
+			const ContactImpulses &impulses )
+		{
+			const uint32_t contactCount = (std::min)(
+				impulses.mNumContactPoints,
+				static_cast<uint32_t>( ContactImpulses::cMaxContactPoints ) );
+			if( contactCount == 0 )
+				return;
+
+			const Vec3 normal = impulses.mWorldSpaceNormal;
+			const float normalLengthSquared = normal.LengthSq();
+			if( !std::isfinite( normalLengthSquared ) ||
+				normalLengthSquared <= 1.0e-8f )
+				return;
+
+			const Vec3 unitNormal = normal / std::sqrt( normalLengthSquared );
+			const Vec3 frictionImpulse =
+				impulses.mWorldSpaceTangent1 * impulses.mFrictionImpulse1 +
+				impulses.mWorldSpaceTangent2 * impulses.mFrictionImpulse2;
+			const float friction = std::isfinite( impulses.mFrictionCoefficient )
+				? (std::max)( 0.0f, impulses.mFrictionCoefficient ) : 0.0f;
+			const float body1Mass = GetContactBodyMass( body1 );
+			const float body2Mass = GetContactBodyMass( body2 );
+			const float inverseStep = 1.0f / RAGDOLL_FIXED_STEP;
+
+			for( uint32_t i = 0; i < contactCount; ++i )
+			{
+				const RVec3 point = impulses.mContactPoints[i];
+				const float normalImpulse = std::isfinite( impulses.mNormalImpulses[i] )
+					? (std::max)( 0.0f, impulses.mNormalImpulses[i] ) : 0.0f;
+				const float normalForce = normalImpulse * inverseStep;
+
+				// Jolt reports the two tangential friction impulses once per
+				// manifold. Estimate the dissipated work from post-solver point
+				// velocity and divide it over the manifold's contact points.
+				const Vec3 relativeVelocity =
+					body2.GetPointVelocity( point ) - body1.GetPointVelocity( point );
+				const float absorbedEnergy = std::fabs(
+					frictionImpulse.Dot( relativeVelocity ) ) /
+					static_cast<float>( contactCount );
+				if( !std::isfinite( normalForce ) ||
+					!std::isfinite( absorbedEnergy ) )
+					continue;
+
+				m_frictionContactSnapshots.Record(
+					body1.GetID(), body2.GetID(), point, unitNormal,
+					normalForce, absorbedEnergy, friction, body2Mass );
+				m_frictionContactSnapshots.Record(
+					body2.GetID(), body1.GetID(), point, -unitNormal,
+					normalForce, absorbedEnergy, friction, body1Mass );
+			}
+		}
+
 		void QueueSingleGrabContact( const Body &heldBody, const Body &otherBody,
 			const Vec3 &intoContactNormal )
 		{
@@ -1599,6 +1675,7 @@ namespace
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_activeContactDiagnostics;
 		std::vector<NPCPhysicsPendingPlayerControllerContact> m_playerControllerContacts;
 		JoltPhysicsBackend::ContactSnapshotCache m_grabContactSnapshots;
+		JoltPhysicsBackend::FrictionSnapshotCache m_frictionContactSnapshots;
 
 		std::vector<NPCPhysicsPendingMovableImpact> m_movableImpacts;
 	};
