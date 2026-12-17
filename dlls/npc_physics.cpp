@@ -154,6 +154,8 @@ namespace
 	public:
 		bool ShouldCollide( ObjectLayer layer ) const override
 		{
+			if( layer == JoltPhysicsBackend::DISABLED_OBJECT_LAYER )
+				return false;
 			return layer == WORLD_STATIC_OBJECT_LAYER ||
 				layer == BRUSH_KINEMATIC_OBJECT_LAYER ||
 				layer == PUSHABLE_KINEMATIC_OBJECT_LAYER ||
@@ -241,6 +243,10 @@ namespace
 	public:
 		bool ShouldCollide( ObjectLayer layer1, ObjectLayer layer2 ) const override
 		{
+			if( layer1 == JoltPhysicsBackend::DISABLED_OBJECT_LAYER ||
+				layer2 == JoltPhysicsBackend::DISABLED_OBJECT_LAYER )
+				return false;
+
 			// World and inline brush models are triangle meshes. Keep
 			// kinematic-proxy pairs filtered out, but let physics-owned
 			// convex bodies (ragdolls and dynamic props) collide with the
@@ -3274,6 +3280,7 @@ namespace
 	{
 		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
 			!prop.IsAlive() || prop.GetBodyID().IsInvalid() ||
+			!prop.physicsObject || !prop.physicsObject->IsCollisionEnabled() ||
 			!start || !mins || !maxs || !end )
 			return false;
 
@@ -3829,6 +3836,8 @@ namespace
 		const NPCPhysicsDynamicProp *rideableProp = propIndex >= 0
 			? &g_dynamicProps[propIndex] : NULL;
 		const bool hasRideableDynamicGround = rideableProp &&
+			rideableProp->physicsObject &&
+			rideableProp->physicsObject->IsCollisionEnabled() &&
 			JoltPhysicsBackend::IsRideablePlayerSupport(
 				rideableProp->GetMass(), NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
 			!rideableProp->GetBodyID().IsInvalid() &&
@@ -3922,7 +3931,8 @@ namespace
 			return;
 
 		const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-		if( !JoltPhysicsBackend::IsRideablePlayerSupport(
+		if( !prop.physicsObject || !prop.physicsObject->IsCollisionEnabled() ||
+			!JoltPhysicsBackend::IsRideablePlayerSupport(
 				prop.GetMass(), NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) ||
 			prop.GetBodyID().IsInvalid() || !bodyInterface.IsAdded( prop.GetBodyID() ) )
 			return;
