@@ -130,6 +130,7 @@ private:
 	JPH::ObjectLayer m_collisionLayer;
 	JPH::EMotionType m_originalMotionType;
 	float m_gravityFactor;
+	bool m_gravityEnabled;
 	bool m_alive;
 	bool m_deleteQueued;
 };
