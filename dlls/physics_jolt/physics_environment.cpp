@@ -33,9 +33,13 @@ PhysicsObject *PhysicsEnvironment::RegisterObject(
 	if( !bodyInterface.IsAdded( bodyID ) || FindObject( bodyID ) )
 		return nullptr;
 
+	const JPH::ObjectLayer collisionLayer = bodyInterface.GetObjectLayer( bodyID );
+	const JPH::EMotionType motionType = bodyInterface.GetMotionType( bodyID );
+	const float gravityFactor = bodyInterface.GetGravityFactor( bodyID );
 	std::unique_ptr<PhysicsObject> object(
 		new( std::nothrow ) PhysicsObject(
-			bodyID, collisionShape, entityIndex, entitySerial, mass, motionEnabled ) );
+			bodyID, collisionShape, entityIndex, entitySerial, mass, motionEnabled,
+			collisionLayer, motionType, gravityFactor ) );
 	if( !object )
 		return nullptr;
 
@@ -110,7 +114,7 @@ void PhysicsEnvironment::DestroyImmediately( PhysicsObject *object )
 	}
 
 	object->MarkDestroyed();
-	for( size_t i = 0; i < m_objects.size(); ++i )
+	for( std::size_t i = 0; i < m_objects.size(); ++i )
 	{
 		if( m_objects[i].get() == object )
 		{
@@ -160,7 +164,7 @@ size_t PhysicsEnvironment::GetObjectCount() const
 	return m_objects.size();
 }
 
-PhysicsObject *PhysicsEnvironment::GetObject( size_t index ) const
+PhysicsObject *PhysicsEnvironment::GetObject( std::size_t index ) const
 {
 	return index < m_objects.size() ? m_objects[index].get() : nullptr;
 }
