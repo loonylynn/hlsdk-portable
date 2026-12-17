@@ -41,6 +41,15 @@ public:
 		JPH::BodyInterface &bodyInterface,
 		JPH::RVec3 &position,
 		JPH::Quat &rotation ) const;
+	bool GetCenterOfMassPosition(
+		JPH::BodyInterface &bodyInterface,
+		JPH::RVec3 &position ) const;
+	bool GetRotation(
+		JPH::BodyInterface &bodyInterface,
+		JPH::Quat &rotation ) const;
+	bool IsActive( JPH::BodyInterface &bodyInterface ) const;
+	bool Activate( JPH::BodyInterface &bodyInterface );
+	bool Deactivate( JPH::BodyInterface &bodyInterface );
 	bool SetPositionAndRotation(
 		JPH::BodyInterface &bodyInterface,
 		JPH::RVec3Arg position,
@@ -67,7 +76,8 @@ public:
 	bool AddImpulse(
 		JPH::BodyInterface &bodyInterface,
 		JPH::Vec3Arg impulse,
-		JPH::RVec3Arg worldPoint );
+		JPH::RVec3Arg worldPoint,
+		bool activate = true );
 
 private:
 	friend class PhysicsEnvironment;
