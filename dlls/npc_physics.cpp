@@ -7048,12 +7048,45 @@ namespace
 				continue;
 			}
 
+			// Source's CBasePlayer::UpdateVPhysicsPosition only supplies a
+			// moving ground to CPlayerController when it is rideable (more than
+			// twice the player's mass). VPhysicsShadowUpdate then tightens its
+			// error thresholds, but does not feed shadow lateral velocity back
+			// into PMove while the player is carried by that support.
+			bool rideableDynamicGround = false;
+			edict_t *groundEntity = player->v.groundentity;
+			if( groundEntity && !groundEntity->free )
+			{
+				const int groundPropIndex = NPCPhysics_FindDynamicProp( groundEntity );
+				if( groundPropIndex >= 0 )
+				{
+					const NPCPhysicsDynamicProp &groundProp =
+						g_dynamicProps[groundPropIndex];
+					rideableDynamicGround =
+						groundProp.physicsObject &&
+						groundProp.physicsObject->IsCollisionEnabled() &&
+						JoltPhysicsBackend::IsRideablePlayerSupport(
+							groundProp.GetMass(), NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
+						!groundProp.GetBodyID().IsInvalid() &&
+						bodyInterface.IsAdded( groundProp.GetBodyID() );
+				}
+			}
+
+			float positionErrorLimitSquared = maxPositionErrorSquared;
+			float velocityErrorLimitSquared = maxVelocityErrorSquared;
+			if( rideableDynamicGround )
+			{
+				positionErrorLimitSquared *= 0.25f;
+				velocityErrorLimitSquared *= 0.25f;
+			}
+
 			const bool substantialDifference =
-				positionErrorSquared >= maxPositionErrorSquared ||
-				velocityErrorSquared >= maxVelocityErrorSquared;
+				positionErrorSquared >= positionErrorLimitSquared ||
+				velocityErrorSquared >= velocityErrorLimitSquared;
 			if( substantialDifference )
 			{
-				if( velocityErrorSquared >= maxVelocityErrorSquared )
+				if( velocityErrorSquared >= velocityErrorLimitSquared &&
+					!rideableDynamicGround )
 				{
 					// Source applies only the shadow's lateral component. Preserve
 					// PMove's acceleration/braking along the player's current
@@ -8199,14 +8232,20 @@ namespace
 					linearVelocity, worldAngularVelocity ) )
 				continue;
 
-			// PhysComputeSlideDirection projects the held body's velocity away
-			// from each static/heavier contact. Source leaves angular velocity
-			// unchanged in this pass.
+			// Match Source's PhysComputeSlideDirection exactly for the
+			// heavy-contact set: remove linear velocity into the contact plane,
+			// and retain only the angular component along its normal. The latter
+			// is important for preventing a held prop from accumulating rotation
+			// while its collision hull is pressed against a wall or corner.
 			for( size_t n = 0; n < heavyContactNormals.size(); ++n )
 			{
-				const float intoContact = linearVelocity.Dot( heavyContactNormals[n] );
+				const Vec3 &normal = heavyContactNormals[n];
+				const float intoContact = linearVelocity.Dot( normal );
 				if( intoContact > 0.0f )
-					linearVelocity -= heavyContactNormals[n] * intoContact;
+					linearVelocity -= normal * intoContact;
+
+				worldAngularVelocity =
+					normal * worldAngularVelocity.Dot( normal );
 			}
 
 			bodyInterface.SetLinearAndAngularVelocity(
@@ -9248,6 +9287,12 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 		const int entityIndex = g_playerGrabs[i].propEntityIndex;
 		const BodyID bodyID = g_playerGrabs[i].bodyID;
 		NPCPhysicsPlayerGrab &grab = g_playerGrabs[i];
+		// Source checks for a live contact after restoring the held object's
+		// normal mass/damping. Jolt's immutable contact cache contains the
+		// contacts from the last completed solver step.
+		const bool releaseWhileInContact =
+			!bodyID.IsInvalid() &&
+			!g_npcPhysics.contactListener.GetGrabContacts( bodyID ).empty();
 		NPCPhysics_RestorePlayerGrabPhysics( grab );
 		const int propIndex = NPCPhysics_FindDynamicPropByIndex( entityIndex );
 		if( g_npcPhysics.initialized && g_npcPhysics.system &&
@@ -9265,14 +9310,25 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 				if( !std::isfinite( angular.LengthSq() ) )
 					angular = Vec3::sZero();
 
-				// HL1's normal player-pickup detach preserves motion and clamps
-				// it to hl2_normspeed * 1.5 and 2 * 360 degrees/second.
-				const float linearSpeed = linear.Length();
-				const float angularSpeed = angular.Length();
-				if( std::isfinite( linearSpeed ) && linearSpeed > 285.0f )
-					linear *= 285.0f / linearSpeed;
-				if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
-					angular *= 12.5663706f / angularSpeed;
+				// Source's PhysForceClearVelocity is used when the object is
+				// released in contact: clear its velocity rather than allowing
+				// stored controller/contact energy to launch it out of a wall.
+				// Otherwise preserve the motion and apply HL1's normal detach
+				// limits (285 units/s and 2 * 360 degrees/second).
+				if( releaseWhileInContact )
+				{
+					linear = Vec3::sZero();
+					angular = Vec3::sZero();
+				}
+				else
+				{
+					const float linearSpeed = linear.Length();
+					const float angularSpeed = angular.Length();
+					if( std::isfinite( linearSpeed ) && linearSpeed > 285.0f )
+						linear *= 285.0f / linearSpeed;
+					if( std::isfinite( angularSpeed ) && angularSpeed > 12.5663706f )
+						angular *= 12.5663706f / angularSpeed;
+				}
 
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 
