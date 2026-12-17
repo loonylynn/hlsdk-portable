@@ -8214,12 +8214,20 @@ namespace
 			// player's hull. HL1 projects this vector onto the view ray, which
 			// can underestimate clearance for wide props carried obliquely.
 			const float propRadius = radial.Length();
-			if( !std::isfinite( propRadius ) )
-				return;
 			const float playerRadius = sqrtf(
 				player->v.maxs[0] * player->v.maxs[0] +
 				player->v.maxs[1] * player->v.maxs[1] );
 			const float radius = playerRadius + propRadius;
+			if( !std::isfinite( propRadius ) ||
+				!std::isfinite( playerRadius ) ||
+				!std::isfinite( radius ) || radius <= 0.0f )
+			{
+				// A malformed shape or player hull must release only this grab,
+				// not abort the update loop for every other player.
+				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
+				continue;
+			}
 
 			// Match CGrabController::UpdateObject: only a brush/world ray
 			// shortens the carry distance. The held prop remains dynamic; its
