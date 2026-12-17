@@ -335,7 +335,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +			if (constraint.mReportContactSolved)
 +			{
 +				const float jv_after = constraint.mFrictionConstraint1.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
-+				constraint.mFrictionWork -= constraint.mFrictionConstraint1.GetTotalLambda() * 0.5f * (jv_before + jv_after);
++				constraint.mFrictionWork += constraint.mFrictionConstraint1.GetTotalLambda() * 0.5f * (jv_before + jv_after);
 +			}
 +		}
 +	}
@@ -348,7 +348,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +			if (constraint.mReportContactSolved)
 +			{
 +				const float jv_after = constraint.mFrictionConstraint2.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t2);
-+				constraint.mFrictionWork -= constraint.mFrictionConstraint2.GetTotalLambda() * 0.5f * (jv_before + jv_after);
++				constraint.mFrictionWork += constraint.mFrictionConstraint2.GetTotalLambda() * 0.5f * (jv_before + jv_after);
 +			}
 +		}
 +	}
@@ -361,7 +361,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +			if (constraint.mReportContactSolved)
 +			{
 +				const float jv_after = constraint.mAngularFrictionConstraint.GetRelativeVelocity(angular_velocity1, angular_velocity2, ws_normal);
-+				constraint.mFrictionWork -= constraint.mAngularFrictionConstraint.GetTotalLambda() * 0.5f * (jv_before + jv_after);
++				constraint.mFrictionWork += constraint.mAngularFrictionConstraint.GetTotalLambda() * 0.5f * (jv_before + jv_after);
 +			}
 +		}
 +	}
@@ -393,7 +393,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +			if (constraint.mReportContactSolved)
 +			{
 +				const float jv1_after = constraint.mFrictionConstraint1.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
-+				constraint.mFrictionWork -= (lambda1 - lambda1_before) * 0.5f * (jv1_before + jv1_after);
++				constraint.mFrictionWork += (lambda1 - lambda1_before) * 0.5f * (jv1_before + jv1_after);
 +			}
 +		}
 +
@@ -405,7 +405,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +			if (constraint.mReportContactSolved)
 +			{
 +				const float jv2_after = constraint.mFrictionConstraint2.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t2);
-+				constraint.mFrictionWork -= (lambda2 - lambda2_before) * 0.5f * (jv2_before + jv2_after);
++				constraint.mFrictionWork += (lambda2 - lambda2_before) * 0.5f * (jv2_before + jv2_after);
 +			}
 +		}
 +	}
@@ -422,7 +422,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +			if (constraint.mReportContactSolved)
 +			{
 +				const float jv_after = constraint.mAngularFrictionConstraint.GetRelativeVelocity(angular_velocity1, angular_velocity2, ws_normal);
-+				constraint.mFrictionWork -= (constraint.mAngularFrictionConstraint.GetTotalLambda() - lambda_before) * 0.5f * (jv_before + jv_after);
++				constraint.mFrictionWork += (constraint.mAngularFrictionConstraint.GetTotalLambda() - lambda_before) * 0.5f * (jv_before + jv_after);
 +			}
 +		}
 +	}
@@ -721,7 +721,7 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +			if (outImpulses != nullptr)
 +			{
 +				const float friction_jv_after = friction.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, friction_direction);
-+				outImpulses->mFrictionEnergyAbsorbed = max(0.0f, -friction_impulse * 0.5f * (friction_jv_before + friction_jv_after));
++				outImpulses->mFrictionEnergyAbsorbed = max(0.0f, friction_impulse * 0.5f * (friction_jv_before + friction_jv_after));
 +			}
 +		}
 +	}
