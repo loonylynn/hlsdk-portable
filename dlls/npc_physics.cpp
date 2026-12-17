@@ -4323,7 +4323,8 @@ namespace
 			// Expose support/controller state for the physbox ride-height and
 			// lateral-drift path. Keep this always-on but throttled because
 			// UpdatePlayerControllers runs per fixed step.
-			if( gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
+			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+				gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
 				player->v.groundentity && !player->v.groundentity->free )
 			{
 				edict_t *ground = player->v.groundentity;
@@ -8298,7 +8299,8 @@ namespace
 			// Report target lag, solver contacts and commanded body velocity
 			// while a prop is held. This is the telemetry needed to diagnose
 			// wall tunnelling, runaway angular correction and release snaps.
-			if( gpGlobals && gpGlobals->time >= grab.nextDebugTime )
+			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+				gpGlobals && gpGlobals->time >= grab.nextDebugTime )
 			{
 				const Vec3 grabPositionError =
 					grab.targetPosition - currentOrigin;
@@ -9396,6 +9398,7 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 
+				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
 				{
 					const RVec3 releasePosition = bodyInterface.GetPosition( bodyID );
 					ALERT(
