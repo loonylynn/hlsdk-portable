@@ -6857,15 +6857,18 @@ namespace
 
 				const float candidateLimit = getAllowedSpeed( candidate.otherBodyID );
 
-				// Match Source's friction-snapshot calculation: use the shadow
-				// controller velocity before contact solving, then add this
-				// contact's normal impulse converted to a velocity change.
-				// Jolt calls OnContactSolved after applying the solver impulses;
-				// its live body velocity would already contain this delta.
-				// Values use GoldSrc inches; do not divide by the fixed step.
+				// Match Source CPlayerController's friction-snapshot path.
+				// Source's GetNormalForce() returns the solved normal impulse
+				// multiplied by inverse timestep (normal pressure); the player
+				// controller then multiplies that value by inverse mass.
+				// Keep the pre-solver controller impulse separate because Jolt
+				// invokes OnContactSolved after the contact impulse is applied.
 				const float pushSpeed =
 					collider.preContactControllerImpulse.Dot( normal );
-				const float contactVelocity = candidate.normalImpulse * candidate.playerInverseMass;
+				const float normalPressure =
+					candidate.normalImpulse / RAGDOLL_FIXED_STEP;
+				const float contactVelocity =
+					normalPressure * candidate.playerInverseMass;
 				const float pushTotal = pushSpeed + contactVelocity;
 				if( !std::isfinite( pushTotal ) || pushTotal <= candidateLimit )
 					continue;
