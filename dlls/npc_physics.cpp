@@ -1686,7 +1686,6 @@ namespace
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_activeContactDiagnostics;
 		std::vector<NPCPhysicsPendingPlayerControllerContact> m_playerControllerContacts;
 		JoltPhysicsBackend::ContactSnapshotCache m_grabContactSnapshots;
-		JoltPhysicsBackend::FrictionSnapshotCache m_frictionContactSnapshots;
 
 		std::vector<NPCPhysicsPendingMovableImpact> m_movableImpacts;
 	};
