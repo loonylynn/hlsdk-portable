@@ -16,6 +16,7 @@
 #include "physics_jolt/contact_snapshot.h"
 #include "physics_jolt/player_controller.h"
 #include "physics_jolt/player_support.h"
+#include "physics_jolt/physics_environment.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -456,11 +457,7 @@ namespace
 		int entityIndex;
 		int serialNumber;
 		int modelIndex;
-		BodyID bodyID;
-		Ref<Shape> collisionShape;
-		bool addedToPhysicsSystem;
-		bool motionEnabled;
-		float mass;
+		JoltPhysicsBackend::PhysicsObject *physicsObject;
 		float nextPlayerPushDebugTime;
 
 		NPCPhysicsDynamicProp()
@@ -468,12 +465,40 @@ namespace
 			  entityIndex( -1 ),
 			  serialNumber( 0 ),
 			  modelIndex( 0 ),
-			  bodyID(),
-			  addedToPhysicsSystem( false ),
-			  motionEnabled( true ),
-			  mass( 0.0f ),
+			  physicsObject( NULL ),
 			  nextPlayerPushDebugTime( 0.0f )
 		{
+		}
+
+		BodyID GetBodyID() const
+		{
+			return physicsObject ? physicsObject->GetBodyID() : BodyID();
+		}
+
+		const Shape *GetCollisionShape() const
+		{
+			return physicsObject ? physicsObject->GetCollisionShape() : NULL;
+		}
+
+		float GetMass() const
+		{
+			return physicsObject ? physicsObject->GetMass() : 0.0f;
+		}
+
+		bool IsAlive() const
+		{
+			return physicsObject && physicsObject->IsAlive();
+		}
+
+		bool IsMotionEnabled() const
+		{
+			return physicsObject && physicsObject->IsMotionEnabled();
+		}
+
+		void SetMotionEnabled( bool enabled )
+		{
+			if( physicsObject )
+				physicsObject->SetMotionEnabled( enabled );
 		}
 	};
 
@@ -1586,6 +1611,7 @@ namespace
 		RagdollBroadPhaseFilter broadPhaseFilter;
 		NPCPhysicsContactListener contactListener;
 		std::unique_ptr<PhysicsSystem> system;
+		std::unique_ptr<JoltPhysicsBackend::PhysicsEnvironment> environment;
 		JobSystemSingleThreaded jobs;
 		TempAllocatorImpl *tempAllocator;
 		float fixedAccumulator;
@@ -1768,6 +1794,8 @@ namespace
 		g_npcPhysics.system->SetContactListener( &g_npcPhysics.contactListener );
 
 		g_npcPhysics.system->SetGravity( Vec3( 0.0f, 0.0f, -800.0f ) );
+		g_npcPhysics.environment.reset(
+			new JoltPhysicsBackend::PhysicsEnvironment( *g_npcPhysics.system ) );
 		ALERT(
 			at_console,
 			"[NPC physics] Jolt GoldSrc-unit scaling: units/m=%.3f max-penetration-correction=%.2f penetration-slop=%.2f speculative-distance=%.2f baumgarte=%.2f linear-cast-max-penetration=%.2f position-steps=%u constraint-position-steps=%u.\n",
@@ -3063,17 +3091,26 @@ namespace
 
 	static void NPCPhysics_DestroyDynamicProp( NPCPhysicsDynamicProp &prop )
 	{
-		if( !prop.bodyID.IsInvalid() && g_npcPhysics.initialized &&
-			g_npcPhysics.system )
+		if( !prop.physicsObject )
+			return;
+
+		if( g_npcPhysics.environment )
 		{
-			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
-			if( bodyInterface.IsAdded( prop.bodyID ) )
-				bodyInterface.RemoveBody( prop.bodyID );
-			bodyInterface.DestroyBody( prop.bodyID );
+			g_npcPhysics.environment->DestroyObject( prop.physicsObject );
+		}
+		else if( g_npcPhysics.initialized && g_npcPhysics.system )
+		{
+			const BodyID bodyID = prop.GetBodyID();
+			if( !bodyID.IsInvalid() )
+			{
+				BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+				if( bodyInterface.IsAdded( bodyID ) )
+					bodyInterface.RemoveBody( bodyID );
+				bodyInterface.DestroyBody( bodyID );
+			}
 		}
 
-		prop.bodyID = BodyID();
-		prop.addedToPhysicsSystem = false;
+		prop.physicsObject = NULL;
 	}
 
 	static void NPCPhysics_DestroyDynamicProps()
@@ -3131,8 +3168,8 @@ namespace
 			if( prop.entityIndex == entityIndex &&
 				prop.entity == ent &&
 				prop.serialNumber == ent->serialnumber &&
-				prop.addedToPhysicsSystem &&
-				!prop.bodyID.IsInvalid() )
+				prop.IsAlive() &&
+				!prop.GetBodyID().IsInvalid() )
 				return static_cast<int>( i );
 		}
 		return -1;
@@ -3149,8 +3186,8 @@ namespace
 			if( prop.entityIndex == entityIndex &&
 				prop.entity && !prop.entity->free &&
 				prop.entity->serialnumber == prop.serialNumber &&
-				prop.addedToPhysicsSystem &&
-				!prop.bodyID.IsInvalid() )
+				prop.IsAlive() &&
+				!prop.GetBodyID().IsInvalid() )
 				return static_cast<int>( i );
 		}
 		return -1;
@@ -3236,12 +3273,12 @@ namespace
 		NPCPhysicsTraceResult &trace )
 	{
 		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
-			!prop.addedToPhysicsSystem || prop.bodyID.IsInvalid() ||
+			!prop.IsAlive() || prop.GetBodyID().IsInvalid() ||
 			!start || !mins || !maxs || !end )
 			return false;
 
 		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
-		if( !bodyInterface.IsAdded( prop.bodyID ) )
+		if( !bodyInterface.IsAdded( prop.GetBodyID() ) )
 			return false;
 
 		float center[3];
@@ -3276,7 +3313,7 @@ namespace
 			RMat44::sRotationTranslation( Quat::sIdentity(), startCenter );
 		const RMat44 endTransform =
 			RMat44::sRotationTranslation( Quat::sIdentity(), endCenter );
-		const NPCPhysicsSingleBodyFilter bodyFilter( prop.bodyID );
+		const NPCPhysicsSingleBodyFilter bodyFilter( prop.GetBodyID() );
 		const NarrowPhaseQuery &query = g_npcPhysics.system->GetNarrowPhaseQuery();
 
 		// GoldSrc PMove deliberately traces the player hull down to stay
@@ -3799,12 +3836,12 @@ namespace
 		if( hasRideableDynamicGround )
 		{
 			const NPCPhysicsDynamicProp &prop = *rideableProp;
-			if( !prop.bodyID.IsInvalid() && bodyInterface.IsAdded( prop.bodyID ) )
+			if( !prop.GetBodyID().IsInvalid() && bodyInterface.IsAdded( prop.GetBodyID() ) )
 			{
 				RVec3 bodyPosition;
 				Quat bodyRotation;
 				bodyInterface.GetPositionAndRotation(
-					prop.bodyID, bodyPosition, bodyRotation );
+					prop.GetBodyID(), bodyPosition, bodyRotation );
 
 				const Vec3 bodyOrigin(
 					float( bodyPosition.GetX() ),
@@ -3814,7 +3851,7 @@ namespace
 				const bool anchorMatches =
 					playerCollider && playerCollider->isPlayerController &&
 					playerCollider->groundAnchor.Matches(
-						prop.bodyID, ENTINDEX( ground ), ground->serialnumber );
+						prop.GetBodyID(), ENTINDEX( ground ), ground->serialnumber );
 				if( anchorMatches )
 				{
 					worldAnchor = playerCollider->groundAnchor.GetWorldPosition(
@@ -3833,11 +3870,11 @@ namespace
 					worldAnchor = bodyOrigin + bodyRotation * localAnchor;
 					if( playerCollider && playerCollider->isPlayerController )
 						playerCollider->groundAnchor.Capture(
-							prop.bodyID, ENTINDEX( ground ), ground->serialnumber,
+							prop.GetBodyID(), ENTINDEX( ground ), ground->serialnumber,
 							shadowPosition, bodyOrigin, bodyRotation );
 				}
 				groundVelocity = bodyInterface.GetPointVelocity(
-					prop.bodyID,
+					prop.GetBodyID(),
 					RVec3( worldAnchor.GetX(), worldAnchor.GetY(), worldAnchor.GetZ() ) );
 			}
 		}
@@ -3884,20 +3921,20 @@ namespace
 
 		const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
 		if( !JoltPhysicsBackend::IsRideablePlayerSupport(
-				prop.mass, NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) ||
-			prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
+				prop.GetMass(), NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) ||
+			prop.GetBodyID().IsInvalid() || !bodyInterface.IsAdded( prop.GetBodyID() ) )
 			return;
 
 		RVec3 bodyPosition;
 		Quat bodyRotation;
 		bodyInterface.GetPositionAndRotation(
-			prop.bodyID, bodyPosition, bodyRotation );
+			prop.GetBodyID(), bodyPosition, bodyRotation );
 		const Vec3 bodyOrigin(
 			float( bodyPosition.GetX() ),
 			float( bodyPosition.GetY() ),
 			float( bodyPosition.GetZ() ) );
 		collider.groundAnchor.Capture(
-			prop.bodyID, ENTINDEX( ground ), ground->serialnumber,
+			prop.GetBodyID(), ENTINDEX( ground ), ground->serialnumber,
 			shadowPosition, bodyOrigin, bodyRotation );
 	}
 
@@ -7485,14 +7522,14 @@ namespace
 			NPCPhysicsDynamicProp &prop = g_dynamicProps[i];
 			if( !prop.entity || prop.entity->free ||
 				prop.entity->serialnumber != prop.serialNumber ||
-				!prop.addedToPhysicsSystem || prop.bodyID.IsInvalid() ||
-				!bodyInterface.IsAdded( prop.bodyID ) ||
-				!prop.collisionShape.GetPtr() )
+				!prop.IsAlive() || prop.GetBodyID().IsInvalid() ||
+				!bodyInterface.IsAdded( prop.GetBodyID() ) ||
+				!prop.GetCollisionShape() )
 				continue;
 
 			RVec3 bodyPosition;
 			Quat bodyRotation;
-			bodyInterface.GetPositionAndRotation( prop.bodyID, bodyPosition, bodyRotation );
+			bodyInterface.GetPositionAndRotation( prop.GetBodyID(), bodyPosition, bodyRotation );
 
 			/*
 			 * GetPositionAndRotation returns Jolt's shape-origin transform.
@@ -7532,8 +7569,8 @@ namespace
 			prop.entity->v.angles[2] =
 				( std::atan2( sinRoll, cosRoll ) ) * radiansToDegrees;
 
-			const Vec3 linearVelocity = bodyInterface.GetLinearVelocity( prop.bodyID );
-			const Vec3 angularVelocity = bodyInterface.GetAngularVelocity( prop.bodyID );
+			const Vec3 linearVelocity = bodyInterface.GetLinearVelocity( prop.GetBodyID() );
+			const Vec3 angularVelocity = bodyInterface.GetAngularVelocity( prop.GetBodyID() );
 			for( int axis = 0; axis < 3; ++axis )
 			{
 				prop.entity->v.velocity[axis] = linearVelocity[axis];
@@ -7542,8 +7579,8 @@ namespace
 
 			// Shape local bounds are relative to its center of mass. Add the
 			// shape COM offset back to recover model-origin-relative vertices.
-			const AABox localBounds = prop.collisionShape->GetLocalBounds();
-			const Vec3 centerOfMass = prop.collisionShape->GetCenterOfMass();
+			const AABox localBounds = prop.GetCollisionShape()->GetLocalBounds();
+			const Vec3 centerOfMass = prop.GetCollisionShape()->GetCenterOfMass();
 			const Vec3 localMin = localBounds.mMin + centerOfMass;
 			const Vec3 localMax = localBounds.mMax + centerOfMass;
 			const Vec3 worldOrigin( origin[0], origin[1], origin[2] );
@@ -7662,12 +7699,12 @@ namespace
 	{
 		heavyContactNormals.clear();
 		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
-			prop.bodyID.IsInvalid() ||
-			!g_npcPhysics.system->GetBodyInterface().IsAdded( prop.bodyID ) )
+			prop.GetBodyID().IsInvalid() ||
+			!g_npcPhysics.system->GetBodyInterface().IsAdded( prop.GetBodyID() ) )
 			return false;
 
 		const std::vector<JoltPhysicsBackend::ContactSnapshot> contacts =
-			g_npcPhysics.contactListener.GetGrabContacts( prop.bodyID );
+			g_npcPhysics.contactListener.GetGrabContacts( prop.GetBodyID() );
 		bool touchingHeavyObject = false;
 		heavyContactNormals.reserve( 8 );
 		for( size_t i = 0; i < contacts.size(); ++i )
@@ -8128,12 +8165,16 @@ namespace
 			NPCPhysics_UpdatePlayerGrabs( bodyInterface, RAGDOLL_FIXED_STEP );
 
 			g_npcPhysics.contactListener.BeginGrabContactStep();
+			if( g_npcPhysics.environment )
+				g_npcPhysics.environment->BeginSimulation();
 			g_npcPhysics.system->Update(
 				RAGDOLL_FIXED_STEP,
 				1,
 				g_npcPhysics.tempAllocator,
 				&g_npcPhysics.jobs
 			);
+			if( g_npcPhysics.environment )
+				g_npcPhysics.environment->EndSimulation();
 			g_npcPhysics.contactListener.PublishGrabContactStep();
 
 			NPCPhysics_ProcessPlayerControllerContacts( bodyInterface );
@@ -8924,7 +8965,7 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 		return FALSE;
 
 	NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-	if( !prop.motionEnabled || prop.bodyID.IsInvalid() )
+	if( !prop.IsMotionEnabled() || prop.GetBodyID().IsInvalid() )
 		return FALSE;
 
 	Vec3 impulseVector( impulse[0], impulse[1], impulse[2] );
@@ -8946,11 +8987,11 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 		return FALSE;
 
 	BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
-	if( !bodyInterface.IsAdded( prop.bodyID ) )
+	if( !bodyInterface.IsAdded( prop.GetBodyID() ) )
 		return FALSE;
 
 	/* Impulse torque is measured around the true world-space COM. */
-	const RVec3 bodyPosition = bodyInterface.GetCenterOfMassPosition( prop.bodyID );
+	const RVec3 bodyPosition = bodyInterface.GetCenterOfMassPosition( prop.GetBodyID() );
 	Vec3 leverArm(
 		requestedPoint.GetX() - float( bodyPosition.GetX() ),
 		requestedPoint.GetY() - float( bodyPosition.GetY() ),
@@ -8969,8 +9010,8 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 		float( bodyPosition.GetY() ) + leverArm.GetY(),
 		float( bodyPosition.GetZ() ) + leverArm.GetZ() );
 
-	bodyInterface.ActivateBody( prop.bodyID );
-	bodyInterface.AddImpulse( prop.bodyID, impulseVector, applicationPoint );
+	bodyInterface.ActivateBody( prop.GetBodyID() );
+	bodyInterface.AddImpulse( prop.GetBodyID(), impulseVector, applicationPoint );
 	return TRUE;
 }
 
@@ -8987,13 +9028,13 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		return FALSE;
 
 	NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-	if( !prop.motionEnabled || prop.bodyID.IsInvalid() ||
-		!std::isfinite( prop.mass ) || prop.mass <= 0.0f )
+	if( !prop.IsMotionEnabled() || prop.GetBodyID().IsInvalid() ||
+		!std::isfinite( prop.GetMass() ) || prop.GetMass() <= 0.0f )
 	{
 		ALERT(
 			at_console,
 			"[Jolt physbox] Player cannot grab entity %d (body is not movable or has invalid mass %.1f kg).\n",
-			ENTINDEX( targetEntity ), prop.mass
+			ENTINDEX( targetEntity ), prop.GetMass()
 		);
 		return FALSE;
 	}
@@ -9015,21 +9056,21 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	}
 
 	BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
-	if( !bodyInterface.IsAdded( prop.bodyID ) )
+	if( !bodyInterface.IsAdded( prop.GetBodyID() ) )
 		return FALSE;
 
 	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
 		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
-	const Quat currentBodyRotation = bodyInterface.GetRotation( prop.bodyID );
+	const Quat currentBodyRotation = bodyInterface.GetRotation( prop.GetBodyID() );
 	const Quat rotationInPlayerSpace =
 		( playerYaw.Conjugated() * currentBodyRotation ).Normalized();
 	const Quat alignedRotation =
 		NPCPhysics_AlignCarryRotation( rotationInPlayerSpace );
 	// Capture a stable WorldSpaceCenter-equivalent pivot for this exact
 	// collision pose. The pivot remains object-local while the player moves.
-	if( !prop.collisionShape.GetPtr() )
+	if( !prop.GetCollisionShape() )
 		return FALSE;
-	const AABox shapeBounds = prop.collisionShape->GetLocalBounds();
+	const AABox shapeBounds = prop.GetCollisionShape()->GetLocalBounds();
 	if( !shapeBounds.IsValid() )
 		return FALSE;
 
@@ -9038,7 +9079,7 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.playerSerialNumber = player->serialnumber;
 	grab.propEntityIndex = ENTINDEX( targetEntity );
 	grab.propSerialNumber = targetEntity->serialnumber;
-	grab.bodyID = prop.bodyID;
+	grab.bodyID = prop.GetBodyID();
 	grab.relativeRotation = alignedRotation;
 	// The GoldSrc entity bounds are synchronized to the world-aligned
 	// collision bounds. Transform their centre back into object space,
@@ -9057,12 +9098,12 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 			worldBoundsCenter[0],
 			worldBoundsCenter[1],
 			worldBoundsCenter[2] )
-		: prop.collisionShape->GetCenterOfMass() + shapeBounds.GetCenter();
+		: prop.GetCollisionShape()->GetCenterOfMass() + shapeBounds.GetCenter();
 	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.targetPosition = Vec3(
-		float( bodyInterface.GetPosition( prop.bodyID ).GetX() ),
-		float( bodyInterface.GetPosition( prop.bodyID ).GetY() ),
-		float( bodyInterface.GetPosition( prop.bodyID ).GetZ() ) );
+		float( bodyInterface.GetPosition( prop.GetBodyID() ).GetX() ),
+		float( bodyInterface.GetPosition( prop.GetBodyID() ).GetY() ),
+		float( bodyInterface.GetPosition( prop.GetBodyID() ).GetZ() ) );
 	grab.targetRotation = currentBodyRotation;
 	grab.timeToArrive = 0.0f;
 	grab.lastTargetUpdateTime = -1.0f;
@@ -9072,12 +9113,12 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		return FALSE;
 
 	g_playerGrabs.push_back( grab );
-	bodyInterface.ActivateBody( prop.bodyID );
+	bodyInterface.ActivateBody( prop.GetBodyID() );
 
 	ALERT(
 		at_console,
 		"[Jolt physbox] Player grabbed entity %d (%.1f kg). M1 throws; M2 or E drops.\n",
-		prop.entityIndex, prop.mass
+		prop.entityIndex, prop.GetMass()
 	);
 	return TRUE;
 }
@@ -9142,11 +9183,11 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 						throwForce = 1000.0f;
 
 					if( std::isfinite( directionLength ) && directionLength > 0.001f &&
-						throwForce > 0.0f && std::isfinite( prop.mass ) )
+						throwForce > 0.0f && std::isfinite( prop.GetMass() ) )
 					{
 						throwDirection *= 1.0f / directionLength;
 						const float clampedMass = (std::max)(
-							0.5f, (std::min)( prop.mass, 15.0f ) );
+							0.5f, (std::min)( prop.GetMass(), 15.0f ) );
 						const float massFactor =
 							0.5f + ( clampedMass - 0.5f ) * ( 3.5f / 14.5f );
 						bodyInterface.AddImpulse(
@@ -9387,16 +9428,29 @@ int NPCPhysics_CreateDynamicProp(
 		return FALSE;
 	}
 
+	JoltPhysicsBackend::PhysicsObject *physicsObject =
+		g_npcPhysics.environment
+			? g_npcPhysics.environment->RegisterObject(
+				bodyID, shape, ENTINDEX( ent ), ent->serialnumber, mass, true )
+			: NULL;
+	if( !physicsObject )
+	{
+		bodyInterface.RemoveBody( bodyID );
+		bodyInterface.DestroyBody( bodyID );
+		ALERT(
+			at_console,
+			"[Jolt physbox] Could not register physics object for entity %d.\n",
+			ENTINDEX( ent )
+		);
+		return FALSE;
+	}
+
 	NPCPhysicsDynamicProp prop;
 	prop.entity = ent;
 	prop.entityIndex = ENTINDEX( ent );
 	prop.serialNumber = ent->serialnumber;
 	prop.modelIndex = static_cast<int>( bspModelIndex );
-	prop.bodyID = bodyID;
-	prop.collisionShape = shape;
-	prop.addedToPhysicsSystem = true;
-	prop.motionEnabled = true;
-	prop.mass = mass;
+	prop.physicsObject = physicsObject;
 	g_dynamicProps.push_back( prop );
 
 	ALERT(
