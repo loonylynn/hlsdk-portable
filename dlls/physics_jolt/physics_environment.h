@@ -19,6 +19,8 @@
 
 namespace JoltPhysicsBackend
 {
+class PhysicsConstraint;
+
 class PhysicsEnvironment
 {
 public:
@@ -39,6 +41,13 @@ public:
 	PhysicsObject *FindObject( const JPH::BodyID &bodyID ) const;
 	PhysicsObject *FindObjectByEntity( int entityIndex, int entitySerial ) const;
 
+	PhysicsConstraint *CreateFixedConstraint(
+		PhysicsObject *firstObject,
+		PhysicsObject *secondObject,
+		bool autoDetectPoint = true );
+	bool DestroyConstraint( PhysicsConstraint *constraint );
+	std::size_t GetConstraintCount() const;
+
 	bool DestroyObject( PhysicsObject *object );
 	void DestroyAll();
 
@@ -51,12 +60,17 @@ public:
 
 private:
 	void DestroyImmediately( PhysicsObject *object );
+	void DestroyConstraintImmediately( PhysicsConstraint *constraint );
 	void FlushDeleteQueue();
 	bool OwnsObject( const PhysicsObject *object ) const;
+	bool OwnsConstraint( const PhysicsConstraint *constraint ) const;
+	void DestroyConstraintsForObject( PhysicsObject *object );
 
 	JPH::PhysicsSystem *m_system;
 	std::vector<std::unique_ptr<PhysicsObject>> m_objects;
+	std::vector<std::unique_ptr<PhysicsConstraint>> m_constraints;
 	std::vector<PhysicsObject *> m_deleteQueue;
+	std::vector<PhysicsConstraint *> m_constraintDeleteQueue;
 	bool m_inSimulation;
 };
 }
