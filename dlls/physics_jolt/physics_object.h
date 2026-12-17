@@ -1,0 +1,95 @@
+/*
+ * Source-style physics object handle backed by a Jolt rigid body.
+ *
+ * This is an SDK-local adapter, not a copy of Valve's frozen VPhysics ABI.
+ * It provides the common body operations needed by the Xash game DLL while
+ * keeping BodyID, shape ownership and entity identity together.
+ */
+
+#pragma once
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Math/Quat.h>
+#include <Jolt/Math/Vec3.h>
+#include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
+
+namespace JPH
+{
+class BodyInterface;
+}
+
+namespace JoltPhysicsBackend
+{
+class PhysicsEnvironment;
+
+class PhysicsObject
+{
+public:
+	JPH::BodyID GetBodyID() const;
+	const JPH::Shape *GetCollisionShape() const;
+	int GetEntityIndex() const;
+	int GetEntitySerial() const;
+	float GetMass() const;
+	bool IsMotionEnabled() const;
+	void SetMotionEnabled( bool enabled );
+
+	bool IsAlive() const;
+	bool IsAdded( JPH::BodyInterface &bodyInterface ) const;
+
+	bool GetPositionAndRotation(
+		JPH::BodyInterface &bodyInterface,
+		JPH::RVec3 &position,
+		JPH::Quat &rotation ) const;
+	bool SetPositionAndRotation(
+		JPH::BodyInterface &bodyInterface,
+		JPH::RVec3Arg position,
+		JPH::QuatArg rotation,
+		JPH::EActivation activation = JPH::EActivation::Activate );
+	bool GetLinearVelocity(
+		JPH::BodyInterface &bodyInterface,
+		JPH::Vec3 &velocity ) const;
+	bool GetAngularVelocity(
+		JPH::BodyInterface &bodyInterface,
+		JPH::Vec3 &velocity ) const;
+	bool GetVelocityAtPoint(
+		JPH::BodyInterface &bodyInterface,
+		JPH::RVec3Arg worldPoint,
+		JPH::Vec3 &velocity ) const;
+	bool SetLinearVelocity(
+		JPH::BodyInterface &bodyInterface,
+		JPH::Vec3Arg velocity,
+		bool activate = true );
+	bool SetAngularVelocity(
+		JPH::BodyInterface &bodyInterface,
+		JPH::Vec3Arg velocity,
+		bool activate = true );
+	bool AddImpulse(
+		JPH::BodyInterface &bodyInterface,
+		JPH::Vec3Arg impulse,
+		JPH::RVec3Arg worldPoint );
+
+private:
+	friend class PhysicsEnvironment;
+
+	PhysicsObject(
+		const JPH::BodyID &bodyID,
+		JPH::Ref<JPH::Shape> collisionShape,
+		int entityIndex,
+		int entitySerial,
+		float mass,
+		bool motionEnabled );
+
+	void MarkForDeletion();
+	void MarkDestroyed();
+
+	JPH::BodyID m_bodyID;
+	JPH::Ref<JPH::Shape> m_collisionShape;
+	int m_entityIndex;
+	int m_entitySerial;
+	float m_mass;
+	bool m_motionEnabled;
+	bool m_alive;
+	bool m_deleteQueued;
+};
+}
