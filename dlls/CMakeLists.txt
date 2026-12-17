@@ -153,6 +153,7 @@ set (SVDLL_SOURCES
 	npc_physics.cpp
 	physics_jolt/shadow_controller.cpp
 	physics_jolt/player_controller.cpp
+	physics_jolt/player_support.cpp
 	physics_jolt/contact_snapshot.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
