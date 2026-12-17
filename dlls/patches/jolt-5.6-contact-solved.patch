@@ -313,97 +313,6 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  #ifdef JPH_TRACK_SIMULATION_STATS
  	// Track new contact constraints
-@@ -1869,19 +1876,76 @@
- 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
- 			PrefetchL1(next_constraint);
- 		}
--		else
--			next_constraint = nullptr;
--
--		// Dispatch to the correct templated form
--		table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint, *mWriteCache);
--	}
--}
--
--template <EMotionType Type1, EMotionType Type2>
--bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
--{
--	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
--	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
-+		else
-+			next_constraint = nullptr;
-+
-+		// Persist the solved lambdas to the warm-start cache.
-+		table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint, *mWriteCache);
-+
-+		// Do not call user code here. Split-island batches can still be solving
-+		// constraints that touch the same bodies. Defer only a stable pointer;
-+		// JobPreIntegrateVelocity dispatches callbacks after every worker joins.
-+		if (constraint.mReportContactSolved)
-+		{
-+			std::lock_guard<std::mutex> lock(mContactSolvedMutex);
-+			mContactSolvedConstraints.push_back(&constraint);
-+		}
-+	}
-+}
-+
-+void ContactConstraintManager::ReportContactSolved()
-+{
-+	std::vector<ContactConstraintBase *> constraints;
-+	{
-+		std::lock_guard<std::mutex> lock(mContactSolvedMutex);
-+		constraints.swap(mContactSolvedConstraints);
-+	}
-+
-+	if (mContactListener == nullptr || mWriteCache == nullptr)
-+		return;
-+
-+	static_assert(ContactImpulses::cMaxContactPoints >= MaxContactPoints, "ContactImpulses must hold every Jolt manifold point");
-+
-+	for (const ContactConstraintBase *constraint : constraints)
-+	{
-+		const MKeyValue *manifold_kv = mWriteCache->FromHandle(constraint->mCachedManifoldHandle);
-+		if (manifold_kv == nullptr)
-+			continue;
-+
-+		const CachedManifold &manifold = manifold_kv->GetValue();
-+		ContactImpulses impulses;
-+		impulses.mWorldSpaceNormal = constraint->GetWorldSpaceNormal();
-+		constraint->GetTangents(impulses.mWorldSpaceTangent1, impulses.mWorldSpaceTangent2);
-+		impulses.mNumContactPoints = manifold.mNumContactPoints < ContactImpulses::cMaxContactPoints
-+			? manifold.mNumContactPoints : ContactImpulses::cMaxContactPoints;
-+		const RMat44 body1_transform = constraint->mBody1->GetCenterOfMassTransform();
-+		for (uint32 i = 0; i < impulses.mNumContactPoints; ++i)
-+		{
-+			const ContactConstraintManager::CachedContactPoint &contact = manifold.mContactPoints[i];
-+			impulses.mNormalImpulses[i] = contact.mNonPenetrationLambda;
-+			impulses.mContactPoints[i] =
-+				body1_transform * Vec3::sLoadFloat3Unsafe(contact.mPosition1);
-+		}
-+		impulses.mFrictionImpulse1 = manifold.mFrictionLambda[0];
-+		impulses.mFrictionImpulse2 = manifold.mFrictionLambda[1];
-+		impulses.mAngularFrictionImpulse = manifold.mAngularFrictionLambda;
-+		impulses.mFrictionCoefficient = constraint->mCombinedFriction;
-+		impulses.mFrictionEnergyAbsorbed = max(0.0f, constraint->mFrictionWork);
-+
-+		mContactListener->OnContactSolved(*constraint->mBody1, *constraint->mBody2, manifold_kv->GetKey(), impulses);
-+	}
-+}
-+
-+void ContactConstraintManager::ReportCCDContactSolved(const Body &inBody1, const Body &inBody2, const SubShapeIDPair &inSubShapePair, const ContactImpulses &inImpulses) const
-+{
-+	if (mContactListener != nullptr)
-+		mContactListener->OnContactSolved(inBody1, inBody2, inSubShapePair, inImpulses);
-+}
-+
-+template <EMotionType Type1, EMotionType Type2>
-+bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
-+{
-+	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
-+	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
- 
- 	// Get transforms
- 	RMat44 transform1 = ioBody1.GetCenterOfMassTransform();
 @@ -1601,13 +1601,47 @@
  
  	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
@@ -520,6 +429,97 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  	// Then apply all non-penetration constraints
  	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+@@ -1869,19 +1876,76 @@
+ 			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
+ 			PrefetchL1(next_constraint);
+ 		}
+-		else
+-			next_constraint = nullptr;
+-
+-		// Dispatch to the correct templated form
+-		table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint, *mWriteCache);
+-	}
+-}
+-
+-template <EMotionType Type1, EMotionType Type2>
+-bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
+-{
+-	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
+-	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
++		else
++			next_constraint = nullptr;
++
++		// Persist the solved lambdas to the warm-start cache.
++		table[(int)constraint.mBody1->GetMotionType()][(int)constraint.mBody2->GetMotionType()](constraint, *mWriteCache);
++
++		// Do not call user code here. Split-island batches can still be solving
++		// constraints that touch the same bodies. Defer only a stable pointer;
++		// JobPreIntegrateVelocity dispatches callbacks after every worker joins.
++		if (constraint.mReportContactSolved)
++		{
++			std::lock_guard<std::mutex> lock(mContactSolvedMutex);
++			mContactSolvedConstraints.push_back(&constraint);
++		}
++	}
++}
++
++void ContactConstraintManager::ReportContactSolved()
++{
++	std::vector<ContactConstraintBase *> constraints;
++	{
++		std::lock_guard<std::mutex> lock(mContactSolvedMutex);
++		constraints.swap(mContactSolvedConstraints);
++	}
++
++	if (mContactListener == nullptr || mWriteCache == nullptr)
++		return;
++
++	static_assert(ContactImpulses::cMaxContactPoints >= MaxContactPoints, "ContactImpulses must hold every Jolt manifold point");
++
++	for (const ContactConstraintBase *constraint : constraints)
++	{
++		const MKeyValue *manifold_kv = mWriteCache->FromHandle(constraint->mCachedManifoldHandle);
++		if (manifold_kv == nullptr)
++			continue;
++
++		const CachedManifold &manifold = manifold_kv->GetValue();
++		ContactImpulses impulses;
++		impulses.mWorldSpaceNormal = constraint->GetWorldSpaceNormal();
++		constraint->GetTangents(impulses.mWorldSpaceTangent1, impulses.mWorldSpaceTangent2);
++		impulses.mNumContactPoints = manifold.mNumContactPoints < ContactImpulses::cMaxContactPoints
++			? manifold.mNumContactPoints : ContactImpulses::cMaxContactPoints;
++		const RMat44 body1_transform = constraint->mBody1->GetCenterOfMassTransform();
++		for (uint32 i = 0; i < impulses.mNumContactPoints; ++i)
++		{
++			const ContactConstraintManager::CachedContactPoint &contact = manifold.mContactPoints[i];
++			impulses.mNormalImpulses[i] = contact.mNonPenetrationLambda;
++			impulses.mContactPoints[i] =
++				body1_transform * Vec3::sLoadFloat3Unsafe(contact.mPosition1);
++		}
++		impulses.mFrictionImpulse1 = manifold.mFrictionLambda[0];
++		impulses.mFrictionImpulse2 = manifold.mFrictionLambda[1];
++		impulses.mAngularFrictionImpulse = manifold.mAngularFrictionLambda;
++		impulses.mFrictionCoefficient = constraint->mCombinedFriction;
++		impulses.mFrictionEnergyAbsorbed = max(0.0f, constraint->mFrictionWork);
++
++		mContactListener->OnContactSolved(*constraint->mBody1, *constraint->mBody2, manifold_kv->GetKey(), impulses);
++	}
++}
++
++void ContactConstraintManager::ReportCCDContactSolved(const Body &inBody1, const Body &inBody2, const SubShapeIDPair &inSubShapePair, const ContactImpulses &inImpulses) const
++{
++	if (mContactListener != nullptr)
++		mContactListener->OnContactSolved(inBody1, inBody2, inSubShapePair, inImpulses);
++}
++
++template <EMotionType Type1, EMotionType Type2>
++bool ContactConstraintManager::sSolvePositionConstraint(ContactConstraintBase &ioConstraint, Body &ioBody1, Body &ioBody2, const PhysicsSettings &inSettings, const ManifoldCache &inManifoldCache)
++{
++	ContactConstraint<Type1, Type2> &constraint = static_cast<ContactConstraint<Type1, Type2> &>(ioConstraint);
++	const CachedManifold &cached_manifold = inManifoldCache.FromHandle(constraint.mCachedManifoldHandle)->GetValue();
+ 
+ 	// Get transforms
+ 	RMat44 transform1 = ioBody1.GetCenterOfMassTransform();
 diff --git a/Jolt/Physics/PhysicsUpdateContext.h b/Jolt/Physics/PhysicsUpdateContext.h
 --- a/Jolt/Physics/PhysicsUpdateContext.h
 +++ b/Jolt/Physics/PhysicsUpdateContext.h
