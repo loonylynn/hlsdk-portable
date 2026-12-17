@@ -155,6 +155,7 @@ set (SVDLL_SOURCES
 	physics_jolt/player_controller.cpp
 	physics_jolt/player_support.cpp
 	physics_jolt/physics_object.cpp
+	physics_jolt/physics_constraint.cpp
 	physics_jolt/physics_environment.cpp
 	physics_jolt/contact_snapshot.cpp
 	../common/xash_jphys_builder.cpp
