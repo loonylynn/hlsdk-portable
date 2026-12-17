@@ -9612,6 +9612,7 @@ void NPCPhysics_Shutdown( void )
 	NPCPhysics_DestroyBrushColliders();
 	NPCPhysics_DestroyWorldCollider();
 	g_traceHullShapes.clear();
+	g_npcPhysics.environment.reset();
 
 	// PhysicsSystem owns Jolt's contact caches. Destroy it while the Jolt
 	// allocator and registered types are still alive; leaving it as a global
