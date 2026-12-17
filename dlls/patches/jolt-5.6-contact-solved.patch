@@ -1,7 +1,7 @@
 diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/ContactListener.h
 --- a/Jolt/Physics/Collision/ContactListener.h
 +++ b/Jolt/Physics/Collision/ContactListener.h
-@@ -9,14 +9,37 @@
+@@ -9,14 +9,39 @@
  
  JPH_NAMESPACE_BEGIN
  
@@ -49,7 +49,7 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
  {
  public:
  	/// Swaps shape 1 and 2
-@@ -43,13 +66,14 @@
+@@ -43,13 +68,14 @@
  	float					mCombinedFriction;					///< Combined friction for the body pair (see: PhysicsSystem::SetCombineFriction)
  	float					mCombinedRestitution;				///< Combined restitution for the body pair (see: PhysicsSystem::SetCombineRestitution)
  	float					mInvMassScale1 = 1.0f;				///< Scale factor for the inverse mass of body 1 (0 = infinite mass, 1 = use original mass, 2 = body has half the mass). For the same contact pair, you should strive to keep the value the same over time.
@@ -71,7 +71,7 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
  
  /// Return value for the OnContactValidate callback. Determines if the contact is being processed or not.
  /// Results are ordered so that the strongest accept has the lowest number and the strongest reject the highest number (which allows for easy combining of results)
-@@ -117,15 +141,26 @@
+@@ -117,15 +143,26 @@
  	///
  	/// If the structure of the shape of a body changes between simulation steps (e.g. by adding/removing a child shape of a compound shape),
  	/// it is possible that the same sub shape ID used to identify the removed child shape is now reused for a different child shape. The physics
@@ -114,7 +114,7 @@ diff --git a/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h b/J
  	}
  
 -	/// Part 1 of AxisConstraint::SolveVelocityConstraint: get the total lambda
--	JPH_INLINE float			SolveVelocityConstraintGetTotalLambda
+-	JPH_INLINE float			SolveVelocityConstraintGetTotalLambda(Vec3Arg inLinearVelocity1, Vec3Arg inAngularVelocity1, Vec3Arg inLinearVelocity2, Vec3Arg inAngularVelocity2, Vec3Arg inWorldSpaceAxis) const
 +	/// Get the signed relative velocity J*v along this constraint axis.
 +	JPH_INLINE float			GetRelativeVelocity(Vec3Arg inLinearVelocity1, Vec3Arg inAngularVelocity1, Vec3Arg inLinearVelocity2, Vec3Arg inAngularVelocity2, Vec3Arg inWorldSpaceAxis) const
 +	{
@@ -136,7 +136,7 @@ diff --git a/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h b/J
 +	}
 +
 +	/// Part 1 of AxisConstraint::SolveVelocityConstraint: get the total lambda
-+	JPH_INLINE float			SolveVelocityConstraintGetTotalLambda
++	JPH_INLINE float			SolveVelocityConstraintGetTotalLambda(Vec3Arg inLinearVelocity1, Vec3Arg inAngularVelocity1, Vec3Arg inLinearVelocity2, Vec3Arg inAngularVelocity2, Vec3Arg inWorldSpaceAxis) const
  	{
  		// Calculate jacobian multiplied by linear velocity
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
@@ -202,7 +202,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
  	/// change.
  	///
  	/// Constraint force:
-@@ -470,15 +478,16 @@
+@@ -470,15 +478,17 @@
  		Float3					mWorldSpaceNormal;
  		float					mCombinedFriction;
  		float					mInvMass1;
@@ -229,7 +229,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
  	class ContactConstraint : public ContactConstraintBase
  	{
  	public:
-@@ -557,11 +566,17 @@
+@@ -557,11 +567,17 @@
  	/// The constraints that were added this frame
  	uint8 *						mConstraints = nullptr; ///< Cast to ContactConstraint<MotionType1, MotionType2> depending on the motion types of the bodies in the constraint
  	uint32 *					mConstraintIdxToOffset = nullptr; ///< Maps from constraint index to offset in mConstraints
@@ -289,7 +289,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  	mReadCache = &mCache[mCacheWriteIdx ^ 1];
  	mWriteCache = &mCache[mCacheWriteIdx];
  
-@@ -820,14 +826,15 @@
+@@ -820,14 +826,16 @@
  	JPH_ASSERT(IsAligned(constraint, alignof(ContactConstraint<Type1, Type2>)));
  	new (constraint) ContactConstraint<Type1, Type2>();
  	constraint->mBody1 = &inBody1;
@@ -314,7 +314,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  #ifdef JPH_TRACK_SIMULATION_STATS
  	// Track new contact constraints
-@@ -1601,13 +1601,47 @@
+@@ -1601,13 +1609,47 @@
  
  	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
  
@@ -369,7 +369,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
  	{
-@@ -1731,17 +1731,49 @@
+@@ -1731,17 +1773,49 @@
  			lambda2 *= scale;
  		}
  
@@ -430,7 +430,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  	// Then apply all non-penetration constraints
  	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
-@@ -1869,19 +1876,76 @@
+@@ -1869,19 +1943,83 @@
  			next_constraint = reinterpret_cast<ContactConstraintBase *>(mConstraints + *next_constraint_offset);
  			PrefetchL1(next_constraint);
  		}
@@ -700,7 +700,7 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
  		{
  			// Normalize friction direction
  			Vec3 friction_direction = inFrictionDirection / Sqrt(friction_direction_len_sq);
-@@ -2165,18 +2186,25 @@
+@@ -2165,18 +2186,33 @@
  
  			// Calculate max friction impulse
  			float max_lambda_f = inContactSettings.mCombinedFriction * contact_constraint.GetTotalLambda();
@@ -746,7 +746,7 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
  	{
  		MotionProperties *body2_mp = ioBody2.GetMotionProperties();
  		body2_mp->SetLinearVelocityClamped(linear_velocity2);
-@@ -2297,19 +2325,45 @@
+@@ -2297,19 +2333,48 @@
  							normal_velocity_bias = 0.0f;
  
  						// Calculate direction in which the friction operates
@@ -808,7 +808,6 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
  						SoftBodyMotionProperties *soft_mp = static_cast<SoftBodyMotionProperties *>(body2.GetMotionProperties());
  						const SoftBodyShape *soft_shape = static_cast<const SoftBodyShape *>(body2.GetShape());
  
-
 diff --git a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
 --- a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
 +++ b/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
@@ -816,7 +815,7 @@ diff --git a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPa
  	}
  
 -	/// See: AngleConstraintPart::SolveVelocityConstraint
--	inline bool					SolveVelocityConstraint
+-	inline bool					SolveVelocityConstraint(Vec3 &ioAngularVelocity1, Vec3 &ioAngularVelocity2, Vec3Arg inWorldSpaceAxis, float inMinLambda, float inMaxLambda)
 +	/// Get the signed relative angular velocity J*v along this constraint axis.
 +	inline float					GetRelativeVelocity(Vec3Arg inAngularVelocity1, Vec3Arg inAngularVelocity2, Vec3Arg inWorldSpaceAxis) const
 +	{
@@ -834,6 +833,6 @@ diff --git a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPa
 +	}
 +
 +	/// See: AngleConstraintPart::SolveVelocityConstraint
-+	inline bool					SolveVelocityConstraint
++	inline bool					SolveVelocityConstraint(Vec3 &ioAngularVelocity1, Vec3 &ioAngularVelocity2, Vec3Arg inWorldSpaceAxis, float inMinLambda, float inMaxLambda)
  	{
  		float jv;
