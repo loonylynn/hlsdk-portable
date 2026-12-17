@@ -184,8 +184,8 @@ endif()
 
 include_directories (. wpn_shared ../common ../engine ../pm_shared ../game_shared ../public)
 
-# Jolt is the rigid-body solver for the Xash NPC shadow-physics bridge.
-# Build it as PIC static code because the SDK server is a shared game DLL.
+# Jolt is built as the shared, engine-loaded Xash physics backend.
+# Half-Life-specific entity and gameplay integration remains in the server DLL.
 include(FetchContent)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
