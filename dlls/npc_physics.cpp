@@ -88,8 +88,6 @@ namespace
 	static constexpr ObjectLayer PLAYER_CONTROLLER_OBJECT_LAYER = 6;
 	// Source CBasePlayer::IsRideablePhysics uses a strict 2x player-mass threshold.
 	static constexpr float NPC_PHYSICS_PLAYER_CONTROLLER_MASS = 85.0f;
-	static constexpr float NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS =
-		NPC_PHYSICS_PLAYER_CONTROLLER_MASS * 2.0f;
 	static constexpr uint32_t RAGDOLL_MAX_BODIES = 4096;
 	static constexpr uint32_t RAGDOLL_MAX_BODY_PAIRS = 8192;
 	static constexpr uint32_t RAGDOLL_MAX_CONTACT_CONSTRAINTS = 8192;
@@ -3808,14 +3806,19 @@ namespace
 				bodyInterface.GetPositionAndRotation(
 					prop.bodyID, bodyPosition, bodyRotation );
 
-				Vec3 localAnchor;
+				const Vec3 bodyOrigin(
+					float( bodyPosition.GetX() ),
+					float( bodyPosition.GetY() ),
+					float( bodyPosition.GetZ() ) );
+				Vec3 worldAnchor = bodyOrigin;
 				const bool anchorMatches =
 					playerCollider && playerCollider->isPlayerController &&
 					playerCollider->groundAnchor.Matches(
 						prop.bodyID, ENTINDEX( ground ), ground->serialnumber );
 				if( anchorMatches )
 				{
-					localAnchor = playerCollider->groundAnchor.GetLocalPosition();
+					worldAnchor = playerCollider->groundAnchor.GetWorldPosition(
+						bodyOrigin, bodyRotation );
 				}
 				else
 				{
@@ -3825,23 +3828,14 @@ namespace
 					const Vec3 shadowPosition = origin +
 						( playerCollider && playerCollider->isPlayerController
 							? playerCollider->centerOffset : Vec3::sZero() );
-					const Vec3 bodyOrigin(
-						float( bodyPosition.GetX() ),
-						float( bodyPosition.GetY() ),
-						float( bodyPosition.GetZ() ) );
-					localAnchor = bodyRotation.Conjugated() *
+					const Vec3 localAnchor = bodyRotation.Conjugated() *
 						( shadowPosition - bodyOrigin );
+					worldAnchor = bodyOrigin + bodyRotation * localAnchor;
 					if( playerCollider && playerCollider->isPlayerController )
 						playerCollider->groundAnchor.Capture(
 							prop.bodyID, ENTINDEX( ground ), ground->serialnumber,
 							shadowPosition, bodyOrigin, bodyRotation );
 				}
-
-				const Vec3 bodyOrigin(
-					float( bodyPosition.GetX() ),
-					float( bodyPosition.GetY() ),
-					float( bodyPosition.GetZ() ) );
-				const Vec3 worldAnchor = bodyOrigin + bodyRotation * localAnchor;
 				groundVelocity = bodyInterface.GetPointVelocity(
 					prop.bodyID,
 					RVec3( worldAnchor.GetX(), worldAnchor.GetY(), worldAnchor.GetZ() ) );
