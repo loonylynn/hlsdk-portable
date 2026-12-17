@@ -1203,14 +1203,25 @@ namespace
 				return;
 
 			const Vec3 unitNormal = normal / std::sqrt( normalLengthSquared );
-			const Vec3 frictionImpulse =
-				impulses.mWorldSpaceTangent1 * impulses.mFrictionImpulse1 +
-				impulses.mWorldSpaceTangent2 * impulses.mFrictionImpulse2;
 			const float friction = std::isfinite( impulses.mFrictionCoefficient )
 				? (std::max)( 0.0f, impulses.mFrictionCoefficient ) : 0.0f;
 			const float body1Mass = GetContactBodyMass( body1 );
 			const float body2Mass = GetContactBodyMass( body2 );
 			const float inverseStep = 1.0f / RAGDOLL_FIXED_STEP;
+			const float manifoldFrictionEnergy =
+				std::isfinite( impulses.mFrictionEnergyAbsorbed )
+				? (std::max)( 0.0f, impulses.mFrictionEnergyAbsorbed ) : 0.0f;
+
+			// Jolt reports one measured friction-work value for the complete
+			// manifold. Preserve that total while attributing it to contact
+			// samples in proportion to their solved normal-load shares.
+			float totalNormalImpulse = 0.0f;
+			for( uint32_t i = 0; i < contactCount; ++i )
+			{
+				const float impulse = std::isfinite( impulses.mNormalImpulses[i] )
+					? (std::max)( 0.0f, impulses.mNormalImpulses[i] ) : 0.0f;
+				totalNormalImpulse += impulse;
+			}
 
 			for( uint32_t i = 0; i < contactCount; ++i )
 			{
@@ -1218,15 +1229,10 @@ namespace
 				const float normalImpulse = std::isfinite( impulses.mNormalImpulses[i] )
 					? (std::max)( 0.0f, impulses.mNormalImpulses[i] ) : 0.0f;
 				const float normalForce = normalImpulse * inverseStep;
-
-				// Jolt reports the two tangential friction impulses once per
-				// manifold. Estimate the dissipated work from post-solver point
-				// velocity and divide it over the manifold's contact points.
-				const Vec3 relativeVelocity =
-					body2.GetPointVelocity( point ) - body1.GetPointVelocity( point );
-				const float absorbedEnergy = std::fabs(
-					frictionImpulse.Dot( relativeVelocity ) ) /
-					static_cast<float>( contactCount );
+				const float energyShare = totalNormalImpulse > 1.0e-6f
+					? normalImpulse / totalNormalImpulse
+					: 1.0f / static_cast<float>( contactCount );
+				const float absorbedEnergy = manifoldFrictionEnergy * energyShare;
 				if( !std::isfinite( normalForce ) ||
 					!std::isfinite( absorbedEnergy ) )
 					continue;
