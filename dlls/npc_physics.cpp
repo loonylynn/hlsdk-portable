@@ -3830,9 +3830,9 @@ namespace
 			? &g_dynamicProps[propIndex] : NULL;
 		const bool hasRideableDynamicGround = rideableProp &&
 			JoltPhysicsBackend::IsRideablePlayerSupport(
-				rideableProp->mass, NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
-			!rideableProp->bodyID.IsInvalid() &&
-			bodyInterface.IsAdded( rideableProp->bodyID );
+				rideableProp->GetMass(), NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
+			!rideableProp->GetBodyID().IsInvalid() &&
+			bodyInterface.IsAdded( rideableProp->GetBodyID() );
 		if( hasRideableDynamicGround )
 		{
 			const NPCPhysicsDynamicProp &prop = *rideableProp;
@@ -3884,7 +3884,7 @@ namespace
 		if( playerCollider && playerCollider->isPlayerController &&
 			( !hasRideableDynamicGround ||
 			  !playerCollider->groundAnchor.Matches(
-				rideableProp->bodyID, ENTINDEX( ground ), ground->serialnumber ) ) )
+				rideableProp->GetBodyID(), ENTINDEX( ground ), ground->serialnumber ) ) )
 			playerCollider->groundAnchor.Reset();
 
 		if( ground->v.flags & FL_CONVEYOR )
@@ -4088,10 +4088,8 @@ namespace
 					for( size_t p = 0; p < g_dynamicProps.size(); ++p )
 					{
 						NPCPhysicsDynamicProp &dynamicProp = g_dynamicProps[p];
-						if( dynamicProp.addedToPhysicsSystem &&
-							!dynamicProp.bodyID.IsInvalid() &&
-							bodyInterface.IsAdded( dynamicProp.bodyID ) )
-							bodyInterface.ActivateBody( dynamicProp.bodyID );
+						if( dynamicProp.physicsObject )
+							dynamicProp.physicsObject->Activate( bodyInterface );
 					}
 				}
 
