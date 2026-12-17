@@ -135,7 +135,7 @@ static void GameShutdown( void )
 	NPCPhysics_Shutdown();
 }
 
-EXPORT int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
+extern "C" EXPORT int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
 {
 	if( !pFunctionTable || !interfaceVersion ||
 		*interfaceVersion != NEW_DLL_FUNCTIONS_VERSION )
