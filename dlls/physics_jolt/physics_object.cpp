@@ -140,8 +140,9 @@ bool PhysicsObject::SetLinearVelocity(
 {
 	if( !IsAdded( bodyInterface ) || !IsFinite( velocity ) )
 		return false;
-	bodyInterface.SetLinearVelocity(
-		m_bodyID, velocity, activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate );
+	bodyInterface.SetLinearVelocity( m_bodyID, velocity );
+	if( activate )
+		bodyInterface.ActivateBody( m_bodyID );
 	return true;
 }
 
@@ -152,8 +153,9 @@ bool PhysicsObject::SetAngularVelocity(
 {
 	if( !IsAdded( bodyInterface ) || !IsFinite( velocity ) )
 		return false;
-	bodyInterface.SetAngularVelocity(
-		m_bodyID, velocity, activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate );
+	bodyInterface.SetAngularVelocity( m_bodyID, velocity );
+	if( activate )
+		bodyInterface.ActivateBody( m_bodyID );
 	return true;
 }
 
@@ -176,7 +178,7 @@ void PhysicsObject::MarkForDeletion()
 void PhysicsObject::MarkDestroyed()
 {
 	m_bodyID = JPH::BodyID();
-	m_collisionShape = nullptr;
+	m_collisionShape = JPH::Ref<JPH::Shape>();
 	m_alive = false;
 	m_deleteQueued = false;
 }
