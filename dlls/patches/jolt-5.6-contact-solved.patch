@@ -40,6 +40,7 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +	float				mFrictionImpulse2 = 0.0f;
 +	float				mAngularFrictionImpulse = 0.0f;
 +	float				mFrictionCoefficient = 0.0f;
++	float				mFrictionEnergyAbsorbed = 0.0f;
 +};
 +
 +/// Manifold class, describes the contact surface between two bodies
@@ -105,6 +106,38 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
  	/// - Some properties of the bodies are being modified from another thread at the same time.
  	/// - The body may have been removed and destroyed (you'll receive an OnContactRemoved callback in the PhysicsSystem::Update after the body has been removed).
  	///
+diff --git a/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h
+--- a/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/ContactConstraintPart.h
+@@ -166,6 +166,26 @@
+ 	}
+ 
+-	/// Part 1 of AxisConstraint::SolveVelocityConstraint: get the total lambda
+-	JPH_INLINE float			SolveVelocityConstraintGetTotalLambda
++	/// Get the signed relative velocity J*v along this constraint axis.
++	JPH_INLINE float			GetRelativeVelocity(Vec3Arg inLinearVelocity1, Vec3Arg inAngularVelocity1, Vec3Arg inLinearVelocity2, Vec3Arg inAngularVelocity2, Vec3Arg inWorldSpaceAxis) const
++	{
++		float jv;
++		if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
++			jv = inWorldSpaceAxis.Dot(inLinearVelocity1 - inLinearVelocity2);
++		else if constexpr (Type1 != EMotionType::Static)
++			jv = inWorldSpaceAxis.Dot(inLinearVelocity1);
++		else if constexpr (Type2 != EMotionType::Static)
++			jv = inWorldSpaceAxis.Dot(-inLinearVelocity2);
++		else
++			JPH_ASSERT(false); // Static vs static is nonsensical!
++
++		if constexpr (Type1 != EMotionType::Static)
++			jv += Vec3::sLoadFloat3Unsafe(this->mR1PlusUxAxis).Dot(inAngularVelocity1);
++		if constexpr (Type2 != EMotionType::Static)
++			jv -= Vec3::sLoadFloat3Unsafe(this->mR2xAxis).Dot(inAngularVelocity2);
++		return jv;
++	}
++
++	/// Part 1 of AxisConstraint::SolveVelocityConstraint: get the total lambda
++	JPH_INLINE float			SolveVelocityConstraintGetTotalLambda
+ 	{
+ 		// Calculate jacobian multiplied by linear velocity
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.h
 +++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
@@ -187,6 +220,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/
 +		uint32					mCachedManifoldHandle;
 +		uint32					mNumContactPoints;
 +		bool					mReportContactSolved;
++		float					mFrictionWork;
 +	};
 +
 +	/// Contact constraint class, used for solving penetrations
@@ -271,6 +305,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +	inWorldSpaceNormal.StoreFloat3(&constraint->mWorldSpaceNormal);
 +	constraint->mCombinedFriction = inSettings.mCombinedFriction;
 +	constraint->mReportContactSolved = inSettings.mReportContactSolved;
++	constraint->mFrictionWork = 0.0f;
 +	constraint->mInvInertiaScale1 = inSettings.mInvInertiaScale1;
 +	constraint->mInvInertiaScale2 = inSettings.mInvInertiaScale2;
 +	constraint->mCachedManifoldHandle = inCachedManifoldHandle;
@@ -349,6 +384,7 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +		impulses.mFrictionImpulse2 = manifold.mFrictionLambda[1];
 +		impulses.mAngularFrictionImpulse = manifold.mAngularFrictionLambda;
 +		impulses.mFrictionCoefficient = constraint->mCombinedFriction;
++		impulses.mFrictionEnergyAbsorbed = max(0.0f, constraint->mFrictionWork);
 +
 +		mContactListener->OnContactSolved(*constraint->mBody1, *constraint->mBody2, manifold_kv->GetKey(), impulses);
 +	}
@@ -368,6 +404,122 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
  
  	// Get transforms
  	RMat44 transform1 = ioBody1.GetCenterOfMassTransform();
+@@ -1601,13 +1601,47 @@
+ 
+ 	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
+ 
+-	// Warm starting: Apply impulse from last frame
+-	if (constraint.mFrictionConstraint1.IsActive() && constraint.mFrictionConstraint1.WarmStart(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t1, inWarmStartImpulseRatio))
+-		any_impulse_applied = true;
+-	if (constraint.mFrictionConstraint2.IsActive() && constraint.mFrictionConstraint2.WarmStart(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t2, inWarmStartImpulseRatio))
+-		any_impulse_applied = true;
+-	if (constraint.mAngularFrictionConstraint.IsActive() && constraint.mAngularFrictionConstraint.WarmStart(angular_velocity1, angular_velocity2, inWarmStartImpulseRatio))
+-		any_impulse_applied = true;
++	// Warm starting: Apply last frame's friction impulses and measure their
++	// exact work from the pre/post generalized velocities.
++	if (constraint.mFrictionConstraint1.IsActive())
++	{
++		const float jv_before = constraint.mFrictionConstraint1.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
++		if (constraint.mFrictionConstraint1.WarmStart(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t1, inWarmStartImpulseRatio))
++		{
++			any_impulse_applied = true;
++			if (constraint.mReportContactSolved)
++			{
++				const float jv_after = constraint.mFrictionConstraint1.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
++				constraint.mFrictionWork -= constraint.mFrictionConstraint1.GetTotalLambda() * 0.5f * (jv_before + jv_after);
++			}
++		}
++	}
++	if (constraint.mFrictionConstraint2.IsActive())
++	{
++		const float jv_before = constraint.mFrictionConstraint2.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t2);
++		if (constraint.mFrictionConstraint2.WarmStart(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t2, inWarmStartImpulseRatio))
++		{
++			any_impulse_applied = true;
++			if (constraint.mReportContactSolved)
++			{
++				const float jv_after = constraint.mFrictionConstraint2.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t2);
++				constraint.mFrictionWork -= constraint.mFrictionConstraint2.GetTotalLambda() * 0.5f * (jv_before + jv_after);
++			}
++		}
++	}
++	if (constraint.mAngularFrictionConstraint.IsActive())
++	{
++		const float jv_before = constraint.mAngularFrictionConstraint.GetRelativeVelocity(angular_velocity1, angular_velocity2, ws_normal);
++		if (constraint.mAngularFrictionConstraint.WarmStart(angular_velocity1, angular_velocity2, inWarmStartImpulseRatio))
++		{
++			any_impulse_applied = true;
++			if (constraint.mReportContactSolved)
++			{
++				const float jv_after = constraint.mAngularFrictionConstraint.GetRelativeVelocity(angular_velocity1, angular_velocity2, ws_normal);
++				constraint.mFrictionWork -= constraint.mAngularFrictionConstraint.GetTotalLambda() * 0.5f * (jv_before + jv_after);
++			}
++		}
++	}
+ 
+ 	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
+ 	{
+@@ -1731,17 +1731,49 @@
+ 			lambda2 *= scale;
+ 		}
+ 
+-		// Apply the friction impulse
+-		if (constraint.mFrictionConstraint1.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t1, lambda1))
+-			any_impulse_applied = true;
+-		if (constraint.mFrictionConstraint2.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t2, lambda2))
+-			any_impulse_applied = true;
+-	}
+-
+-	// Apply angular friction
+-	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
+-	if (angular_friction_active && constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -max_angular_lambda, max_angular_lambda))
+-		any_impulse_applied = true;
++		// Apply the friction impulse, measuring the exact work of each
++		// incremental impulse from its instantaneous pre/post J*v.
++		const float lambda1_before = constraint.mFrictionConstraint1.GetTotalLambda();
++		const float jv1_before = constraint.mFrictionConstraint1.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
++		if (constraint.mFrictionConstraint1.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t1, lambda1))
++		{
++			any_impulse_applied = true;
++			if (constraint.mReportContactSolved)
++			{
++				const float jv1_after = constraint.mFrictionConstraint1.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t1);
++				constraint.mFrictionWork -= (lambda1 - lambda1_before) * 0.5f * (jv1_before + jv1_after);
++			}
++		}
++
++		const float lambda2_before = constraint.mFrictionConstraint2.GetTotalLambda();
++		const float jv2_before = constraint.mFrictionConstraint2.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t2);
++		if (constraint.mFrictionConstraint2.SolveVelocityConstraintApplyLambda(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, constraint.mInvMass1, constraint.mInvMass2, t2, lambda2))
++		{
++			any_impulse_applied = true;
++			if (constraint.mReportContactSolved)
++			{
++				const float jv2_after = constraint.mFrictionConstraint2.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, t2);
++				constraint.mFrictionWork -= (lambda2 - lambda2_before) * 0.5f * (jv2_before + jv2_after);
++			}
++		}
++	}
++
++	// Apply angular friction
++	Vec3 ws_normal = constraint.GetWorldSpaceNormal();
++	if (angular_friction_active)
++	{
++		const float lambda_before = constraint.mAngularFrictionConstraint.GetTotalLambda();
++		const float jv_before = constraint.mAngularFrictionConstraint.GetRelativeVelocity(angular_velocity1, angular_velocity2, ws_normal);
++		if (constraint.mAngularFrictionConstraint.SolveVelocityConstraint(angular_velocity1, angular_velocity2, ws_normal, -max_angular_lambda, max_angular_lambda))
++		{
++			any_impulse_applied = true;
++			if (constraint.mReportContactSolved)
++			{
++				const float jv_after = constraint.mAngularFrictionConstraint.GetRelativeVelocity(angular_velocity1, angular_velocity2, ws_normal);
++				constraint.mFrictionWork -= (constraint.mAngularFrictionConstraint.GetTotalLambda() - lambda_before) * 0.5f * (jv_before + jv_after);
++			}
++		}
++	}
+ 
+ 	// Then apply all non-penetration constraints
+ 	for (uint32 i = 0; i < constraint.mNumContactPoints; ++i)
 diff --git a/Jolt/Physics/PhysicsUpdateContext.h b/Jolt/Physics/PhysicsUpdateContext.h
 --- a/Jolt/Physics/PhysicsUpdateContext.h
 +++ b/Jolt/Physics/PhysicsUpdateContext.h
@@ -561,8 +713,16 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +			ContactConstraintPart<EMotionType::Dynamic, EMotionType::Dynamic> friction;
 +			friction.SetTotalLambda(0.0f);
 +			friction.CalculateConstraintProperties(inInvM1, inInvI1, inR1PlusU, inv_m2, inv_i2, inR2, friction_direction, 0.0f);
++			const float friction_jv_before = outImpulses != nullptr
++				? friction.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, friction_direction)
++				: 0.0f;
 +			friction.SolveVelocityConstraint(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, inInvM1, inv_m2, friction_direction, -max_lambda_f, max_lambda_f);
 +			friction_impulse = friction.GetTotalLambda();
++			if (outImpulses != nullptr)
++			{
++				const float friction_jv_after = friction.GetRelativeVelocity(linear_velocity1, angular_velocity1, linear_velocity2, angular_velocity2, friction_direction);
++				outImpulses->mFrictionEnergyAbsorbed = max(0.0f, -friction_impulse * 0.5f * (friction_jv_before + friction_jv_after));
++			}
 +		}
 +	}
 +
@@ -640,3 +800,32 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
  						SoftBodyMotionProperties *soft_mp = static_cast<SoftBodyMotionProperties *>(body2.GetMotionProperties());
  						const SoftBodyShape *soft_shape = static_cast<const SoftBodyShape *>(body2.GetShape());
  
+
+diff --git a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h b/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
+--- a/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
++++ b/Jolt/Physics/Constraints/ConstraintPart/AngularFrictionConstraintPart.h
+@@ -100,6 +100,22 @@
+ 	}
+ 
+-	/// See: AngleConstraintPart::SolveVelocityConstraint
+-	inline bool					SolveVelocityConstraint
++	/// Get the signed relative angular velocity J*v along this constraint axis.
++	inline float					GetRelativeVelocity(Vec3Arg inAngularVelocity1, Vec3Arg inAngularVelocity2, Vec3Arg inWorldSpaceAxis) const
++	{
++		if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
++			return inWorldSpaceAxis.Dot(inAngularVelocity1 - inAngularVelocity2);
++		else if constexpr (Type1 != EMotionType::Static)
++			return inWorldSpaceAxis.Dot(inAngularVelocity1);
++		else if constexpr (Type2 != EMotionType::Static)
++			return -inWorldSpaceAxis.Dot(inAngularVelocity2);
++		else
++		{
++			JPH_ASSERT(false); // Static vs static is nonsensical!
++			return 0.0f;
++		}
++	}
++
++	/// See: AngleConstraintPart::SolveVelocityConstraint
++	inline bool					SolveVelocityConstraint
+ 	{
+ 		float jv;
