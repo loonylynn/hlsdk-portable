@@ -14,6 +14,7 @@
 #include "xash_jphys_builder.h"
 #include "physics_jolt/shadow_controller.h"
 #include "physics_jolt/contact_snapshot.h"
+#include "physics_jolt/player_controller.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -4235,9 +4236,7 @@ namespace
 				// GoldSrc stores movement velocity relative to its support.
 				// Compute the controller response in that frame, then restore
 				// support velocity before submitting a world-space Jolt velocity.
-				Vec3 currentVelocity = currentWorldVelocity - groundVelocity;
-				if( currentVelocity.LengthSq() < 1.0e-6f )
-					currentVelocity = Vec3::sZero();
+				Vec3 relativeVelocity = currentWorldVelocity - groundVelocity;
 
 				float fraction = 1.0f;
 				if( collider.secondsToArrival > 0.0f )
@@ -4255,9 +4254,9 @@ namespace
 						float( positionR.GetZ() ) );
 					const Vec3 positionError = collider.targetPosition - currentPosition;
 
-					// Source CPlayerController::ComputeController calculates a
-					// bounded position correction and damping correction, then
-					// clamps each axis against its current maximum-speed vector.
+					// Source CPlayerController owns a separate per-axis velocity
+					// controller. Do not reuse the carried-prop shadow controller:
+					// PMove remains the source of the player's base locomotion.
 					Vec3 maximumSpeed = collider.maximumSpeed;
 					if( !collider.updatedSinceLast )
 					{
@@ -4265,27 +4264,12 @@ namespace
 						maximumSpeed = Vec3( staleLimit, staleLimit, staleLimit );
 					}
 
-					controllerAcceleration = positionError * scaleDelta - currentVelocity;
-					for( int axis = 0; axis < 3; ++axis )
-					{
-						const float limit = (std::max)( 0.0f, maximumSpeed[axis] );
-						float component = controllerAcceleration[axis];
-						if( component > limit )
-							component = limit;
-						else if( component < -limit )
-							component = -limit;
-
-						if( axis == 0 )
-							controllerAcceleration.SetX( component );
-						else if( axis == 1 )
-							controllerAcceleration.SetY( component );
-						else
-							controllerAcceleration.SetZ( component );
-					}
-
-					nextWorldVelocity =
-						currentVelocity + controllerAcceleration + groundVelocity;
-					controllerUpdated = true;
+					controllerUpdated =
+						JoltPhysicsBackend::ComputePlayerController(
+							relativeVelocity, positionError, maximumSpeed,
+							scaleDelta, 1.0f, &controllerAcceleration );
+					if( controllerUpdated )
+						nextWorldVelocity = relativeVelocity + groundVelocity;
 				}
 			}
 
