@@ -22,6 +22,7 @@
 #include	"gamerules.h"
 #include	"game.h"
 #include "xash_physint.h"
+#include "exportdef.h"
 
 bool g_fIsXash3D = false;
 
@@ -134,7 +135,7 @@ static void GameShutdown( void )
 	NPCPhysics_Shutdown();
 }
 
-int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
+EXPORT int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
 {
 	if( !pFunctionTable || !interfaceVersion ||
 		*interfaceVersion != NEW_DLL_FUNCTIONS_VERSION )
