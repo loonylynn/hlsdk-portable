@@ -85,6 +85,10 @@ namespace
 	static constexpr ObjectLayer DYNAMIC_PROP_OBJECT_LAYER = 5;
 	// GoldSrc players are mirrored by dynamic, rotation-locked Jolt shadow bodies.
 	static constexpr ObjectLayer PLAYER_CONTROLLER_OBJECT_LAYER = 6;
+	// Source CBasePlayer::IsRideablePhysics uses a strict 2x player-mass threshold.
+	static constexpr float NPC_PHYSICS_PLAYER_CONTROLLER_MASS = 85.0f;
+	static constexpr float NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS =
+		NPC_PHYSICS_PLAYER_CONTROLLER_MASS * 2.0f;
 	static constexpr uint32_t RAGDOLL_MAX_BODIES = 4096;
 	static constexpr uint32_t RAGDOLL_MAX_BODY_PAIRS = 8192;
 	static constexpr uint32_t RAGDOLL_MAX_CONTACT_CONSTRAINTS = 8192;
@@ -3801,9 +3805,14 @@ namespace
 		edict_t *ground = player->v.groundentity;
 		Vec3 groundVelocity = Vec3::sZero();
 		const int propIndex = NPCPhysics_FindDynamicProp( ground );
-		if( propIndex >= 0 )
+		const NPCPhysicsDynamicProp *rideableProp = propIndex >= 0
+			? &g_dynamicProps[propIndex] : NULL;
+		const bool hasRideableDynamicGround = rideableProp &&
+			std::isfinite( rideableProp->mass ) &&
+			rideableProp->mass > NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS;
+		if( hasRideableDynamicGround )
 		{
-			const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
+			const NPCPhysicsDynamicProp &prop = *rideableProp;
 			if( !prop.bodyID.IsInvalid() && bodyInterface.IsAdded( prop.bodyID ) )
 			{
 				RVec3 bodyPosition;
@@ -3858,8 +3867,8 @@ namespace
 		}
 
 		if( playerCollider && playerCollider->isPlayerController &&
-			( propIndex < 0 || !playerCollider->hasGroundAnchor ||
-			  playerCollider->groundBodyID != g_dynamicProps[propIndex].bodyID ) )
+			( !hasRideableDynamicGround || !playerCollider->hasGroundAnchor ||
+			  playerCollider->groundBodyID != rideableProp->bodyID ) )
 		{
 			playerCollider->groundBodyID = BodyID();
 			playerCollider->groundEntityIndex = -1;
@@ -3907,7 +3916,9 @@ namespace
 			return;
 
 		const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-		if( prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
+		if( !std::isfinite( prop.mass ) ||
+			prop.mass <= NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS ||
+			prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
 			return;
 
 		RVec3 bodyPosition;
@@ -4038,7 +4049,7 @@ namespace
 						EAllowedDOFs::TranslationZ;
 					bodySettings.mOverrideMassProperties =
 						EOverrideMassProperties::CalculateInertia;
-					bodySettings.mMassPropertiesOverride.mMass = 85.0f;
+					bodySettings.mMassPropertiesOverride.mMass = NPC_PHYSICS_PLAYER_CONTROLLER_MASS;
 					bodySettings.mGravityFactor = 0.0f;
 					bodySettings.mLinearDamping = 0.0f;
 					bodySettings.mAngularDamping = 100.0f;
@@ -4090,7 +4101,7 @@ namespace
 					"[NPC physics] Added %s hull: entity=%d half=(%.1f %.1f %.1f) mass=%.1f.\n",
 					isPlayerController ? "dynamic player-shadow" : "kinematic actor",
 					entityIndex, halfExtents.GetX(), halfExtents.GetY(),
-					halfExtents.GetZ(), isPlayerController ? 85.0f : 0.0f
+					halfExtents.GetZ(), isPlayerController ? NPC_PHYSICS_PLAYER_CONTROLLER_MASS : 0.0f
 				);
 				continue;
 			}
