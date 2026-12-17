@@ -522,6 +522,7 @@ namespace
 		float errorTime;
 		float error;
 		float contactAmount;
+		float nextDebugTime;
 		float savedMass;
 		float savedAngularDamping;
 		bool massOverrideApplied;
@@ -544,6 +545,7 @@ namespace
 			  errorTime( -1.0f ),
 			  error( 0.0f ),
 			  contactAmount( 0.0f ),
+			  nextDebugTime( 0.0f ),
 			  savedMass( 0.0f ),
 			  savedAngularDamping( 0.0f ),
 			  massOverrideApplied( false ),
@@ -4312,18 +4314,59 @@ namespace
 				!std::isfinite( currentWorldVelocity.GetZ() ) )
 				continue;
 
+			const Vec3 playerOrigin(
+				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+			const Vec3 groundVelocity =
+				NPCPhysics_GetPlayerDynamicGroundVelocity(
+					player, bodyInterface, playerOrigin );
+
+			// sv_npc_vphysics_debug now exposes the support/controller state
+			// involved in the physbox ride-height and lateral-drift path. Keep
+			// this throttled because UpdatePlayerControllers runs per fixed step.
+			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+				gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
+				player->v.groundentity && !player->v.groundentity->free )
+			{
+				edict_t *ground = player->v.groundentity;
+				const int supportPropIndex = NPCPhysics_FindDynamicProp( ground );
+				const NPCPhysicsDynamicProp *supportProp = supportPropIndex >= 0
+					? &g_dynamicProps[supportPropIndex] : NULL;
+				const float supportMass =
+					supportProp ? supportProp->GetMass() : 0.0f;
+				const bool rideableSupport = supportProp &&
+					supportProp->physicsObject &&
+					supportProp->physicsObject->IsCollisionEnabled() &&
+					JoltPhysicsBackend::IsRideablePlayerSupport(
+						supportMass, NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
+					!supportProp->GetBodyID().IsInvalid() &&
+					bodyInterface.IsAdded( supportProp->GetBodyID() );
+				const Vec3 relativeShadowVelocity =
+					currentWorldVelocity - groundVelocity;
+				const char *groundClass = STRING( ground->v.classname );
+				ALERT(
+					at_console,
+					"[Jolt player] Support: player=%d ground=%d class='%s' prop=%d mass=%.1f rideable=%d onground=%d touched=%d controller=%d pmove-v=(%.1f %.1f %.1f) ground-v=(%.1f %.1f %.1f) shadow-world-v=(%.1f %.1f %.1f) shadow-relative-v=(%.1f %.1f %.1f).\n",
+					collider.entityIndex, ENTINDEX( ground ),
+					groundClass ? groundClass : "unknown",
+					supportProp ? supportProp->entityIndex : 0,
+					supportMass, rideableSupport ? 1 : 0,
+					( player->v.flags & FL_ONGROUND ) ? 1 : 0,
+					collider.touchedPhysics ? 1 : 0,
+					collider.controllerEnabled ? 1 : 0,
+					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2],
+					groundVelocity.GetX(), groundVelocity.GetY(), groundVelocity.GetZ(),
+					currentWorldVelocity.GetX(), currentWorldVelocity.GetY(), currentWorldVelocity.GetZ(),
+					relativeShadowVelocity.GetX(), relativeShadowVelocity.GetY(),
+					relativeShadowVelocity.GetZ() );
+				collider.nextPushDebugTime = gpGlobals->time + 0.5f;
+			}
+
 			Vec3 nextWorldVelocity = currentWorldVelocity;
 			Vec3 controllerAcceleration = Vec3::sZero();
 			bool controllerUpdated = false;
 
 			if( collider.controllerEnabled )
 			{
-				const Vec3 playerOrigin(
-					player->v.origin[0], player->v.origin[1], player->v.origin[2] );
-				const Vec3 groundVelocity =
-					NPCPhysics_GetPlayerDynamicGroundVelocity(
-						player, bodyInterface, playerOrigin );
-
 				// GoldSrc stores movement velocity relative to its support.
 				// Compute the controller response in that frame, then restore
 				// support velocity before submitting a world-space Jolt velocity.
@@ -8251,6 +8294,32 @@ namespace
 			bodyInterface.SetLinearAndAngularVelocity(
 				grab.bodyID, linearVelocity, worldAngularVelocity );
 
+			// Report target lag, solver contacts and commanded body velocity
+			// while a prop is held. This is the telemetry needed to diagnose
+			// wall tunnelling, runaway angular correction and release snaps.
+			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+				gpGlobals && gpGlobals->time >= grab.nextDebugTime )
+			{
+				const Vec3 grabPositionError =
+					grab.targetPosition - currentOrigin;
+				const std::vector<JoltPhysicsBackend::ContactSnapshot> grabContacts =
+					g_npcPhysics.contactListener.GetGrabContacts( grab.bodyID );
+				ALERT(
+					at_console,
+					"[Jolt physbox] Grab state: player=%d prop=%d mass=%.1f error=%.2f contact-scale=%.2f contacts=%u heavy-planes=%u origin=(%.1f %.1f %.1f) target=(%.1f %.1f %.1f) v=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
+					grab.playerEntityIndex, grab.propEntityIndex, grab.savedMass,
+					grabPositionError.Length(), grab.contactAmount,
+					static_cast<unsigned int>( grabContacts.size() ),
+					static_cast<unsigned int>( heavyContactNormals.size() ),
+					currentOrigin.GetX(), currentOrigin.GetY(), currentOrigin.GetZ(),
+					grab.targetPosition.GetX(), grab.targetPosition.GetY(),
+					grab.targetPosition.GetZ(),
+					linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ(),
+					worldAngularVelocity.GetX(), worldAngularVelocity.GetY(),
+					worldAngularVelocity.GetZ() );
+				grab.nextDebugTime = gpGlobals->time + 0.25f;
+			}
+
 			// Source CGrabController::Simulate advances this timer by the
 			// actual physics delta, not by render-frame count.
 			if( std::isfinite( grab.errorTime ) )
@@ -9231,24 +9300,17 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.GetBodyID();
 	grab.relativeRotation = alignedRotation;
-	// The GoldSrc entity bounds are synchronized to the world-aligned
-	// collision bounds. Transform their centre back into object space,
-	// matching Source's WorldSpaceCenter attachment pivot.
-	const ::Vector worldBoundsCenter =
-		( targetEntity->v.mins + targetEntity->v.maxs ) * 0.5f;
-	const bool hasValidEntityBounds =
-		std::isfinite( worldBoundsCenter[0] ) &&
-		std::isfinite( worldBoundsCenter[1] ) &&
-		std::isfinite( worldBoundsCenter[2] ) &&
-		targetEntity->v.maxs[0] - targetEntity->v.mins[0] > 0.001f &&
-		targetEntity->v.maxs[1] - targetEntity->v.mins[1] > 0.001f &&
-		targetEntity->v.maxs[2] - targetEntity->v.mins[2] > 0.001f;
-	grab.localCenterFromOrigin = hasValidEntityBounds
-		? currentBodyRotation.Conjugated() * Vec3(
-			worldBoundsCenter[0],
-			worldBoundsCenter[1],
-			worldBoundsCenter[2] )
-		: prop.GetCollisionShape()->GetCenterOfMass() + shapeBounds.GetCenter();
+	// GetLocalBounds is expressed relative to the shape COM. Convert its
+	// centre back to model-origin space once and keep that local pivot for the
+	// entire hold. Do not derive it from pev->mins/maxs: UpdateDynamicProps
+	// writes those as a rotated world AABB, whose centre is not a stable
+	// object-local point for asymmetric or rotated collision geometry.
+	grab.localCenterFromOrigin =
+		prop.GetCollisionShape()->GetCenterOfMass() + shapeBounds.GetCenter();
+	if( !std::isfinite( grab.localCenterFromOrigin.GetX() ) ||
+		!std::isfinite( grab.localCenterFromOrigin.GetY() ) ||
+		!std::isfinite( grab.localCenterFromOrigin.GetZ() ) )
+		return FALSE;
 	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.targetPosition = Vec3(
 		float( bodyInterface.GetPosition( prop.GetBodyID() ).GetX() ),
