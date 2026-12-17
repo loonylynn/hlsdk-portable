@@ -44,6 +44,7 @@ PhysicsObject::PhysicsObject(
 	  m_collisionLayer( collisionLayer ),
 	  m_originalMotionType( motionType ),
 	  m_gravityFactor( gravityFactor ),
+	  m_gravityEnabled( gravityFactor != 0.0f ),
 	  m_alive( true ),
 	  m_deleteQueued( false )
 {
