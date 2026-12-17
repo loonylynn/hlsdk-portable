@@ -206,7 +206,8 @@ bool PhysicsObject::GetDamping(
 	if( !IsAlive() )
 		return false;
 	JPH::BodyLockRead lock( lockInterface, m_bodyID );
-	if( !lock.Succeeded() )
+	if( !lock.Succeeded() ||
+		lock.GetBody().GetMotionType() == JPH::EMotionType::Static )
 		return false;
 	const JPH::MotionProperties *motion = lock.GetBody().GetMotionProperties();
 	if( !motion )
@@ -225,7 +226,8 @@ bool PhysicsObject::SetDamping(
 		!IsFiniteNonNegative( angularDamping ) )
 		return false;
 	JPH::BodyLockWrite lock( lockInterface, m_bodyID );
-	if( !lock.Succeeded() )
+	if( !lock.Succeeded() ||
+		lock.GetBody().GetMotionType() == JPH::EMotionType::Static )
 		return false;
 	JPH::MotionProperties *motion = lock.GetBody().GetMotionProperties();
 	if( !motion )
@@ -243,6 +245,8 @@ bool PhysicsObject::SetMass(
 		return false;
 	JPH::BodyLockWrite lock( lockInterface, m_bodyID );
 	if( !lock.Succeeded() )
+		return false;
+	if( lock.GetBody().GetMotionType() != JPH::EMotionType::Dynamic )
 		return false;
 	JPH::MotionProperties *motion = lock.GetBody().GetMotionProperties();
 	if( !motion || motion->GetInverseMass() <= 0.0f )
