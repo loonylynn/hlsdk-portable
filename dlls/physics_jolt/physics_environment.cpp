@@ -1,6 +1,9 @@
 #include "physics_environment.h"
+#include "physics_constraint.h"
 
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
 
 #include <new>
 
@@ -25,7 +28,7 @@ PhysicsObject *PhysicsEnvironment::RegisterObject(
 	float mass,
 	bool motionEnabled )
 {
-	if( !m_system || bodyID.IsInvalid() || entityIndex <= 0 ||
+	if( m_inSimulation || !m_system || bodyID.IsInvalid() || entityIndex <= 0 ||
 		!collisionShape.GetPtr() )
 		return nullptr;
 
@@ -83,11 +86,126 @@ bool PhysicsEnvironment::OwnsObject( const PhysicsObject *object ) const
 	return false;
 }
 
+bool PhysicsEnvironment::OwnsConstraint(
+	const PhysicsConstraint *constraint ) const
+{
+	if( !constraint )
+		return false;
+	for( const std::unique_ptr<PhysicsConstraint> &entry : m_constraints )
+		if( entry.get() == constraint )
+			return true;
+	return false;
+}
+
+PhysicsConstraint *PhysicsEnvironment::CreateFixedConstraint(
+	PhysicsObject *firstObject,
+	PhysicsObject *secondObject,
+	bool autoDetectPoint )
+{
+	if( m_inSimulation || !m_system ||
+		!OwnsObject( firstObject ) || !OwnsObject( secondObject ) ||
+		firstObject == secondObject ||
+		!firstObject->IsAlive() || !secondObject->IsAlive() )
+		return nullptr;
+
+	const JPH::BodyID firstBodyID = firstObject->GetBodyID();
+	const JPH::BodyID secondBodyID = secondObject->GetBodyID();
+	if( firstBodyID.IsInvalid() || secondBodyID.IsInvalid() )
+		return nullptr;
+
+	const JPH::BodyLockInterfaceNoLock &lockInterface =
+		m_system->GetBodyLockInterfaceNoLock();
+	JPH::BodyLockRead firstLock( lockInterface, firstBodyID );
+	JPH::BodyLockRead secondLock( lockInterface, secondBodyID );
+	if( !firstLock.Succeeded() || !secondLock.Succeeded() )
+		return nullptr;
+
+	JPH::FixedConstraintSettings settings;
+	settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+	settings.mAutoDetectPoint = autoDetectPoint;
+
+	JPH::Ref<JPH::Constraint> nativeConstraint =
+		settings.Create( firstLock.GetBody(), secondLock.GetBody() );
+	if( !nativeConstraint.GetPtr() )
+		return nullptr;
+
+	std::unique_ptr<PhysicsConstraint> constraint(
+		new( std::nothrow ) PhysicsConstraint(
+			this, firstObject, secondObject, nativeConstraint ) );
+	if( !constraint )
+		return nullptr;
+
+	PhysicsConstraint *result = constraint.get();
+	m_constraints.push_back( std::move( constraint ) );
+	m_system->AddConstraint( nativeConstraint.GetPtr() );
+	return result;
+}
+
+bool PhysicsEnvironment::DestroyConstraint( PhysicsConstraint *constraint )
+{
+	if( !OwnsConstraint( constraint ) || !constraint->IsAlive() )
+		return false;
+
+	constraint->MarkForDeletion();
+	if( m_inSimulation )
+	{
+		m_constraintDeleteQueue.push_back( constraint );
+		return true;
+	}
+
+	DestroyConstraintImmediately( constraint );
+	return true;
+}
+
+void PhysicsEnvironment::DestroyConstraintImmediately(
+	PhysicsConstraint *constraint )
+{
+	if( !OwnsConstraint( constraint ) )
+		return;
+
+	JPH::Constraint *nativeConstraint = constraint->GetNativeConstraint();
+	if( m_system && nativeConstraint )
+		m_system->RemoveConstraint( nativeConstraint );
+
+	constraint->MarkDestroyed();
+	for( std::size_t i = 0; i < m_constraints.size(); ++i )
+	{
+		if( m_constraints[i].get() == constraint )
+		{
+			m_constraints.erase( m_constraints.begin() + i );
+			break;
+		}
+	}
+}
+
+std::size_t PhysicsEnvironment::GetConstraintCount() const
+{
+	return m_constraints.size();
+}
+
+void PhysicsEnvironment::DestroyConstraintsForObject( PhysicsObject *object )
+{
+	if( !object )
+		return;
+
+	for( std::size_t i = m_constraints.size(); i > 0; --i )
+	{
+		PhysicsConstraint *constraint = m_constraints[i - 1].get();
+		if( constraint &&
+			( constraint->GetFirstObject() == object ||
+			  constraint->GetSecondObject() == object ) )
+			DestroyConstraint( constraint );
+	}
+}
+
 bool PhysicsEnvironment::DestroyObject( PhysicsObject *object )
 {
 	if( !OwnsObject( object ) || !object->IsAlive() )
 		return false;
 
+	// Constraints must leave the Jolt solver before either connected body
+	// can be removed. The queues are flushed in that same dependency order.
+	DestroyConstraintsForObject( object );
 	object->MarkForDeletion();
 	if( m_inSimulation )
 	{
@@ -104,6 +222,7 @@ void PhysicsEnvironment::DestroyImmediately( PhysicsObject *object )
 	if( !OwnsObject( object ) )
 		return;
 
+	DestroyConstraintsForObject( object );
 	const JPH::BodyID bodyID = object->GetBodyID();
 	if( m_system && !bodyID.IsInvalid() )
 	{
@@ -129,7 +248,11 @@ void PhysicsEnvironment::FlushDeleteQueue()
 	if( m_inSimulation )
 		return;
 
-	for( size_t i = 0; i < m_deleteQueue.size(); ++i )
+	for( std::size_t i = 0; i < m_constraintDeleteQueue.size(); ++i )
+		DestroyConstraintImmediately( m_constraintDeleteQueue[i] );
+	m_constraintDeleteQueue.clear();
+
+	for( std::size_t i = 0; i < m_deleteQueue.size(); ++i )
 		DestroyImmediately( m_deleteQueue[i] );
 	m_deleteQueue.clear();
 }
@@ -137,7 +260,11 @@ void PhysicsEnvironment::FlushDeleteQueue()
 void PhysicsEnvironment::DestroyAll()
 {
 	m_inSimulation = false;
+	m_constraintDeleteQueue.clear();
 	m_deleteQueue.clear();
+
+	while( !m_constraints.empty() )
+		DestroyConstraintImmediately( m_constraints.back().get() );
 
 	while( !m_objects.empty() )
 		DestroyImmediately( m_objects.back().get() );
@@ -159,7 +286,7 @@ bool PhysicsEnvironment::IsInSimulation() const
 	return m_inSimulation;
 }
 
-size_t PhysicsEnvironment::GetObjectCount() const
+std::size_t PhysicsEnvironment::GetObjectCount() const
 {
 	return m_objects.size();
 }
