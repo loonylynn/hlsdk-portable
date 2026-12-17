@@ -139,6 +139,22 @@ bool PhysicsObject::EnableCollisions(
 	return true;
 }
 
+bool PhysicsObject::SetCollisionLayer(
+	JPH::BodyInterface &bodyInterface,
+	JPH::ObjectLayer collisionLayer )
+{
+	if( !IsAdded( bodyInterface ) ||
+		collisionLayer == DISABLED_OBJECT_LAYER )
+		return false;
+
+	// Keep the cached layer in sync so a later EnableCollisions(true) restores
+	// the currently selected normal/held state rather than a stale layer.
+	m_collisionLayer = collisionLayer;
+	if( m_collisionEnabled )
+		bodyInterface.SetObjectLayer( m_bodyID, collisionLayer );
+	return true;
+}
+
 bool PhysicsObject::EnableGravity(
 	JPH::BodyInterface &bodyInterface, bool enabled )
 {
