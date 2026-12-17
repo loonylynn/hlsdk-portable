@@ -4320,8 +4320,8 @@ namespace
 				NPCPhysics_GetPlayerDynamicGroundVelocity(
 					player, bodyInterface, playerOrigin );
 
-			// Expose support/controller state for the physbox ride-height and
-			// lateral-drift path. Keep this always-on but throttled because
+			// When explicitly enabled, expose support/controller state for
+			// the physbox ride-height and lateral-drift path. Throttle because
 			// UpdatePlayerControllers runs per fixed step.
 			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
 				gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
