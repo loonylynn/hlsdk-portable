@@ -62,6 +62,7 @@ public:
 		float otherMass );
 	FrictionSnapshot GetFrictionSnapshot( const JPH::BodyID &body ) const;
 	void InvalidateFrictionContacts( const JPH::BodyID &body );
+	FrictionSnapshotCache &GetFrictionSnapshotCache();
 
 	bool DestroyObject( PhysicsObject *object );
 	void DestroyAll();
