@@ -784,6 +784,18 @@ namespace
 		}
 	};
 
+	struct NPCPhysicsPendingGrabContact
+	{
+		BodyID heldBodyID;
+		BodyID otherBodyID;
+		Vec3 intoContactNormal;
+		float otherMass;
+		NPCPhysicsPendingGrabContact()
+			: heldBodyID(), otherBodyID(),
+			  intoContactNormal( 0.0f, 0.0f, 0.0f ),
+			  otherMass( FLT_MAX ) {}
+	};
+
 	struct NPCPhysicsPendingMovableImpact
 	{
 		int entityIndex;
@@ -842,6 +854,7 @@ namespace
 			ContactSettings &settings ) override
 		{
 			QueueSeparationContacts( body1, body2, manifold );
+			QueueGrabContacts( body1, body2, manifold );
 			RequestPlayerControllerContactReporting( body1, body2, settings );
 			const ObjectLayer layer1 = body1.GetObjectLayer();
 			const ObjectLayer layer2 = body2.GetObjectLayer();
@@ -1024,6 +1037,7 @@ namespace
 			ContactSettings &settings ) override
 		{
 			QueueSeparationContacts( body1, body2, manifold );
+			QueueGrabContacts( body1, body2, manifold );
 			RequestPlayerControllerContactReporting( body1, body2, settings );
 			QueueMovableObjectImpact( body1, body2, manifold );
 			QueueContactDiagnostic( body1, body2, manifold );
@@ -1048,6 +1062,29 @@ namespace
 			std::lock_guard<std::mutex> lock( m_mutex );
 			std::vector<NPCPhysicsPendingPlayerControllerContact> result;
 			result.swap( m_playerControllerContacts );
+			return result;
+		}
+
+		void BeginGrabContactStep()
+		{
+			std::lock_guard<std::mutex> lock( m_mutex );
+			m_pendingGrabContacts.clear();
+		}
+
+		void PublishGrabContactStep()
+		{
+			std::lock_guard<std::mutex> lock( m_mutex );
+			m_publishedGrabContacts.swap( m_pendingGrabContacts );
+			m_pendingGrabContacts.clear();
+		}
+
+		std::vector<NPCPhysicsPendingGrabContact> GetGrabContacts( const BodyID &heldBodyID )
+		{
+			std::vector<NPCPhysicsPendingGrabContact> result;
+			std::lock_guard<std::mutex> lock( m_mutex );
+			for( size_t i = 0; i < m_publishedGrabContacts.size(); ++i )
+				if( m_publishedGrabContacts[i].heldBodyID == heldBodyID )
+					result.push_back( m_publishedGrabContacts[i] );
 			return result;
 		}
 
@@ -1107,10 +1144,53 @@ namespace
 			m_contactDiagnostics.clear();
 			m_activeContactDiagnostics.clear();
 			m_playerControllerContacts.clear();
+			m_pendingGrabContacts.clear();
+			m_publishedGrabContacts.clear();
 			m_movableImpacts.clear();
 		}
 
 	private:
+		void QueueSingleGrabContact( const Body &heldBody, const Body &otherBody,
+			const Vec3 &intoContactNormal )
+		{
+			if( heldBody.GetObjectLayer() != DYNAMIC_PROP_OBJECT_LAYER ||
+				heldBody.GetMotionType() != EMotionType::Dynamic ||
+				otherBody.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER )
+				return;
+			const float normalLength = intoContactNormal.Length();
+			if( !std::isfinite( normalLength ) || normalLength <= 0.0001f )
+				return;
+
+			NPCPhysicsPendingGrabContact contact;
+			contact.heldBodyID = heldBody.GetID();
+			contact.otherBodyID = otherBody.GetID();
+			contact.intoContactNormal = intoContactNormal / normalLength;
+			if( otherBody.GetMotionType() == EMotionType::Dynamic )
+			{
+				const MotionProperties *motion = otherBody.GetMotionProperties();
+				const float inverseMass = motion ? motion->GetInverseMass() : 0.0f;
+				if( std::isfinite( inverseMass ) && inverseMass > 0.0f )
+					contact.otherMass = 1.0f / inverseMass;
+			}
+			if( !std::isfinite( contact.otherMass ) || contact.otherMass <= 0.0f )
+				contact.otherMass = FLT_MAX;
+			std::lock_guard<std::mutex> lock( m_mutex );
+			if( m_pendingGrabContacts.size() < RAGDOLL_MAX_CONTACT_CONSTRAINTS )
+				m_pendingGrabContacts.push_back( contact );
+		}
+
+		void QueueGrabContacts( const Body &body1, const Body &body2,
+			const ContactManifold &manifold )
+		{
+			if( manifold.mRelativeContactPointsOn1.empty() )
+				return;
+			// Jolt's manifold normal points from body 1 toward body 2.
+			if( body1.GetObjectLayer() == DYNAMIC_PROP_OBJECT_LAYER )
+				QueueSingleGrabContact( body1, body2, manifold.mWorldSpaceNormal );
+			if( body2.GetObjectLayer() == DYNAMIC_PROP_OBJECT_LAYER )
+				QueueSingleGrabContact( body2, body1, -manifold.mWorldSpaceNormal );
+		}
+
 		void QueueSeparationContactForBody(
 			const Body &ragdollBody,
 			const Body &otherBody,
@@ -1512,6 +1592,8 @@ namespace
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_contactDiagnostics;
 		std::vector<NPCPhysicsPendingContactDiagnostic> m_activeContactDiagnostics;
 		std::vector<NPCPhysicsPendingPlayerControllerContact> m_playerControllerContacts;
+		std::vector<NPCPhysicsPendingGrabContact> m_pendingGrabContacts;
+		std::vector<NPCPhysicsPendingGrabContact> m_publishedGrabContacts;
 		std::vector<NPCPhysicsPendingMovableImpact> m_movableImpacts;
 	};
 
@@ -7647,99 +7729,37 @@ namespace
 	{
 		heavyContactNormals.clear();
 		if( !g_npcPhysics.initialized || !g_npcPhysics.system ||
-			prop.bodyID.IsInvalid() || !prop.collisionShape.GetPtr() )
+			prop.bodyID.IsInvalid() ||
+			!g_npcPhysics.system->GetBodyInterface().IsAdded( prop.bodyID ) )
 			return false;
 
-		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
-		if( !bodyInterface.IsAdded( prop.bodyID ) )
-			return false;
-
-		const RMat44 transform = bodyInterface.GetWorldTransform( prop.bodyID );
-		const RVec3 baseOffset = transform.GetTranslation();
-		CollideShapeSettings settings;
-		settings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
-		settings.mMaxSeparationDistance = 0.05f;
-
-		AllHitCollisionCollector<CollideShapeCollector> collector;
-		const NPCPhysicsExcludeBodyFilter bodyFilter( prop.bodyID );
-		g_npcPhysics.system->GetNarrowPhaseQuery().CollideShape(
-			prop.collisionShape.GetPtr(),
-			Vec3::sReplicate( 1.0f ),
-			transform,
-			settings,
-			baseOffset,
-			collector,
-			BroadPhaseLayerFilter(),
-			RagdollEnvironmentObjectLayerFilter(),
-			bodyFilter
-		);
-
+		const std::vector<NPCPhysicsPendingGrabContact> contacts =
+			g_npcPhysics.contactListener.GetGrabContacts( prop.bodyID );
 		bool touchingHeavyObject = false;
 		heavyContactNormals.reserve( 8 );
-		for( size_t i = 0; i < collector.mHits.size(); ++i )
+		for( size_t i = 0; i < contacts.size(); ++i )
 		{
-			const CollideShapeResult &hit = collector.mHits[i];
-			if( hit.mBodyID2.IsInvalid() || hit.mPenetrationDepth < -0.05f ||
-				bodyInterface.GetObjectLayer( hit.mBodyID2 ) == PLAYER_CONTROLLER_OBJECT_LAYER )
+			const NPCPhysicsPendingGrabContact &contact = contacts[i];
+			if( contact.otherBodyID.IsInvalid() ||
+				!g_npcPhysics.system->GetBodyInterface().IsAdded( contact.otherBodyID ) ||
+				contact.otherMass <= loadWeight )
 				continue;
-
-			bool heavyContact = false;
-			const EMotionType otherMotion =
-				bodyInterface.GetMotionType( hit.mBodyID2 );
-			if( otherMotion != EMotionType::Dynamic )
-			{
-				heavyContact = true;
-			}
-			else
-			{
-				BodyLockRead otherLock(
-					g_npcPhysics.system->GetBodyLockInterface(), hit.mBodyID2 );
-				if( otherLock.Succeeded() )
-				{
-					const MotionProperties *otherMotionProperties =
-						otherLock.GetBody().GetMotionProperties();
-					if( !otherMotionProperties )
-					{
-						heavyContact = true;
-					}
-					else
-					{
-						const float inverseMass = otherMotionProperties->GetInverseMass();
-						const float otherMass =
-							( std::isfinite( inverseMass ) && inverseMass > 0.0f )
-							? 1.0f / inverseMass : FLT_MAX;
-						heavyContact = otherMass > loadWeight;
-					}
-				}
-			}
-
-			if( !heavyContact )
-				continue;
-
 			touchingHeavyObject = true;
-
-			// With the held prop as shape 1, Jolt's penetration axis points
-			// from the held object toward shape 2. That is the same outward
-			// contact normal used by Source's PhysComputeSlideDirection.
-			Vec3 normal = hit.mPenetrationAxis;
+			Vec3 normal = contact.intoContactNormal;
 			const float normalLength = normal.Length();
 			if( !std::isfinite( normalLength ) || normalLength <= 0.0001f )
 				continue;
 			normal /= normalLength;
-
 			bool duplicate = false;
 			for( size_t n = 0; n < heavyContactNormals.size(); ++n )
-			{
 				if( heavyContactNormals[n].Dot( normal ) > 0.99f )
 				{
 					duplicate = true;
 					break;
 				}
-			}
 			if( !duplicate && heavyContactNormals.size() < 8 )
 				heavyContactNormals.push_back( normal );
 		}
-
 		return touchingHeavyObject;
 	}
 
@@ -8116,12 +8136,14 @@ namespace
 			NPCPhysics_UpdatePlayerControllers( bodyInterface, RAGDOLL_FIXED_STEP );
 			NPCPhysics_UpdatePlayerGrabs( bodyInterface, RAGDOLL_FIXED_STEP );
 
+			g_npcPhysics.contactListener.BeginGrabContactStep();
 			g_npcPhysics.system->Update(
 				RAGDOLL_FIXED_STEP,
 				1,
 				g_npcPhysics.tempAllocator,
 				&g_npcPhysics.jobs
 			);
+			g_npcPhysics.contactListener.PublishGrabContactStep();
 
 			NPCPhysics_ProcessPlayerControllerContacts( bodyInterface );
 			g_npcPhysics.fixedAccumulator -= RAGDOLL_FIXED_STEP;
