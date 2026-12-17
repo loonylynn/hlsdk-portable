@@ -10,6 +10,7 @@
 #pragma once
 
 #include "physics_object.h"
+#include "friction_snapshot.h"
 
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -48,6 +49,20 @@ public:
 	bool DestroyConstraint( PhysicsConstraint *constraint );
 	std::size_t GetConstraintCount() const;
 
+	void BeginContactStep();
+	void PublishContactStep();
+	void RecordFrictionContact(
+		const JPH::BodyID &body,
+		const JPH::BodyID &otherBody,
+		JPH::RVec3Arg contactPoint,
+		JPH::Vec3Arg surfaceNormal,
+		float normalForce,
+		float energyAbsorbed,
+		float frictionCoefficient,
+		float otherMass );
+	FrictionSnapshot GetFrictionSnapshot( const JPH::BodyID &body ) const;
+	void InvalidateFrictionContacts( const JPH::BodyID &body );
+
 	bool DestroyObject( PhysicsObject *object );
 	void DestroyAll();
 
@@ -67,6 +82,7 @@ private:
 	void DestroyConstraintsForObject( PhysicsObject *object );
 
 	JPH::PhysicsSystem *m_system;
+	FrictionSnapshotCache m_frictionSnapshots;
 	std::vector<std::unique_ptr<PhysicsObject>> m_objects;
 	std::vector<std::unique_ptr<PhysicsConstraint>> m_constraints;
 	std::vector<PhysicsObject *> m_deleteQueue;
