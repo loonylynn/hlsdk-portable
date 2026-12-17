@@ -18,6 +18,7 @@
 #include "physics_jolt/player_controller.h"
 #include "physics_jolt/player_support.h"
 #include "physics_jolt/physics_environment.h"
+#include "physics_jolt/module_api.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -26,8 +27,6 @@
 
 
 #include <Jolt/Jolt.h>
-#include <Jolt/RegisterTypes.h>
-#include <Jolt/Core/Factory.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -1720,16 +1719,19 @@ namespace
 		RagdollObjectLayerFilter objectLayerFilter;
 		RagdollBroadPhaseFilter broadPhaseFilter;
 		NPCPhysicsContactListener contactListener;
-		std::unique_ptr<PhysicsSystem> system;
+		PhysicsSystem *system;
 		std::unique_ptr<JoltPhysicsBackend::PhysicsEnvironment> environment;
-		JobSystemSingleThreaded jobs;
+		JobSystemSingleThreaded *jobs;
 		TempAllocatorImpl *tempAllocator;
+		void *runtime;
 		float fixedAccumulator;
 		bool initialized;
 
 		NPCPhysicsWorld()
-			: jobs(),
+			: system( NULL ),
+			  jobs( NULL ),
 			  tempAllocator( NULL ),
+			  runtime( NULL ),
 			  fixedAccumulator( 0.0f ),
 			  initialized( false )
 		{
@@ -1746,6 +1748,7 @@ namespace
 	static int g_msgRagdollPose = 0;
 	static int g_msgRagdollImpact = 0;
 	static xash_server_physics_api_s *g_serverPhysicsAPI = NULL;
+	static xash_jphys_module_api_t *g_jphysModule = NULL;
 	static xash_world_collision_mesh_api_s *g_worldCollisionMeshAPI = NULL;
 	static xash_brush_collision_mesh_api_s *g_brushCollisionMeshAPI = NULL;
 	static std::vector<unsigned char> g_jphysSidecarData;
@@ -1851,24 +1854,40 @@ namespace
 		if( g_npcPhysics.initialized )
 			return true;
 
-		// Jolt's job system allocates during Init(). Register the allocator first.
-		RegisterDefaultAllocator();
-		g_npcPhysics.jobs.Init( 2048 );
+		// The engine owns libjphys and supplies its versioned factory through
+		// pfnGetNativeObject. The module creates and owns the Jolt runtime.
+		if( !g_jphysModule || !g_jphysModule->CreateRuntime ||
+			!g_jphysModule->SetContactListener || !g_jphysModule->DestroyRuntime )
+		{
+			ALERT( at_console, "[NPC physics] Engine-loaded libjphys module is unavailable.\n" );
+			return false;
+		}
 
-		Factory::sInstance = new Factory();
-		RegisterTypes();
+		xash_jphys_runtime_desc_t runtimeDesc = {};
+		runtimeDesc.struct_size = sizeof( runtimeDesc );
+		runtimeDesc.max_bodies = RAGDOLL_MAX_BODIES;
+		runtimeDesc.max_body_pairs = RAGDOLL_MAX_BODY_PAIRS;
+		runtimeDesc.max_contact_constraints = RAGDOLL_MAX_CONTACT_CONSTRAINTS;
+		runtimeDesc.broad_phase_layer_interface = &g_npcPhysics.broadPhaseLayers;
+		runtimeDesc.object_vs_broad_phase_filter = &g_npcPhysics.broadPhaseFilter;
+		runtimeDesc.object_layer_pair_filter = &g_npcPhysics.objectLayerFilter;
 
-		g_npcPhysics.tempAllocator = new TempAllocatorImpl( 16 * 1024 * 1024 );
-		g_npcPhysics.system.reset( new PhysicsSystem() );
-		g_npcPhysics.system->Init(
-			RAGDOLL_MAX_BODIES,
-			0,
-			RAGDOLL_MAX_BODY_PAIRS,
-			RAGDOLL_MAX_CONTACT_CONSTRAINTS,
-			g_npcPhysics.broadPhaseLayers,
-			g_npcPhysics.broadPhaseFilter,
-			g_npcPhysics.objectLayerFilter
-		);
+		xash_jphys_runtime_handles_t runtimeHandles = {};
+		runtimeHandles.struct_size = sizeof( runtimeHandles );
+		if( !g_jphysModule->CreateRuntime( &runtimeDesc, &runtimeHandles ) ||
+			!runtimeHandles.runtime || !runtimeHandles.physics_system ||
+			!runtimeHandles.temp_allocator || !runtimeHandles.job_system )
+		{
+			if( runtimeHandles.runtime )
+				g_jphysModule->DestroyRuntime( runtimeHandles.runtime );
+			ALERT( at_console, "[NPC physics] libjphys could not create a Jolt runtime.\n" );
+			return false;
+		}
+
+		g_npcPhysics.runtime = runtimeHandles.runtime;
+		g_npcPhysics.system = static_cast<PhysicsSystem *>( runtimeHandles.physics_system );
+		g_npcPhysics.tempAllocator = static_cast<TempAllocatorImpl *>( runtimeHandles.temp_allocator );
+		g_npcPhysics.jobs = static_cast<JobSystemSingleThreaded *>( runtimeHandles.job_system );
 
 		// Jolt's documented defaults assume meters. The bridge intentionally
 		// uses GoldSrc inches throughout (including sv_gravity=800), so scale
@@ -1901,7 +1920,7 @@ namespace
 		// position-solver budget.
 		sourceUnitSettings.mNumPositionSteps = 8;
 		g_npcPhysics.system->SetPhysicsSettings( sourceUnitSettings );
-		g_npcPhysics.system->SetContactListener( &g_npcPhysics.contactListener );
+		g_jphysModule->SetContactListener( g_npcPhysics.runtime, &g_npcPhysics.contactListener );
 
 		g_npcPhysics.system->SetGravity( Vec3( 0.0f, 0.0f, -800.0f ) );
 		g_npcPhysics.environment.reset(
@@ -8536,7 +8555,7 @@ namespace
 				RAGDOLL_FIXED_STEP,
 				1,
 				g_npcPhysics.tempAllocator,
-				&g_npcPhysics.jobs
+				g_npcPhysics.jobs
 			);
 			if( g_npcPhysics.environment )
 				g_npcPhysics.environment->EndSimulation();
@@ -9895,6 +9914,31 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 	CVAR_REGISTER( &g_svNpcVPhysicsDebug );
 
 	g_serverPhysicsAPI = reinterpret_cast<xash_server_physics_api_s *>( serverAPI );
+
+	g_jphysModule = NULL;
+	if( g_serverPhysicsAPI->pfnGetNativeObject )
+	{
+		void *moduleObject = g_serverPhysicsAPI->pfnGetNativeObject(
+			XASH_JPHYS_MODULE_NATIVE_OBJECT );
+		xash_jphys_module_api_t *moduleAPI =
+			static_cast<xash_jphys_module_api_t *>( moduleObject );
+		if( moduleAPI &&
+			moduleAPI->version == XASH_JPHYS_MODULE_API_VERSION &&
+			moduleAPI->struct_size >= sizeof( xash_jphys_module_api_t ) &&
+			moduleAPI->CreateRuntime && moduleAPI->SetContactListener &&
+			moduleAPI->DestroyRuntime )
+		{
+			g_jphysModule = moduleAPI;
+			ALERT( at_console,
+				"[NPC physics] Engine-loaded libjphys API v%u is available.\n",
+				moduleAPI->version );
+		}
+		else
+		{
+			ALERT( at_console,
+				"[NPC physics] Engine-loaded libjphys API is missing or incompatible.\n" );
+		}
+	}
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
 	g_jphysSidecarData.clear();
@@ -10012,8 +10056,8 @@ void NPCPhysics_Shutdown( void )
 {
 	g_retiringCorpses.clear();
 	g_projectileSweeps.clear();
-	if( g_npcPhysics.system )
-		g_npcPhysics.system->SetContactListener( NULL );
+	if( g_npcPhysics.runtime && g_jphysModule && g_jphysModule->SetContactListener )
+		g_jphysModule->SetContactListener( g_npcPhysics.runtime, NULL );
 	g_npcPhysics.contactListener.Clear();
 	NPCPhysics_DestroyAllRagdolls();
 	NPCPhysics_DestroyDynamicProps();
@@ -10024,23 +10068,24 @@ void NPCPhysics_Shutdown( void )
 	g_npcPhysics.contactListener.SetFrictionSnapshotCache( NULL );
 	g_npcPhysics.environment.reset();
 
-	// PhysicsSystem owns Jolt's contact caches. Destroy it while the Jolt
-	// allocator and registered types are still alive; leaving it as a global
-	// value would defer its destructor until dlclose(), after this shutdown.
-	g_npcPhysics.system.reset();
+	// The module owns the PhysicsSystem, temporary allocator, job system,
+	// Jolt factory and registered types. Destroy it only after all game-owned
+	// ragdolls, props, colliders and the PhysicsEnvironment have been removed.
+	if( g_npcPhysics.runtime && g_jphysModule && g_jphysModule->DestroyRuntime )
+		g_jphysModule->DestroyRuntime( g_npcPhysics.runtime );
+	g_npcPhysics.runtime = NULL;
+	g_npcPhysics.system = NULL;
+	g_npcPhysics.tempAllocator = NULL;
+	g_npcPhysics.jobs = NULL;
 
 	if( g_npcPhysics.initialized )
 	{
-		UnregisterTypes();
-		delete Factory::sInstance;
-		Factory::sInstance = NULL;
-		delete g_npcPhysics.tempAllocator;
-		g_npcPhysics.tempAllocator = NULL;
 		g_npcPhysics.initialized = false;
 		g_npcPhysics.fixedAccumulator = 0.0f;
 	}
 
 	g_serverPhysicsAPI = NULL;
+	g_jphysModule = NULL;
 	g_worldCollisionMeshAPI = NULL;
 	g_brushCollisionMeshAPI = NULL;
 	g_jphysSidecarData.clear();
