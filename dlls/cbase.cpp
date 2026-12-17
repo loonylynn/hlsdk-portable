@@ -128,6 +128,27 @@ int GetEntityAPI2( DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
 	return TRUE;
 }
 
+static void GameShutdown( void )
+{
+	// The engine unloads libjphys only after this callback returns.
+	NPCPhysics_Shutdown();
+}
+
+int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
+{
+	if( !pFunctionTable || !interfaceVersion ||
+		*interfaceVersion != NEW_DLL_FUNCTIONS_VERSION )
+	{
+		if( interfaceVersion )
+			*interfaceVersion = NEW_DLL_FUNCTIONS_VERSION;
+		return FALSE;
+	}
+
+	memset( pFunctionTable, 0, sizeof( *pFunctionTable ) );
+	pFunctionTable->pfnGameShutdown = GameShutdown;
+	return TRUE;
+}
+
 int Server_GetPhysicsInterface( int version, server_physics_api_t *api, physics_interface_t *interface )
 {
 	g_fIsXash3D = true;
