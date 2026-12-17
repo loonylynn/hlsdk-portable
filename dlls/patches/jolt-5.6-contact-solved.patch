@@ -611,6 +611,8 @@ diff --git a/Jolt/Physics/PhysicsSystem.cpp b/Jolt/Physics/PhysicsSystem.cpp
 +
 +						if (report_impulses != nullptr)
 +						{
++							// Forward the exact world-space point used by the CCD response solver.
++							report_impulses->mContactPoints[0] = ccd_body->mContactPointOn2;
 +							// Rebuild the tangential impulse in world space before sorting
 +							// body order so the reported signs remain physically correct.
 +							const Vec3 world_friction_impulse =
