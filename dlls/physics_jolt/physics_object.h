@@ -41,6 +41,9 @@ public:
 	bool IsMoveable( JPH::BodyInterface &bodyInterface ) const;
 
 	bool EnableCollisions( JPH::BodyInterface &bodyInterface, bool enabled );
+	bool SetCollisionLayer(
+		JPH::BodyInterface &bodyInterface,
+		JPH::ObjectLayer collisionLayer );
 	bool EnableGravity( JPH::BodyInterface &bodyInterface, bool enabled );
 	bool EnableMotion( JPH::BodyInterface &bodyInterface, bool enabled );
 	bool BecomeTrigger( JPH::BodyInterface &bodyInterface );
