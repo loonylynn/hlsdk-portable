@@ -5514,7 +5514,7 @@ namespace
 
 		ragdoll.physicsRagdoll = settings->CreateRagdoll(
 			static_cast<CollisionGroup::GroupID>( ragdoll.networkID ),
-			static_cast<uint64>( ragdoll.networkID ), g_npcPhysics.system.get() );
+			static_cast<uint64>( ragdoll.networkID ), g_npcPhysics.system );
 		if( !ragdoll.physicsRagdoll.GetPtr() )
 			return NPCPhysics_RagdollSetupFailed( "Jolt could not allocate native ragdoll bodies" );
 		ragdoll.physicsRagdoll->AddToPhysicsSystem( EActivation::Activate );
