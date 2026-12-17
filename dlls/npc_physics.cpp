@@ -8210,10 +8210,12 @@ namespace
 				);
 				radial = currentRotation * localSupport;
 			}
-			const float propRadius = fabsf(
-				forward.x * radial.GetX() +
-				forward.y * radial.GetY() +
-				forward.z * radial.GetZ() );
+			// Portal 2 keeps the entire prop's support radius clear of the
+			// player's hull. HL1 projects this vector onto the view ray, which
+			// can underestimate clearance for wide props carried obliquely.
+			const float propRadius = radial.Length();
+			if( !std::isfinite( propRadius ) )
+				return;
 			const float playerRadius = sqrtf(
 				player->v.maxs[0] * player->v.maxs[0] +
 				player->v.maxs[1] * player->v.maxs[1] );
@@ -9524,12 +9526,10 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 				const Vec3 preReleaseLinear = linear;
 				const Vec3 preReleaseAngular = angular;
 
-				// Source's PhysForceClearVelocity is used when the object is
-				// released in contact: clear its velocity rather than allowing
-				// stored controller/contact energy to launch it out of a wall.
-				// Otherwise preserve the motion and apply HL1's normal detach
-				// limits (285 units/s and 2 * 360 degrees/second).
-				if( releaseWhileInContact )
+				// Portal 2 clears velocity for an ordinary drop in contact,
+				// but not for a throw. A thrown prop keeps its current motion,
+				// subject to the same detach speed limits, before the throw impulse.
+				if( releaseWhileInContact && !throwObject )
 				{
 					linear = Vec3::sZero();
 					angular = Vec3::sZero();
