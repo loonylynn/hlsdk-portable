@@ -8,14 +8,8 @@ namespace JoltPhysicsBackend
 {
 namespace
 {
-	bool IsFinite( JPH::Vec3Arg value )
-	{
-		return std::isfinite( value.GetX() ) &&
-			std::isfinite( value.GetY() ) &&
-			std::isfinite( value.GetZ() );
-	}
-
-	bool IsFinite( JPH::RVec3Arg value )
+	template <typename VectorType>
+	bool IsFinite( const VectorType &value )
 	{
 		return std::isfinite( double( value.GetX() ) ) &&
 			std::isfinite( double( value.GetY() ) ) &&
