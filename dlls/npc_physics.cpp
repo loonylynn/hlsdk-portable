@@ -4320,9 +4320,9 @@ namespace
 				NPCPhysics_GetPlayerDynamicGroundVelocity(
 					player, bodyInterface, playerOrigin );
 
-			// sv_npc_vphysics_debug now exposes the support/controller state
-			// involved in the physbox ride-height and lateral-drift path. Keep
-			// this throttled because UpdatePlayerControllers runs per fixed step.
+			// Expose support/controller state for the physbox ride-height and
+			// lateral-drift path. Keep this always-on but throttled because
+			// UpdatePlayerControllers runs per fixed step.
 			if( gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
 				player->v.groundentity && !player->v.groundentity->free )
 			{
@@ -4346,7 +4346,7 @@ namespace
 					const char *groundClass = STRING( ground->v.classname );
 					ALERT(
 						at_console,
-						"[Jolt player] Support: player=%d ground=%d class='%s' mass=%.1f rideable=%d onground=%d touched=%d controller=%d pmove-v=(%.1f %.1f %.1f) ground-v=(%.1f %.1f %.1f) shadow-world-v=(%.1f %.1f %.1f) shadow-relative-v=(%.1f %.1f %.1f).\\n",
+						"[Jolt player] Support: player=%d ground=%d class='%s' mass=%.1f rideable=%d onground=%d touched=%d controller=%d pmove-v=(%.1f %.1f %.1f) ground-v=(%.1f %.1f %.1f) shadow-world-v=(%.1f %.1f %.1f) shadow-relative-v=(%.1f %.1f %.1f).\n",
 						collider.entityIndex, ENTINDEX( ground ),
 						groundClass ? groundClass : "unknown",
 						supportMass, rideableSupport ? 1 : 0,
