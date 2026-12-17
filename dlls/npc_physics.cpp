@@ -1086,27 +1086,24 @@ namespace
 			return result;
 		}
 
+		void SetFrictionSnapshotCache(
+			JoltPhysicsBackend::FrictionSnapshotCache *cache )
+		{
+			m_frictionSnapshots = cache;
+		}
+
 		void BeginGrabContactStep()
 		{
 			m_grabContactSnapshots.BeginStep();
-			m_frictionContactSnapshots.BeginStep();
+			if( m_frictionSnapshots )
+				m_frictionSnapshots->BeginStep();
 		}
 
 		void PublishGrabContactStep()
 		{
 			m_grabContactSnapshots.PublishStep();
-			m_frictionContactSnapshots.PublishStep();
-		}
-
-		JoltPhysicsBackend::FrictionSnapshot GetFrictionSnapshot(
-			const BodyID &bodyID ) const
-		{
-			return m_frictionContactSnapshots.GetForBody( bodyID );
-		}
-
-		void InvalidateFrictionContacts( const BodyID &bodyID )
-		{
-			m_frictionContactSnapshots.InvalidateBody( bodyID );
+			if( m_frictionSnapshots )
+				m_frictionSnapshots->PublishStep();
 		}
 
 		std::vector<JoltPhysicsBackend::ContactSnapshot> GetGrabContacts(
@@ -1172,7 +1169,8 @@ namespace
 			m_activeContactDiagnostics.clear();
 			m_playerControllerContacts.clear();
 			m_grabContactSnapshots.Clear();
-			m_frictionContactSnapshots.Clear();
+			if( m_frictionSnapshots )
+				m_frictionSnapshots->Clear();
 			m_movableImpacts.clear();
 		}
 
@@ -1233,10 +1231,13 @@ namespace
 					!std::isfinite( absorbedEnergy ) )
 					continue;
 
-				m_frictionContactSnapshots.Record(
+				if( !m_frictionSnapshots )
+					continue;
+
+				m_frictionSnapshots->Record(
 					body1.GetID(), body2.GetID(), point, unitNormal,
 					normalForce, absorbedEnergy, friction, body2Mass );
-				m_frictionContactSnapshots.Record(
+				m_frictionSnapshots->Record(
 					body2.GetID(), body1.GetID(), point, -unitNormal,
 					normalForce, absorbedEnergy, friction, body1Mass );
 			}
@@ -1889,6 +1890,8 @@ namespace
 		g_npcPhysics.system->SetGravity( Vec3( 0.0f, 0.0f, -800.0f ) );
 		g_npcPhysics.environment.reset(
 			new JoltPhysicsBackend::PhysicsEnvironment( *g_npcPhysics.system ) );
+		g_npcPhysics.contactListener.SetFrictionSnapshotCache(
+			&g_npcPhysics.environment->GetFrictionSnapshotCache() );
 		ALERT(
 			at_console,
 			"[NPC physics] Jolt GoldSrc-unit scaling: units/m=%.3f max-penetration-correction=%.2f penetration-slop=%.2f speculative-distance=%.2f baumgarte=%.2f linear-cast-max-penetration=%.2f position-steps=%u constraint-position-steps=%u.\n",
@@ -3186,10 +3189,6 @@ namespace
 	{
 		if( !prop.physicsObject )
 			return;
-
-		if( prop.physicsObject->IsAlive() )
-			g_npcPhysics.contactListener.InvalidateFrictionContacts(
-				prop.physicsObject->GetBodyID() );
 
 		if( g_npcPhysics.environment )
 		{
@@ -9738,6 +9737,7 @@ void NPCPhysics_Shutdown( void )
 	NPCPhysics_DestroyBrushColliders();
 	NPCPhysics_DestroyWorldCollider();
 	g_traceHullShapes.clear();
+	g_npcPhysics.contactListener.SetFrictionSnapshotCache( NULL );
 	g_npcPhysics.environment.reset();
 
 	// PhysicsSystem owns Jolt's contact caches. Destroy it while the Jolt
