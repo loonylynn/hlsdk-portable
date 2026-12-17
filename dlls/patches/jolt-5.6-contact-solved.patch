@@ -34,14 +34,14 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +	Vec3					mWorldSpaceTangent1 = Vec3::sZero();
 +	Vec3					mWorldSpaceTangent2 = Vec3::sZero();
 +	RVec3				mContactPoints[cMaxContactPoints] = {};
-+	RVec3				mFrictionCenter = {};
++	RVec3				mFrictionCenter = {}; ///< Exact world-space point where Jolt applies manifold friction.
 +	uint32				mNumContactPoints = 0;
 +	float				mNormalImpulses[cMaxContactPoints] = {};
 +	float				mFrictionImpulse1 = 0.0f;
 +	float				mFrictionImpulse2 = 0.0f;
 +	float				mAngularFrictionImpulse = 0.0f;
 +	float				mFrictionCoefficient = 0.0f;
-+	float				mFrictionEnergyAbsorbed = 0.0f;
++	float				mFrictionEnergyAbsorbed = 0.0f; ///< Net work removed by solved friction impulses over this step.
 +};
 +
 +/// Manifold class, describes the contact surface between two bodies
