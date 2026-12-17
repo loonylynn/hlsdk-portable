@@ -81,11 +81,6 @@ bool PlayerSupportAnchor::Capture(
 	return true;
 }
 
-JPH::Vec3 PlayerSupportAnchor::GetLocalPosition() const
-{
-	return m_valid ? m_localPosition : JPH::Vec3::sZero();
-}
-
 JPH::Vec3 PlayerSupportAnchor::GetWorldPosition(
 	JPH::Vec3Arg bodyPosition,
 	const JPH::Quat &bodyRotation ) const
