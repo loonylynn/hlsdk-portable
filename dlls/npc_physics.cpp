@@ -8260,6 +8260,17 @@ namespace
 			Vec3 linearVelocity = bodyInterface.GetLinearVelocity( grab.bodyID );
 			Vec3 worldAngularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
 
+			// Jolt reports linear velocity at the centre of mass, while
+			// GetPosition() and the grab target are the shape-origin position.
+			// Shadow control must operate on the velocity of the same point
+			// whose positional error it measures. Convert COM velocity to
+			// shape-origin velocity, run the controller, then convert back
+			// using the newly computed angular velocity before setting the body.
+			const Vec3 worldCenterOfMassOffset =
+				currentRotation * g_dynamicProps[propIndex].GetCollisionShape()->GetCenterOfMass();
+			Vec3 shapeOriginLinearVelocity =
+				linearVelocity - worldAngularVelocity.Cross( worldCenterOfMassOffset );
+
 			JoltPhysicsBackend::ShadowControlParams shadowParams;
 			shadowParams.maxSpeed = 1000.0f;
 			shadowParams.maxDampSpeed = 2000.0f;
@@ -8274,8 +8285,14 @@ namespace
 					currentOrigin, currentRotation,
 					grab.targetPosition, grab.targetRotation,
 					grab.timeToArrive, deltaTime, shadowParams,
-					linearVelocity, worldAngularVelocity ) )
+					shapeOriginLinearVelocity, worldAngularVelocity ) )
 				continue;
+
+			// BodyInterface::SetLinearAndAngularVelocity expects COM velocity.
+			// Reconstruct it from the controlled shape-origin velocity before
+			// applying Source's contact-plane projection to the rigid-body motion.
+			linearVelocity = shapeOriginLinearVelocity +
+				worldAngularVelocity.Cross( worldCenterOfMassOffset );
 
 			// Match Source's PhysComputeSlideDirection exactly for the
 			// heavy-contact set: remove linear velocity into the contact plane,
