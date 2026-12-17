@@ -9420,9 +9420,10 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		( playerYaw.Conjugated() * currentBodyRotation ).Normalized();
 	const Quat alignedRotation =
 		NPCPhysics_AlignCarryRotation( rotationInPlayerSpace );
-	// Source captures WorldSpaceCenter in entity-local space at attachment.
-	// Dynamic props publish their current rotated world AABB in absmin/absmax;
-	// invert that pivot into the Jolt model-origin frame for the whole hold.
+	// Source's WorldSpaceCenter is the transformed OBB center, not the
+	// midpoint of absmin/absmax (which is a world-axis-aligned bounding box).
+	// Jolt's compound bounds are COM-relative; add the compound COM back to
+	// recover that stable model-local collision-box center.
 	if( !prop.GetCollisionShape() )
 		return FALSE;
 	const AABox shapeBounds = prop.GetCollisionShape()->GetLocalBounds();
@@ -9441,40 +9442,8 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.propSerialNumber = targetEntity->serialnumber;
 	grab.bodyID = prop.GetBodyID();
 	grab.relativeRotation = alignedRotation;
-	const ::Vector worldSpaceCenter(
-		(targetEntity->v.absmin[0] + targetEntity->v.absmax[0]) * 0.5f,
-		(targetEntity->v.absmin[1] + targetEntity->v.absmax[1]) * 0.5f,
-		(targetEntity->v.absmin[2] + targetEntity->v.absmax[2]) * 0.5f );
-	const ::Vector worldBoundsSize(
-		targetEntity->v.absmax[0] - targetEntity->v.absmin[0],
-		targetEntity->v.absmax[1] - targetEntity->v.absmin[1],
-		targetEntity->v.absmax[2] - targetEntity->v.absmin[2] );
-	const bool hasWorldBounds =
-		std::isfinite( worldSpaceCenter[0] ) &&
-		std::isfinite( worldSpaceCenter[1] ) &&
-		std::isfinite( worldSpaceCenter[2] ) &&
-		std::isfinite( worldBoundsSize[0] ) &&
-		std::isfinite( worldBoundsSize[1] ) &&
-		std::isfinite( worldBoundsSize[2] ) &&
-		worldBoundsSize[0] > 0.001f &&
-		worldBoundsSize[1] > 0.001f &&
-		worldBoundsSize[2] > 0.001f;
-	if( hasWorldBounds )
-	{
-		const Vec3 worldCenterOffset(
-			worldSpaceCenter[0] - initialOrigin.GetX(),
-			worldSpaceCenter[1] - initialOrigin.GetY(),
-			worldSpaceCenter[2] - initialOrigin.GetZ() );
-		grab.localCenterFromOrigin =
-			currentBodyRotation.Conjugated() * worldCenterOffset;
-	}
-	else
-	{
-		// GoldSrc has not linked this entity's world bounds yet. Reconstruct
-		// the collision AABB centre from Jolt's COM-relative local bounds.
-		grab.localCenterFromOrigin =
-			prop.GetCollisionShape()->GetCenterOfMass() + shapeBounds.GetCenter();
-	}
+	grab.localCenterFromOrigin =
+		prop.GetCollisionShape()->GetCenterOfMass() + shapeBounds.GetCenter();
 	if( !std::isfinite( grab.localCenterFromOrigin.GetX() ) ||
 		!std::isfinite( grab.localCenterFromOrigin.GetY() ) ||
 		!std::isfinite( grab.localCenterFromOrigin.GetZ() ) )
