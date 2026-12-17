@@ -12,6 +12,7 @@
 #include "xash_physint.h"
 #include "xash_jphys.h"
 #include "xash_jphys_builder.h"
+#include "physics_jolt/shadow_controller.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -8010,45 +8011,8 @@ namespace
 				grab.hasPreviousTarget = true;
 			}
 
-			// Match vphysics/physics_shadow.cpp::ComputeShadowControllerIVP.
-			// The controller adds a bounded correction velocity and bounded
-			// damping velocity directly; it is not a spring force or PD servo.
-			float fraction = 1.0f;
-			if( grab.timeToArrive > 0.0f )
-			{
-				fraction = (std::min)( deltaTime / grab.timeToArrive, 1.0f );
-			}
-			grab.timeToArrive = (std::max)( 0.0f, grab.timeToArrive - deltaTime );
-			if( fraction <= 0.0f || !std::isfinite( fraction ) )
-				continue;
-			const float scaleDelta = fraction / deltaTime;
-
-			const RVec3 currentOriginR = bodyInterface.GetPosition( grab.bodyID );
-			const Vec3 currentOrigin(
-				float( currentOriginR.GetX() ),
-				float( currentOriginR.GetY() ),
-				float( currentOriginR.GetZ() ) );
-			const Vec3 positionError = grab.targetPosition - currentOrigin;
-
-			Vec3 linearVelocity = bodyInterface.GetLinearVelocity( grab.bodyID );
-			Vec3 positionCorrection = positionError * scaleDelta;
-			float correctionSpeed = positionCorrection.Length();
-			if( !std::isfinite( correctionSpeed ) )
-				continue;
-			if( correctionSpeed > 1000.0f )
-				positionCorrection *= 1000.0f / correctionSpeed;
-
-			// Source maxDampSpeed is twice maxSpeed and dampFactor is 1.
-			Vec3 linearDamping = -linearVelocity;
-			float dampingSpeed = linearDamping.Length();
-			if( !std::isfinite( dampingSpeed ) )
-				continue;
-			if( dampingSpeed > 2000.0f )
-				linearDamping *= 2000.0f / dampingSpeed;
-			linearVelocity += positionCorrection + linearDamping;
-
-			// Source's InContactWithHeavyObject lowers only the angular
-			// correction limit. Its maximum angular damping remains 3600 deg/s.
+			// Source's InContactWithHeavyObject lowers angular correction
+			// speed while leaving angular damping at the normal 3600 deg/s.
 			std::vector<Vec3> heavyContactNormals;
 			const bool touchingHeavyObject = NPCPhysics_CollectGrabContacts(
 				g_dynamicProps[propIndex], grab.savedMass, heavyContactNormals );
@@ -8061,42 +8025,35 @@ namespace
 				grab.contactAmount = (std::max)(
 					targetContactAmount, grab.contactAmount - contactAmountStep );
 
+			const RVec3 currentOriginR = bodyInterface.GetPosition( grab.bodyID );
+			const Vec3 currentOrigin(
+				float( currentOriginR.GetX() ),
+				float( currentOriginR.GetY() ),
+				float( currentOriginR.GetZ() ) );
 			const Quat currentRotation = bodyInterface.GetRotation( grab.bodyID );
-			// Source QuaternionDiff is current^-1 * target in object-local
-			// angular coordinates. Convert Jolt's world angular velocity into
-			// that frame, update it, then transform it back.
-			Quat rotationError = currentRotation.Conjugated() * grab.targetRotation;
-			if( rotationError.GetW() < 0.0f )
-				rotationError = Quat(
-					-rotationError.GetX(), -rotationError.GetY(),
-					-rotationError.GetZ(), -rotationError.GetW() );
-			Vec3 rotationAxis;
-			float rotationAngle = 0.0f;
-			rotationError.GetAxisAngle( rotationAxis, rotationAngle );
+			Vec3 linearVelocity = bodyInterface.GetLinearVelocity( grab.bodyID );
 			Vec3 worldAngularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
-			Vec3 angularVelocity = currentRotation.Conjugated() * worldAngularVelocity;
-			Vec3 angularCorrection = rotationAxis * ( rotationAngle * scaleDelta );
-			const float maximumAngularSpeed =
-				62.8318531f * grab.contactAmount * grab.contactAmount * grab.contactAmount;
-			float angularCorrectionSpeed = angularCorrection.Length();
-			if( !std::isfinite( angularCorrectionSpeed ) )
-				continue;
-			if( angularCorrectionSpeed > maximumAngularSpeed &&
-				angularCorrectionSpeed > 0.0001f )
-				angularCorrection *= maximumAngularSpeed / angularCorrectionSpeed;
 
-			Vec3 angularDamping = -angularVelocity;
-			float angularDampingSpeed = angularDamping.Length();
-			if( !std::isfinite( angularDampingSpeed ) )
+			JoltPhysicsBackend::ShadowControlParams shadowParams;
+			shadowParams.maxSpeed = 1000.0f;
+			shadowParams.maxDampSpeed = 2000.0f;
+			shadowParams.maxAngular = 62.8318531f *
+				grab.contactAmount * grab.contactAmount * grab.contactAmount;
+			shadowParams.maxDampAngular = 62.8318531f;
+			shadowParams.dampFactor = 1.0f;
+
+			// One shared Source/VJolt controller owns the bounded correction and
+			// damping for both translation and world-space angular velocity.
+			if( !JoltPhysicsBackend::ComputeShadowControl(
+					currentOrigin, currentRotation,
+					grab.targetPosition, grab.targetRotation,
+					grab.timeToArrive, deltaTime, shadowParams,
+					linearVelocity, worldAngularVelocity ) )
 				continue;
-			if( angularDampingSpeed > 62.8318531f )
-				angularDamping *= 62.8318531f / angularDampingSpeed;
-			angularVelocity += angularCorrection + angularDamping;
-			worldAngularVelocity = currentRotation * angularVelocity;
 
 			// PhysComputeSlideDirection projects the held body's velocity away
-			// from each static/heavier contact. Source deliberately leaves the
-			// prop's angular velocity unchanged in this pass.
+			// from each static/heavier contact. Source leaves angular velocity
+			// unchanged in this pass.
 			for( size_t n = 0; n < heavyContactNormals.size(); ++n )
 			{
 				const float intoContact = linearVelocity.Dot( heavyContactNormals[n] );
