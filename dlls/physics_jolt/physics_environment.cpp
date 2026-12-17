@@ -112,6 +112,11 @@ void PhysicsEnvironment::InvalidateFrictionContacts( const JPH::BodyID &body )
 	m_frictionSnapshots.InvalidateBody( body );
 }
 
+FrictionSnapshotCache &PhysicsEnvironment::GetFrictionSnapshotCache()
+{
+	return m_frictionSnapshots;
+}
+
 bool PhysicsEnvironment::OwnsObject( const PhysicsObject *object ) const
 {
 	if( !object )
@@ -260,6 +265,7 @@ void PhysicsEnvironment::DestroyImmediately( PhysicsObject *object )
 
 	DestroyConstraintsForObject( object );
 	const JPH::BodyID bodyID = object->GetBodyID();
+	m_frictionSnapshots.InvalidateBody( bodyID );
 	if( m_system && !bodyID.IsInvalid() )
 	{
 		JPH::BodyInterface &bodyInterface = m_system->GetBodyInterface();
@@ -296,6 +302,7 @@ void PhysicsEnvironment::FlushDeleteQueue()
 void PhysicsEnvironment::DestroyAll()
 {
 	m_inSimulation = false;
+	m_frictionSnapshots.Clear();
 	m_constraintDeleteQueue.clear();
 	m_deleteQueue.clear();
 
