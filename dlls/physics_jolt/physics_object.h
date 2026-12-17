@@ -19,6 +19,7 @@
 namespace JoltPhysicsBackend
 {
 class PhysicsEnvironment;
+class FrictionSnapshot;
 
 static constexpr JPH::ObjectLayer DISABLED_OBJECT_LAYER = 7;
 
@@ -30,6 +31,7 @@ public:
 	int GetEntityIndex() const;
 	int GetEntitySerial() const;
 	float GetMass() const;
+	FrictionSnapshot CreateFrictionSnapshot() const;
 	bool IsStatic( JPH::BodyInterface &bodyInterface ) const;
 	bool IsAsleep( JPH::BodyInterface &bodyInterface ) const;
 	bool IsTrigger( JPH::BodyInterface &bodyInterface ) const;
@@ -107,6 +109,7 @@ private:
 	friend class PhysicsEnvironment;
 
 	PhysicsObject(
+		PhysicsEnvironment *environment,
 		const JPH::BodyID &bodyID,
 		JPH::Ref<JPH::Shape> collisionShape,
 		int entityIndex,
@@ -120,6 +123,7 @@ private:
 	void MarkForDeletion();
 	void MarkDestroyed();
 
+	PhysicsEnvironment *m_environment;
 	JPH::BodyID m_bodyID;
 	JPH::Ref<JPH::Shape> m_collisionShape;
 	int m_entityIndex;
