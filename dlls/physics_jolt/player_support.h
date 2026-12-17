@@ -39,7 +39,6 @@ public:
 		JPH::Vec3Arg bodyPosition,
 		const JPH::Quat &bodyRotation );
 
-	JPH::Vec3 GetLocalPosition() const;
 	JPH::Vec3 GetWorldPosition(
 		JPH::Vec3Arg bodyPosition,
 		const JPH::Quat &bodyRotation ) const;
