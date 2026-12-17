@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include "physics_object.h"
 #include "friction_snapshot.h"
 
@@ -22,7 +24,7 @@ namespace JoltPhysicsBackend
 {
 class PhysicsConstraint;
 
-class PhysicsEnvironment
+class XASH_JPHYS_MODULE_EXPORT PhysicsEnvironment
 {
 public:
 	explicit PhysicsEnvironment( JPH::PhysicsSystem &system );
