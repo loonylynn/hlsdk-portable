@@ -315,12 +315,20 @@ void PhysicsEnvironment::DestroyAll()
 
 void PhysicsEnvironment::BeginSimulation()
 {
+	// Start a fresh immutable friction-snapshot batch for this exact solver
+	// substep. Contact callbacks append to the pending batch during Update().
+	BeginContactStep();
 	m_inSimulation = true;
 }
 
 void PhysicsEnvironment::EndSimulation()
 {
 	m_inSimulation = false;
+
+	// PhysicsSystem::Update has returned, so all solved-contact callbacks are
+	// complete. Publish before flushing deferred body deletions; destruction
+	// then invalidates any snapshots that reference removed bodies.
+	PublishContactStep();
 	FlushDeleteQueue();
 }
 
