@@ -56,7 +56,7 @@ PhysicsObject *PhysicsConstraint::GetSecondObject() const
 
 JPH::Constraint *PhysicsConstraint::GetNativeConstraint() const
 {
-	return IsAlive() ? m_constraint.GetPtr() : nullptr;
+	return m_alive ? m_constraint.GetPtr() : nullptr;
 }
 
 void PhysicsConstraint::MarkForDeletion()
