@@ -15,6 +15,7 @@
 #include "physics_jolt/shadow_controller.h"
 #include "physics_jolt/contact_snapshot.h"
 #include "physics_jolt/player_controller.h"
+#include "physics_jolt/player_support.h"
 #include "studio.h"
 #include "cbase.h"
 #include "monsters.h"
@@ -411,10 +412,7 @@ namespace
 		Vec3 maximumSpeed;
 		Vec3 lastImpulse;
 		Vec3 preContactControllerImpulse;
-		BodyID groundBodyID;
-		int groundEntityIndex;
-		int groundSerialNumber;
-		Vec3 groundLocalAnchor;
+		JoltPhysicsBackend::PlayerSupportAnchor groundAnchor;
 		float secondsToArrival;
 		float nextPushDebugTime;
 		bool wasMoving;
@@ -425,7 +423,6 @@ namespace
 		bool updatedSinceLast;
 		bool touchedPhysics;
 		bool hasLastValidOrigin;
-		bool hasGroundAnchor;
 		std::vector<NPCPhysicsPlayerContactPlane> contactPlanes;
 
 		NPCPhysicsActorCollider()
@@ -441,10 +438,6 @@ namespace
 			  maximumSpeed( 0.0f, 0.0f, 0.0f ),
 			  lastImpulse( 0.0f, 0.0f, 0.0f ),
 			  preContactControllerImpulse( 0.0f, 0.0f, 0.0f ),
-			  groundBodyID(),
-			  groundEntityIndex( -1 ),
-			  groundSerialNumber( 0 ),
-			  groundLocalAnchor( 0.0f, 0.0f, 0.0f ),
 			  secondsToArrival( 0.0f ),
 			  nextPushDebugTime( 0.0f ),
 			  wasMoving( false ),
@@ -454,8 +447,7 @@ namespace
 			  controllerEnabled( false ),
 			  updatedSinceLast( false ),
 			  touchedPhysics( false ),
-			  hasLastValidOrigin( false ),
-			  hasGroundAnchor( false )
+			  hasLastValidOrigin( false )
 		{
 		}
 	};
@@ -3792,13 +3784,7 @@ namespace
 			!player->v.groundentity || player->v.groundentity->free )
 		{
 			if( playerCollider && playerCollider->isPlayerController )
-			{
-				playerCollider->groundBodyID = BodyID();
-				playerCollider->groundEntityIndex = -1;
-				playerCollider->groundSerialNumber = 0;
-				playerCollider->groundLocalAnchor = Vec3::sZero();
-				playerCollider->hasGroundAnchor = false;
-			}
+				playerCollider->groundAnchor.Reset();
 			return Vec3::sZero();
 		}
 
@@ -3808,8 +3794,8 @@ namespace
 		const NPCPhysicsDynamicProp *rideableProp = propIndex >= 0
 			? &g_dynamicProps[propIndex] : NULL;
 		const bool hasRideableDynamicGround = rideableProp &&
-			std::isfinite( rideableProp->mass ) &&
-			rideableProp->mass > NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS &&
+			JoltPhysicsBackend::IsRideablePlayerSupport(
+				rideableProp->mass, NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) &&
 			!rideableProp->bodyID.IsInvalid() &&
 			bodyInterface.IsAdded( rideableProp->bodyID );
 		if( hasRideableDynamicGround )
@@ -3825,13 +3811,11 @@ namespace
 				Vec3 localAnchor;
 				const bool anchorMatches =
 					playerCollider && playerCollider->isPlayerController &&
-					playerCollider->hasGroundAnchor &&
-					playerCollider->groundBodyID == prop.bodyID &&
-					playerCollider->groundEntityIndex == ENTINDEX( ground ) &&
-					playerCollider->groundSerialNumber == ground->serialnumber;
+					playerCollider->groundAnchor.Matches(
+						prop.bodyID, ENTINDEX( ground ), ground->serialnumber );
 				if( anchorMatches )
 				{
-					localAnchor = playerCollider->groundLocalAnchor;
+					localAnchor = playerCollider->groundAnchor.GetLocalPosition();
 				}
 				else
 				{
@@ -3848,13 +3832,9 @@ namespace
 					localAnchor = bodyRotation.Conjugated() *
 						( shadowPosition - bodyOrigin );
 					if( playerCollider && playerCollider->isPlayerController )
-					{
-						playerCollider->groundBodyID = prop.bodyID;
-						playerCollider->groundEntityIndex = ENTINDEX( ground );
-						playerCollider->groundSerialNumber = ground->serialnumber;
-						playerCollider->groundLocalAnchor = localAnchor;
-						playerCollider->hasGroundAnchor = true;
-					}
+						playerCollider->groundAnchor.Capture(
+							prop.bodyID, ENTINDEX( ground ), ground->serialnumber,
+							shadowPosition, bodyOrigin, bodyRotation );
 				}
 
 				const Vec3 bodyOrigin(
@@ -3869,15 +3849,10 @@ namespace
 		}
 
 		if( playerCollider && playerCollider->isPlayerController &&
-			( !hasRideableDynamicGround || !playerCollider->hasGroundAnchor ||
-			  playerCollider->groundBodyID != rideableProp->bodyID ) )
-		{
-			playerCollider->groundBodyID = BodyID();
-			playerCollider->groundEntityIndex = -1;
-			playerCollider->groundSerialNumber = 0;
-			playerCollider->groundLocalAnchor = Vec3::sZero();
-			playerCollider->hasGroundAnchor = false;
-		}
+			( !hasRideableDynamicGround ||
+			  !playerCollider->groundAnchor.Matches(
+				rideableProp->bodyID, ENTINDEX( ground ), ground->serialnumber ) ) )
+			playerCollider->groundAnchor.Reset();
 
 		if( ground->v.flags & FL_CONVEYOR )
 		{
@@ -3901,11 +3876,7 @@ namespace
 		const Vec3 &shadowPosition,
 		NPCPhysicsActorCollider &collider )
 	{
-		collider.groundBodyID = BodyID();
-		collider.groundEntityIndex = -1;
-		collider.groundSerialNumber = 0;
-		collider.groundLocalAnchor = Vec3::sZero();
-		collider.hasGroundAnchor = false;
+		collider.groundAnchor.Reset();
 
 		if( !player || player->free ||
 			!( player->v.flags & FL_ONGROUND ) ||
@@ -3918,8 +3889,8 @@ namespace
 			return;
 
 		const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-		if( !std::isfinite( prop.mass ) ||
-			prop.mass <= NPC_PHYSICS_PLAYER_RIDEABLE_GROUND_MASS ||
+		if( !JoltPhysicsBackend::IsRideablePlayerSupport(
+				prop.mass, NPC_PHYSICS_PLAYER_CONTROLLER_MASS ) ||
 			prop.bodyID.IsInvalid() || !bodyInterface.IsAdded( prop.bodyID ) )
 			return;
 
@@ -3931,18 +3902,9 @@ namespace
 			float( bodyPosition.GetX() ),
 			float( bodyPosition.GetY() ),
 			float( bodyPosition.GetZ() ) );
-		const Vec3 localAnchor =
-			bodyRotation.Conjugated() * ( shadowPosition - bodyOrigin );
-		if( !std::isfinite( localAnchor.GetX() ) ||
-			!std::isfinite( localAnchor.GetY() ) ||
-			!std::isfinite( localAnchor.GetZ() ) )
-			return;
-
-		collider.groundBodyID = prop.bodyID;
-		collider.groundEntityIndex = ENTINDEX( ground );
-		collider.groundSerialNumber = ground->serialnumber;
-		collider.groundLocalAnchor = localAnchor;
-		collider.hasGroundAnchor = true;
+		collider.groundAnchor.Capture(
+			prop.bodyID, ENTINDEX( ground ), ground->serialnumber,
+			shadowPosition, bodyOrigin, bodyRotation );
 	}
 
 	static void NPCPhysics_UpdateActorColliders()
