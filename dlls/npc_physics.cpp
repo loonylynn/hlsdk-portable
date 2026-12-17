@@ -3873,9 +3873,11 @@ namespace
 							prop.GetBodyID(), ENTINDEX( ground ), ground->serialnumber,
 							shadowPosition, bodyOrigin, bodyRotation );
 				}
-				groundVelocity = bodyInterface.GetPointVelocity(
-					prop.GetBodyID(),
-					RVec3( worldAnchor.GetX(), worldAnchor.GetY(), worldAnchor.GetZ() ) );
+				if( prop.physicsObject )
+					prop.physicsObject->GetVelocityAtPoint(
+						bodyInterface,
+						RVec3( worldAnchor.GetX(), worldAnchor.GetY(), worldAnchor.GetZ() ),
+						groundVelocity );
 			}
 		}
 
@@ -3927,8 +3929,10 @@ namespace
 
 		RVec3 bodyPosition;
 		Quat bodyRotation;
-		bodyInterface.GetPositionAndRotation(
-			prop.GetBodyID(), bodyPosition, bodyRotation );
+		if( !prop.physicsObject ||
+			!prop.physicsObject->GetPositionAndRotation(
+				bodyInterface, bodyPosition, bodyRotation ) )
+			return;
 		const Vec3 bodyOrigin(
 			float( bodyPosition.GetX() ),
 			float( bodyPosition.GetY() ),
@@ -7529,7 +7533,9 @@ namespace
 
 			RVec3 bodyPosition;
 			Quat bodyRotation;
-			bodyInterface.GetPositionAndRotation( prop.GetBodyID(), bodyPosition, bodyRotation );
+			if( !prop.physicsObject->GetPositionAndRotation(
+				bodyInterface, bodyPosition, bodyRotation ) )
+				continue;
 
 			/*
 			 * GetPositionAndRotation returns Jolt's shape-origin transform.
@@ -7569,8 +7575,11 @@ namespace
 			prop.entity->v.angles[2] =
 				( std::atan2( sinRoll, cosRoll ) ) * radiansToDegrees;
 
-			const Vec3 linearVelocity = bodyInterface.GetLinearVelocity( prop.GetBodyID() );
-			const Vec3 angularVelocity = bodyInterface.GetAngularVelocity( prop.GetBodyID() );
+			Vec3 linearVelocity = Vec3::sZero();
+			Vec3 angularVelocity = Vec3::sZero();
+			if( !prop.physicsObject->GetLinearVelocity( bodyInterface, linearVelocity ) ||
+				!prop.physicsObject->GetAngularVelocity( bodyInterface, angularVelocity ) )
+				continue;
 			for( int axis = 0; axis < 3; ++axis )
 			{
 				prop.entity->v.velocity[axis] = linearVelocity[axis];
@@ -8991,7 +9000,10 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 		return FALSE;
 
 	/* Impulse torque is measured around the true world-space COM. */
-	const RVec3 bodyPosition = bodyInterface.GetCenterOfMassPosition( prop.GetBodyID() );
+	RVec3 bodyPosition;
+	if( !prop.physicsObject ||
+		!prop.physicsObject->GetCenterOfMassPosition( bodyInterface, bodyPosition ) )
+		return FALSE;
 	Vec3 leverArm(
 		requestedPoint.GetX() - float( bodyPosition.GetX() ),
 		requestedPoint.GetY() - float( bodyPosition.GetY() ),
@@ -9010,8 +9022,9 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 		float( bodyPosition.GetY() ) + leverArm.GetY(),
 		float( bodyPosition.GetZ() ) + leverArm.GetZ() );
 
-	bodyInterface.ActivateBody( prop.GetBodyID() );
-	bodyInterface.AddImpulse( prop.GetBodyID(), impulseVector, applicationPoint );
+	if( !prop.physicsObject->AddImpulse(
+		bodyInterface, impulseVector, applicationPoint, true ) )
+		return FALSE;
 	return TRUE;
 }
 
@@ -9061,7 +9074,9 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 
 	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
 		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
-	const Quat currentBodyRotation = bodyInterface.GetRotation( prop.GetBodyID() );
+	Quat currentBodyRotation;
+	if( !prop.physicsObject->GetRotation( bodyInterface, currentBodyRotation ) )
+		return FALSE;
 	const Quat rotationInPlayerSpace =
 		( playerYaw.Conjugated() * currentBodyRotation ).Normalized();
 	const Quat alignedRotation =
