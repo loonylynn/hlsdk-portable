@@ -7876,41 +7876,40 @@ namespace
 			// linear velocity at the COM, so rotation around a distant COM can
 			// require more than the body's ordinary 2000-unit/s velocity cap.
 			// Raise only this held body's limits, then restore both on detach.
+			bool velocityLimitsApplied = false;
 			{
 				BodyLockWrite lock( lockInterface, grab.bodyID );
-				if( !lock.Succeeded() ||
-					lock.GetBody().GetMotionType() != EMotionType::Dynamic )
+				if( lock.Succeeded() &&
+					lock.GetBody().GetMotionType() == EMotionType::Dynamic )
 				{
-					object->SetMass( lockInterface, grab.savedMass );
-					object->SetDamping( lockInterface, linearDamping, angularDamping );
-					return false;
+					MotionProperties *motion = lock.GetBody().GetMotionProperties();
+					const Shape *shape = object->GetCollisionShape();
+					if( motion && shape )
+					{
+						const float angularLimit = 62.8318531f;
+						const float comOffset = shape->GetCenterOfMass().Length();
+						const float linearLimit = 1000.0f + angularLimit * comOffset;
+					if( std::isfinite( linearLimit ) && linearLimit > 0.0f )
+						{
+							grab.savedMaxLinearVelocity = motion->GetMaxLinearVelocity();
+							grab.savedMaxAngularVelocity = motion->GetMaxAngularVelocity();
+							motion->SetMaxLinearVelocity(
+								(std::max)( grab.savedMaxLinearVelocity, linearLimit ) );
+							motion->SetMaxAngularVelocity(
+								(std::max)( grab.savedMaxAngularVelocity, angularLimit ) );
+							grab.velocityLimitsOverrideApplied = true;
+							velocityLimitsApplied = true;
+						}
+					}
 				}
-
-				MotionProperties *motion = lock.GetBody().GetMotionProperties();
-				const Shape *shape = object->GetCollisionShape();
-				if( !motion || !shape )
-				{
-					object->SetMass( lockInterface, grab.savedMass );
-					object->SetDamping( lockInterface, linearDamping, angularDamping );
-					return false;
-				}
-
-				grab.savedMaxLinearVelocity = motion->GetMaxLinearVelocity();
-				grab.savedMaxAngularVelocity = motion->GetMaxAngularVelocity();
-				const float angularLimit = 62.8318531f;
-				const float comOffset = shape->GetCenterOfMass().Length();
-				const float linearLimit = 1000.0f + angularLimit * comOffset;
-				if( !std::isfinite( linearLimit ) || linearLimit <= 0.0f )
-				{
-					object->SetMass( lockInterface, grab.savedMass );
-					object->SetDamping( lockInterface, linearDamping, angularDamping );
-					return false;
-				}
-				motion->SetMaxLinearVelocity(
-					(std::max)( grab.savedMaxLinearVelocity, linearLimit ) );
-				motion->SetMaxAngularVelocity(
-					(std::max)( grab.savedMaxAngularVelocity, angularLimit ) );
-				grab.velocityLimitsOverrideApplied = true;
+			}
+			// Do not call the PhysicsObject lock-taking helpers while holding
+			// BodyLockWrite: that would recursively lock the same Jolt body.
+			if( !velocityLimitsApplied )
+			{
+				object->SetMass( lockInterface, grab.savedMass );
+				object->SetDamping( lockInterface, linearDamping, angularDamping );
+				return false;
 			}
 			grab.massOverrideApplied = true;
 		}
@@ -9446,19 +9445,40 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		(targetEntity->v.absmin[0] + targetEntity->v.absmax[0]) * 0.5f,
 		(targetEntity->v.absmin[1] + targetEntity->v.absmax[1]) * 0.5f,
 		(targetEntity->v.absmin[2] + targetEntity->v.absmax[2]) * 0.5f );
-	const Vec3 worldCenterOffset(
-		worldSpaceCenter[0] - initialOrigin.GetX(),
-		worldSpaceCenter[1] - initialOrigin.GetY(),
-		worldSpaceCenter[2] - initialOrigin.GetZ() );
-	grab.localCenterFromOrigin = currentBodyRotation.Conjugated() * worldCenterOffset;
-	if( !std::isfinite( grab.localCenterFromOrigin.GetX() ) ||
-		!std::isfinite( grab.localCenterFromOrigin.GetY() ) ||
-		!std::isfinite( grab.localCenterFromOrigin.GetZ() ) )
+	const ::Vector worldBoundsSize(
+		targetEntity->v.absmax[0] - targetEntity->v.absmin[0],
+		targetEntity->v.absmax[1] - targetEntity->v.absmin[1],
+		targetEntity->v.absmax[2] - targetEntity->v.absmin[2] );
+	const bool hasWorldBounds =
+		std::isfinite( worldSpaceCenter[0] ) &&
+		std::isfinite( worldSpaceCenter[1] ) &&
+		std::isfinite( worldSpaceCenter[2] ) &&
+		std::isfinite( worldBoundsSize[0] ) &&
+		std::isfinite( worldBoundsSize[1] ) &&
+		std::isfinite( worldBoundsSize[2] ) &&
+		worldBoundsSize[0] > 0.001f &&
+		worldBoundsSize[1] > 0.001f &&
+		worldBoundsSize[2] > 0.001f;
+	if( hasWorldBounds )
 	{
-		// Fall back only if GoldSrc has not linked valid world bounds yet.
+		const Vec3 worldCenterOffset(
+			worldSpaceCenter[0] - initialOrigin.GetX(),
+			worldSpaceCenter[1] - initialOrigin.GetY(),
+			worldSpaceCenter[2] - initialOrigin.GetZ() );
+		grab.localCenterFromOrigin =
+			currentBodyRotation.Conjugated() * worldCenterOffset;
+	}
+	else
+	{
+		// GoldSrc has not linked this entity's world bounds yet. Reconstruct
+		// the collision AABB centre from Jolt's COM-relative local bounds.
 		grab.localCenterFromOrigin =
 			prop.GetCollisionShape()->GetCenterOfMass() + shapeBounds.GetCenter();
 	}
+	if( !std::isfinite( grab.localCenterFromOrigin.GetX() ) ||
+		!std::isfinite( grab.localCenterFromOrigin.GetY() ) ||
+		!std::isfinite( grab.localCenterFromOrigin.GetZ() ) )
+		return FALSE;
 	grab.localHalfExtents = shapeBounds.GetExtent();
 	grab.targetPosition = initialOrigin;
 	grab.targetRotation = currentBodyRotation;
