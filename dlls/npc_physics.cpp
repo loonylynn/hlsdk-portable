@@ -875,7 +875,7 @@ namespace
 		{
 			QueueSeparationContacts( body1, body2, manifold );
 			QueueGrabContacts( body1, body2, manifold );
-			RequestPlayerControllerContactReporting( body1, body2, settings );
+			RequestSolvedContactReporting( body1, body2, settings );
 			const ObjectLayer layer1 = body1.GetObjectLayer();
 			const ObjectLayer layer2 = body2.GetObjectLayer();
 			const bool body1IsRagdoll = layer1 == RAGDOLL_OBJECT_LAYER;
@@ -1058,7 +1058,7 @@ namespace
 		{
 			QueueSeparationContacts( body1, body2, manifold );
 			QueueGrabContacts( body1, body2, manifold );
-			RequestPlayerControllerContactReporting( body1, body2, settings );
+			RequestSolvedContactReporting( body1, body2, settings );
 			QueueMovableObjectImpact( body1, body2, manifold );
 			QueueContactDiagnostic( body1, body2, manifold );
 		}
@@ -1102,6 +1102,11 @@ namespace
 			const BodyID &bodyID ) const
 		{
 			return m_frictionContactSnapshots.GetForBody( bodyID );
+		}
+
+		void InvalidateFrictionContacts( const BodyID &bodyID )
+		{
+			m_frictionContactSnapshots.InvalidateBody( bodyID );
 		}
 
 		std::vector<JoltPhysicsBackend::ContactSnapshot> GetGrabContacts(
@@ -1563,7 +1568,7 @@ namespace
 
 
 
-		void RequestPlayerControllerContactReporting(
+		void RequestSolvedContactReporting(
 			const Body &body1,
 			const Body &body2,
 			ContactSettings &settings ) const
@@ -1572,18 +1577,23 @@ namespace
 				body1.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER;
 			const bool body2IsPlayer =
 				body2.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER;
-			if( body1IsPlayer == body2IsPlayer )
-				return;
+			if( body1IsPlayer != body2IsPlayer )
+			{
+				const Body &playerBody = body1IsPlayer ? body1 : body2;
+				if( playerBody.GetMotionType() == EMotionType::Dynamic )
+					settings.mReportContactSolved = true;
+			}
 
-			const Body &playerBody = body1IsPlayer ? body1 : body2;
-			const Body &otherBody = body1IsPlayer ? body2 : body1;
-
-			// Source's controller needs the complete contact set here: static
-			// world, brush proxies and simulated bodies all contribute contact
-			// planes that constrain the controller impulse. Whether a contact
-			// should trigger IsInContact-style player-shadow reconciliation is
-			// classified separately when the solved contact is queued.
-			if( playerBody.GetMotionType() == EMotionType::Dynamic )
+			// General friction snapshots are needed by every Jolt-owned
+			// dynamic object, including contacts against static world geometry.
+			const ObjectLayer layer1 = body1.GetObjectLayer();
+			const ObjectLayer layer2 = body2.GetObjectLayer();
+			const bool body1IsJoltObject =
+				layer1 == DYNAMIC_PROP_OBJECT_LAYER || layer1 == RAGDOLL_OBJECT_LAYER;
+			const bool body2IsJoltObject =
+				layer2 == DYNAMIC_PROP_OBJECT_LAYER || layer2 == RAGDOLL_OBJECT_LAYER;
+			if( ( body1IsJoltObject && body1.GetMotionType() == EMotionType::Dynamic ) ||
+				( body2IsJoltObject && body2.GetMotionType() == EMotionType::Dynamic ) )
 				settings.mReportContactSolved = true;
 		}
 
@@ -3176,6 +3186,10 @@ namespace
 	{
 		if( !prop.physicsObject )
 			return;
+
+		if( prop.physicsObject->IsAlive() )
+			g_npcPhysics.contactListener.InvalidateFrictionContacts(
+				prop.physicsObject->GetBodyID() );
 
 		if( g_npcPhysics.environment )
 		{
