@@ -86,6 +86,9 @@ namespace
 	static constexpr ObjectLayer MOVABLE_KINEMATIC_OBJECT_LAYER = 4;
 	// Dynamic props are owned by Jolt, unlike GoldSrc-driven kinematic proxies.
 	static constexpr ObjectLayer DYNAMIC_PROP_OBJECT_LAYER = 5;
+	// Held props use a separate layer so they can ignore the player shadow
+	// body without disabling collisions against world geometry or other props.
+	static constexpr ObjectLayer HELD_DYNAMIC_PROP_OBJECT_LAYER = 8;
 	// GoldSrc players are mirrored by dynamic, rotation-locked Jolt shadow bodies.
 	static constexpr ObjectLayer PLAYER_CONTROLLER_OBJECT_LAYER = 6;
 	// Source CBasePlayer::IsRideablePhysics uses a strict 2x player-mass threshold.
@@ -162,6 +165,7 @@ namespace
 				layer == PUSHABLE_KINEMATIC_OBJECT_LAYER ||
 				layer == MOVABLE_KINEMATIC_OBJECT_LAYER ||
 				layer == DYNAMIC_PROP_OBJECT_LAYER ||
+				layer == HELD_DYNAMIC_PROP_OBJECT_LAYER ||
 				layer == PLAYER_CONTROLLER_OBJECT_LAYER ||
 				layer == RAGDOLL_OBJECT_LAYER;
 		}
@@ -248,6 +252,16 @@ namespace
 				layer2 == JoltPhysicsBackend::DISABLED_OBJECT_LAYER )
 				return false;
 
+			// Source skips collision between two shadow-controlled bodies.
+			// The player shadow and a held prop are both driven by controllers;
+			// allowing their solver contact transfers the prop's carry velocity
+			// straight into the player and can launch the player across the map.
+			if( ( layer1 == HELD_DYNAMIC_PROP_OBJECT_LAYER &&
+				  layer2 == PLAYER_CONTROLLER_OBJECT_LAYER ) ||
+				( layer2 == HELD_DYNAMIC_PROP_OBJECT_LAYER &&
+				  layer1 == PLAYER_CONTROLLER_OBJECT_LAYER ) )
+				return false;
+
 			// World and inline brush models are triangle meshes. Keep
 			// kinematic-proxy pairs filtered out, but let physics-owned
 			// convex bodies (ragdolls and dynamic props) collide with the
@@ -255,10 +269,12 @@ namespace
 			const bool layer1IsDynamic =
 				layer1 == RAGDOLL_OBJECT_LAYER ||
 				layer1 == DYNAMIC_PROP_OBJECT_LAYER ||
+				layer1 == HELD_DYNAMIC_PROP_OBJECT_LAYER ||
 				layer1 == PLAYER_CONTROLLER_OBJECT_LAYER;
 			const bool layer2IsDynamic =
 				layer2 == RAGDOLL_OBJECT_LAYER ||
 				layer2 == DYNAMIC_PROP_OBJECT_LAYER ||
+				layer2 == HELD_DYNAMIC_PROP_OBJECT_LAYER ||
 				layer2 == PLAYER_CONTROLLER_OBJECT_LAYER;
 			return layer1IsDynamic || layer2IsDynamic;
 		}
@@ -1231,7 +1247,8 @@ namespace
 		void QueueSingleGrabContact( const Body &heldBody, const Body &otherBody,
 			const Vec3 &intoContactNormal )
 		{
-			if( heldBody.GetObjectLayer() != DYNAMIC_PROP_OBJECT_LAYER ||
+			if( ( heldBody.GetObjectLayer() != DYNAMIC_PROP_OBJECT_LAYER &&
+				  heldBody.GetObjectLayer() != HELD_DYNAMIC_PROP_OBJECT_LAYER ) ||
 				heldBody.GetMotionType() != EMotionType::Dynamic ||
 				otherBody.GetObjectLayer() == PLAYER_CONTROLLER_OBJECT_LAYER )
 				return;
@@ -1258,9 +1275,11 @@ namespace
 			if( manifold.mRelativeContactPointsOn1.empty() )
 				return;
 			// Jolt's manifold normal points from body 1 toward body 2.
-			if( body1.GetObjectLayer() == DYNAMIC_PROP_OBJECT_LAYER )
+			if( body1.GetObjectLayer() == DYNAMIC_PROP_OBJECT_LAYER ||
+				body1.GetObjectLayer() == HELD_DYNAMIC_PROP_OBJECT_LAYER )
 				QueueSingleGrabContact( body1, body2, manifold.mWorldSpaceNormal );
-			if( body2.GetObjectLayer() == DYNAMIC_PROP_OBJECT_LAYER )
+			if( body2.GetObjectLayer() == DYNAMIC_PROP_OBJECT_LAYER ||
+				body2.GetObjectLayer() == HELD_DYNAMIC_PROP_OBJECT_LAYER )
 				QueueSingleGrabContact( body2, body1, -manifold.mWorldSpaceNormal );
 		}
 
@@ -1575,9 +1594,13 @@ namespace
 			const ObjectLayer layer1 = body1.GetObjectLayer();
 			const ObjectLayer layer2 = body2.GetObjectLayer();
 			const bool body1IsJoltObject =
-				layer1 == DYNAMIC_PROP_OBJECT_LAYER || layer1 == RAGDOLL_OBJECT_LAYER;
+				layer1 == DYNAMIC_PROP_OBJECT_LAYER ||
+				layer1 == HELD_DYNAMIC_PROP_OBJECT_LAYER ||
+				layer1 == RAGDOLL_OBJECT_LAYER;
 			const bool body2IsJoltObject =
-				layer2 == DYNAMIC_PROP_OBJECT_LAYER || layer2 == RAGDOLL_OBJECT_LAYER;
+				layer2 == DYNAMIC_PROP_OBJECT_LAYER ||
+				layer2 == HELD_DYNAMIC_PROP_OBJECT_LAYER ||
+				layer2 == RAGDOLL_OBJECT_LAYER;
 			if( ( body1IsJoltObject && body1.GetMotionType() == EMotionType::Dynamic ) ||
 				( body2IsJoltObject && body2.GetMotionType() == EMotionType::Dynamic ) )
 				settings.mReportContactSolved = true;
@@ -1608,6 +1631,7 @@ namespace
 			const bool isSimulatedPhysicsContact =
 				otherBody.GetMotionType() == EMotionType::Dynamic &&
 				( otherLayer == DYNAMIC_PROP_OBJECT_LAYER ||
+				  otherLayer == HELD_DYNAMIC_PROP_OBJECT_LAYER ||
 				  otherLayer == RAGDOLL_OBJECT_LAYER );
 
 			const int playerEntityIndex = static_cast<int>( playerBody.GetUserData() );
@@ -7861,6 +7885,19 @@ namespace
 	static void NPCPhysics_RestorePlayerGrabPhysics(
 		NPCPhysicsPlayerGrab &grab )
 	{
+		// Restore the normal prop layer on every detach/cleanup path, even if
+		// the temporary mass override had already been restored.
+		if( g_npcPhysics.initialized && g_npcPhysics.system &&
+			g_npcPhysics.environment && !grab.bodyID.IsInvalid() )
+		{
+			JoltPhysicsBackend::PhysicsObject *object =
+				g_npcPhysics.environment->FindObject( grab.bodyID );
+				BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+				if( object && object->IsAlive() && bodyInterface.IsAdded( grab.bodyID ) )
+					object->SetCollisionLayer(
+						bodyInterface, DYNAMIC_PROP_OBJECT_LAYER );
+		}
+
 		if( !grab.massOverrideApplied )
 			return;
 
@@ -8260,23 +8297,34 @@ namespace
 			Vec3 linearVelocity = bodyInterface.GetLinearVelocity( grab.bodyID );
 			Vec3 worldAngularVelocity = bodyInterface.GetAngularVelocity( grab.bodyID );
 
-			// Jolt reports linear velocity at the centre of mass, while
-			// GetPosition() and the grab target are the shape-origin position.
-			// Shadow control must operate on the velocity of the same point
-			// whose positional error it measures. Convert COM velocity to
-			// shape-origin velocity, run the controller, then convert back
-			// using the newly computed angular velocity before setting the body.
+			// Jolt stores its linear velocity at the center of mass and clamps
+			// that value to the body's 2000-unit/s limit. A prop with a large
+			// shape-origin/COM offset needs additional COM velocity when rotating.
+			// Bound the angular component to the remaining Source-unit velocity
+			// budget so Jolt does not silently clip the controller's translation.
 			const Vec3 worldCenterOfMassOffset =
 				currentRotation * g_dynamicProps[propIndex].GetCollisionShape()->GetCenterOfMass();
+			const float centerOfMassOffsetLength =
+				worldCenterOfMassOffset.Length();
+			const float angularVelocityBudget = (std::min)(
+				RAGDOLL_ANGULAR_VELOCITY_LIMIT,
+				centerOfMassOffsetLength > 0.001f
+					? ( RAGDOLL_VELOCITY_LIMIT * 0.5f ) / centerOfMassOffsetLength
+					: RAGDOLL_ANGULAR_VELOCITY_LIMIT );
+
+			// Compute the target controller in the model-origin frame. Keep
+			// the origin speed bounded to Source's 1000-unit/s carry speed.
 			Vec3 shapeOriginLinearVelocity =
 				linearVelocity - worldAngularVelocity.Cross( worldCenterOfMassOffset );
 
 			JoltPhysicsBackend::ShadowControlParams shadowParams;
 			shadowParams.maxSpeed = 1000.0f;
 			shadowParams.maxDampSpeed = 2000.0f;
-			shadowParams.maxAngular = 62.8318531f *
-				grab.contactAmount * grab.contactAmount * grab.contactAmount;
-			shadowParams.maxDampAngular = 62.8318531f;
+			shadowParams.maxAngular = (std::min)(
+				62.8318531f * grab.contactAmount * grab.contactAmount *
+					grab.contactAmount,
+				angularVelocityBudget );
+			shadowParams.maxDampAngular = angularVelocityBudget;
 			shadowParams.dampFactor = 1.0f;
 
 			// One shared Source/VJolt controller owns the bounded correction and
@@ -8288,9 +8336,10 @@ namespace
 					shapeOriginLinearVelocity, worldAngularVelocity ) )
 				continue;
 
-			// BodyInterface::SetLinearAndAngularVelocity expects COM velocity.
-			// Reconstruct it from the controlled shape-origin velocity before
-			// applying Source's contact-plane projection to the rigid-body motion.
+			shapeOriginLinearVelocity = NPCPhysics_ClampVector(
+				shapeOriginLinearVelocity, 1000.0f );
+			worldAngularVelocity = NPCPhysics_ClampVector(
+				worldAngularVelocity, angularVelocityBudget );
 			linearVelocity = shapeOriginLinearVelocity +
 				worldAngularVelocity.Cross( worldCenterOfMassOffset );
 
@@ -8325,7 +8374,7 @@ namespace
 					g_npcPhysics.contactListener.GetGrabContacts( grab.bodyID );
 				ALERT(
 					at_console,
-					"[Jolt physbox] Grab state: player=%d prop=%d mass=%.1f error=%.2f contact-scale=%.2f contacts=%u heavy-planes=%u origin=(%.1f %.1f %.1f) target=(%.1f %.1f %.1f) v=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
+					"[Jolt physbox] Grab state: player=%d prop=%d mass=%.1f error=%.2f contact-scale=%.2f contacts=%u heavy-planes=%u origin=(%.1f %.1f %.1f) target=(%.1f %.1f %.1f) com-offset=%.1f v-origin=(%.1f %.1f %.1f) v-com=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
 					grab.playerEntityIndex, grab.propEntityIndex, grab.savedMass,
 					grabPositionError.Length(), grab.contactAmount,
 					static_cast<unsigned int>( grabContacts.size() ),
@@ -8333,6 +8382,13 @@ namespace
 					currentOrigin.GetX(), currentOrigin.GetY(), currentOrigin.GetZ(),
 					grab.targetPosition.GetX(), grab.targetPosition.GetY(),
 					grab.targetPosition.GetZ(),
+					centerOfMassOffsetLength,
+					( linearVelocity - worldAngularVelocity.Cross(
+						worldCenterOfMassOffset ) ).GetX(),
+					( linearVelocity - worldAngularVelocity.Cross(
+						worldCenterOfMassOffset ) ).GetY(),
+					( linearVelocity - worldAngularVelocity.Cross(
+						worldCenterOfMassOffset ) ).GetZ(),
 					linearVelocity.GetX(), linearVelocity.GetY(), linearVelocity.GetZ(),
 					worldAngularVelocity.GetX(), worldAngularVelocity.GetY(),
 					worldAngularVelocity.GetZ() );
@@ -9342,6 +9398,15 @@ int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 
 	if( !NPCPhysics_SetPlayerGrabMass( grab, true ) )
 		return FALSE;
+
+	// Match Source's shadow-controller pair filtering: the carried body must
+	// not collide with the player's own controller hull.
+	if( !prop.physicsObject->SetCollisionLayer(
+			bodyInterface, HELD_DYNAMIC_PROP_OBJECT_LAYER ) )
+	{
+		NPCPhysics_SetPlayerGrabMass( grab, false );
+		return FALSE;
+	}
 
 	g_playerGrabs.push_back( grab );
 	bodyInterface.ActivateBody( prop.GetBodyID() );
