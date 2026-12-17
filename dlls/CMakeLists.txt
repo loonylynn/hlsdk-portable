@@ -151,6 +151,7 @@ set (SVDLL_SOURCES
 	xen.cpp
 	zombie.cpp
 	npc_physics.cpp
+	physics_jolt/shadow_controller.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
 	../game_shared/voice_gamemgr.cpp
