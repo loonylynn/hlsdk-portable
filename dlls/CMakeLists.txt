@@ -158,6 +158,7 @@ set (SVDLL_SOURCES
 	physics_jolt/physics_constraint.cpp
 	physics_jolt/physics_environment.cpp
 	physics_jolt/contact_snapshot.cpp
+	physics_jolt/friction_snapshot.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
 	../game_shared/voice_gamemgr.cpp
