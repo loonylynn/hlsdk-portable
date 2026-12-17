@@ -33,11 +33,13 @@ diff --git a/Jolt/Physics/Collision/ContactListener.h b/Jolt/Physics/Collision/C
 +	Vec3					mWorldSpaceNormal = Vec3::sZero();
 +	Vec3					mWorldSpaceTangent1 = Vec3::sZero();
 +	Vec3					mWorldSpaceTangent2 = Vec3::sZero();
++	RVec3				mContactPoints[cMaxContactPoints] = {};
 +	uint32				mNumContactPoints = 0;
 +	float				mNormalImpulses[cMaxContactPoints] = {};
 +	float				mFrictionImpulse1 = 0.0f;
 +	float				mFrictionImpulse2 = 0.0f;
 +	float				mAngularFrictionImpulse = 0.0f;
++	float				mFrictionCoefficient = 0.0f;
 +};
 +
 +/// Manifold class, describes the contact surface between two bodies
@@ -335,11 +337,18 @@ diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physic
 +		constraint->GetTangents(impulses.mWorldSpaceTangent1, impulses.mWorldSpaceTangent2);
 +		impulses.mNumContactPoints = manifold.mNumContactPoints < ContactImpulses::cMaxContactPoints
 +			? manifold.mNumContactPoints : ContactImpulses::cMaxContactPoints;
++		const RMat44 body1_transform = constraint->mBody1->GetCenterOfMassTransform();
 +		for (uint32 i = 0; i < impulses.mNumContactPoints; ++i)
-+			impulses.mNormalImpulses[i] = manifold.mContactPoints[i].mNonPenetrationLambda;
++		{
++			const ContactConstraintManager::CachedContactPoint &contact = manifold.mContactPoints[i];
++			impulses.mNormalImpulses[i] = contact.mNonPenetrationLambda;
++			impulses.mContactPoints[i] =
++				body1_transform * Vec3::sLoadFloat3Unsafe(contact.mPosition1);
++		}
 +		impulses.mFrictionImpulse1 = manifold.mFrictionLambda[0];
 +		impulses.mFrictionImpulse2 = manifold.mFrictionLambda[1];
 +		impulses.mAngularFrictionImpulse = manifold.mAngularFrictionLambda;
++		impulses.mFrictionCoefficient = constraint->mCombinedFriction;
 +
 +		mContactListener->OnContactSolved(*constraint->mBody1, *constraint->mBody2, manifold_kv->GetKey(), impulses);
 +	}
