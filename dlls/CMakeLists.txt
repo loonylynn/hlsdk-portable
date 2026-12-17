@@ -151,14 +151,6 @@ set (SVDLL_SOURCES
 	xen.cpp
 	zombie.cpp
 	npc_physics.cpp
-	physics_jolt/shadow_controller.cpp
-	physics_jolt/player_controller.cpp
-	physics_jolt/player_support.cpp
-	physics_jolt/physics_object.cpp
-	physics_jolt/physics_constraint.cpp
-	physics_jolt/physics_environment.cpp
-	physics_jolt/contact_snapshot.cpp
-	physics_jolt/friction_snapshot.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
 	../game_shared/voice_gamemgr.cpp
@@ -184,8 +176,8 @@ endif()
 
 include_directories (. wpn_shared ../common ../engine ../pm_shared ../game_shared ../public)
 
-# Jolt is built as the shared, engine-loaded Xash physics backend.
-# Half-Life-specific entity and gameplay integration remains in the server DLL.
+# Jolt and the reusable physics_jolt backend helpers are built into the shared,
+# engine-loaded libjphys module. Half-Life entity/gameplay integration stays in hl.so.
 include(FetchContent)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
@@ -223,7 +215,17 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JoltPhysics)
 # Build Jolt as the engine-loaded physics backend. The target keeps its
 # internal name for SDK linking, but the runtime module is libjphys.so/jphys.dll.
-target_sources(Jolt PRIVATE physics_jolt/module_api.cpp)
+target_sources(Jolt PRIVATE
+	physics_jolt/module_api.cpp
+	physics_jolt/shadow_controller.cpp
+	physics_jolt/player_controller.cpp
+	physics_jolt/player_support.cpp
+	physics_jolt/physics_object.cpp
+	physics_jolt/physics_constraint.cpp
+	physics_jolt/physics_environment.cpp
+	physics_jolt/contact_snapshot.cpp
+	physics_jolt/friction_snapshot.cpp
+)
 target_compile_definitions(Jolt PRIVATE XASH_JPHYS_BUILD_MODULE=1)
 target_compile_features(Jolt PRIVATE cxx_std_17)
 set_target_properties(Jolt PROPERTIES OUTPUT_NAME "jphys")
