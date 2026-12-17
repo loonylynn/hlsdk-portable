@@ -13,11 +13,14 @@
 #include <Jolt/Math/Vec3.h>
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 namespace JoltPhysicsBackend
 {
 class PhysicsEnvironment;
+
+static constexpr JPH::ObjectLayer DISABLED_OBJECT_LAYER = 7;
 
 class PhysicsObject
 {
@@ -27,8 +30,33 @@ public:
 	int GetEntityIndex() const;
 	int GetEntitySerial() const;
 	float GetMass() const;
+	bool IsStatic( JPH::BodyInterface &bodyInterface ) const;
+	bool IsAsleep( JPH::BodyInterface &bodyInterface ) const;
+	bool IsTrigger( JPH::BodyInterface &bodyInterface ) const;
+	bool IsCollisionEnabled() const;
+	bool IsGravityEnabled() const;
 	bool IsMotionEnabled() const;
-	void SetMotionEnabled( bool enabled );
+	bool IsMoveable( JPH::BodyInterface &bodyInterface ) const;
+
+	bool EnableCollisions( JPH::BodyInterface &bodyInterface, bool enabled );
+	bool EnableGravity( JPH::BodyInterface &bodyInterface, bool enabled );
+	bool EnableMotion( JPH::BodyInterface &bodyInterface, bool enabled );
+	bool BecomeTrigger( JPH::BodyInterface &bodyInterface );
+	bool RemoveTrigger( JPH::BodyInterface &bodyInterface );
+	bool Wake( JPH::BodyInterface &bodyInterface );
+	bool Sleep( JPH::BodyInterface &bodyInterface );
+
+	bool GetDamping(
+		const JPH::BodyLockInterface &lockInterface,
+		float &linearDamping,
+		float &angularDamping ) const;
+	bool SetDamping(
+		const JPH::BodyLockInterface &lockInterface,
+		float linearDamping,
+		float angularDamping );
+	bool SetMass(
+		const JPH::BodyLockInterface &lockInterface,
+		float mass );
 
 	bool IsAlive() const;
 	bool IsAdded( JPH::BodyInterface &bodyInterface ) const;
@@ -84,7 +112,10 @@ private:
 		int entityIndex,
 		int entitySerial,
 		float mass,
-		bool motionEnabled );
+		bool motionEnabled,
+		JPH::ObjectLayer collisionLayer,
+		JPH::EMotionType motionType,
+		float gravityFactor );
 
 	void MarkForDeletion();
 	void MarkDestroyed();
@@ -95,6 +126,10 @@ private:
 	int m_entitySerial;
 	float m_mass;
 	bool m_motionEnabled;
+	bool m_collisionEnabled;
+	JPH::ObjectLayer m_collisionLayer;
+	JPH::EMotionType m_originalMotionType;
+	float m_gravityFactor;
 	bool m_alive;
 	bool m_deleteQueued;
 };
