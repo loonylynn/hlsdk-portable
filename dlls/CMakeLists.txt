@@ -189,7 +189,7 @@ include_directories (. wpn_shared ../common ../engine ../pm_shared ../game_share
 include(FetchContent)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-set(JPH_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(JPH_BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
 set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
@@ -221,6 +221,20 @@ FetchContent_Declare(
 	SOURCE_SUBDIR Build
 )
 FetchContent_MakeAvailable(JoltPhysics)
+# Build Jolt as the engine-loaded physics backend. The target keeps its
+# internal name for SDK linking, but the runtime module is libjphys.so/jphys.dll.
+target_sources(Jolt PRIVATE physics_jolt/module_api.cpp)
+target_compile_definitions(Jolt PRIVATE XASH_JPHYS_BUILD_MODULE=1)
+target_compile_features(Jolt PRIVATE cxx_std_17)
+set_target_properties(Jolt PROPERTIES OUTPUT_NAME "jphys")
+
+# libjphys is installed beside the Xash executable (the install prefix),
+# while the game DLL remains in valve/dlls. This lets the engine own the
+# module handle and lets hl.so resolve the same module through RUNPATH.
+install(TARGETS Jolt
+    LIBRARY DESTINATION "."
+    RUNTIME DESTINATION "."
+)
 
 # The player shadow controller needs actual post-solver contact impulses.
 # Jolt 5.6.0 does not expose them through ContactListener, so keep the extension
@@ -271,6 +285,12 @@ endif()
 
 add_library (${SVDLL_LIBRARY} SHARED ${SVDLL_SOURCES})
 target_link_libraries(${SVDLL_LIBRARY} vcs_info Jolt)
+if(UNIX AND NOT APPLE)
+    set_target_properties(${SVDLL_LIBRARY} PROPERTIES
+        BUILD_RPATH "$ORIGIN/../..;$<TARGET_FILE_DIR:Jolt>"
+        INSTALL_RPATH "$ORIGIN/../.."
+    )
+endif()
 
 set_target_properties (${SVDLL_LIBRARY} PROPERTIES
 	POSITION_INDEPENDENT_CODE 1
