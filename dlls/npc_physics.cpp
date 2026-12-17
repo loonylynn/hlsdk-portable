@@ -4281,50 +4281,48 @@ namespace
 			return;
 
 		edict_t *ground = player->v.groundentity;
-		if( ground && !ground->free )
+		if( !ground || ground->free )
+			return;
+
+		Vec3 groundVelocity = Vec3::sZero();
+		if( g_npcPhysics.initialized && g_npcPhysics.system )
 		{
-			const int propIndex = NPCPhysics_FindDynamicProp( ground );
-			if( propIndex >= 0 && g_npcPhysics.initialized && g_npcPhysics.system )
-			{
-				const NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-				BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
-				if( bodyInterface.IsAdded( prop.bodyID ) )
-				{
-					const RVec3 point(
-						player->v.origin[0] + ( player->v.mins[0] + player->v.maxs[0] ) * 0.5f,
-						player->v.origin[1] + ( player->v.mins[1] + player->v.maxs[1] ) * 0.5f,
-						player->v.origin[2] + player->v.mins[2] + 0.5f );
-					const Vec3 groundVelocity =
-						bodyInterface.GetPointVelocity( prop.bodyID, point );
-					if( std::isfinite( groundVelocity.GetX() ) &&
-						std::isfinite( groundVelocity.GetY() ) &&
-						std::isfinite( groundVelocity.GetZ() ) )
-					{
-						const ::Vector goldSrcGroundVelocity(
-							groundVelocity.GetX(),
-							groundVelocity.GetY(),
-							groundVelocity.GetZ() );
-						if( player->v.flags & FL_BASEVELOCITY )
-							player->v.basevelocity =
-								player->v.basevelocity + goldSrcGroundVelocity;
-						else
-							player->v.basevelocity = goldSrcGroundVelocity;
-						player->v.flags |= FL_BASEVELOCITY;
-					}
-				}
-			}
+			BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+			const Vec3 playerOrigin(
+				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
+			// Use the same Source-style support-local anchor as the Jolt
+			// player controller. This keeps PMove's base velocity and the
+			// simulated player shadow in the same moving-platform frame.
+			groundVelocity = NPCPhysics_GetPlayerDynamicGroundVelocity(
+				player, bodyInterface, playerOrigin );
+		}
+		else if( ground->v.flags & FL_CONVEYOR )
+		{
+			// The physics world may not exist yet, but GoldSrc conveyor
+			// movement must remain available through the replaced callback.
+			groundVelocity = Vec3(
+				ground->v.movedir[0] * ground->v.speed,
+				ground->v.movedir[1] * ground->v.speed,
+				ground->v.movedir[2] * ground->v.speed );
 		}
 
-		// SV_UpdatePlayerBaseVelocity replaces the engine's conveyor-only
-		// callback, so retain normal GoldSrc conveyor movement as well.
-		if( !ground || ground->free || !( ground->v.flags & FL_CONVEYOR ) )
+		if( !std::isfinite( groundVelocity.GetX() ) ||
+			!std::isfinite( groundVelocity.GetY() ) ||
+			!std::isfinite( groundVelocity.GetZ() ) )
 			return;
-		const ::Vector conveyorVelocity = ground->v.movedir * ground->v.speed;
+
+		if( groundVelocity.LengthSq() <= 1.0e-6f )
+			return;
+
+		const ::Vector goldSrcGroundVelocity(
+			groundVelocity.GetX(),
+			groundVelocity.GetY(),
+			groundVelocity.GetZ() );
 		if( player->v.flags & FL_BASEVELOCITY )
 			player->v.basevelocity =
-				player->v.basevelocity + conveyorVelocity;
+				player->v.basevelocity + goldSrcGroundVelocity;
 		else
-			player->v.basevelocity = conveyorVelocity;
+			player->v.basevelocity = goldSrcGroundVelocity;
 		player->v.flags |= FL_BASEVELOCITY;
 	}
 
