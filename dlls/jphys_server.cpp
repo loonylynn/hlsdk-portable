@@ -3084,7 +3084,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Could not load shared PMove trace model *%d.\\n",
+				"[Jolt physbox] Could not load shared PMove trace model *%d.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
