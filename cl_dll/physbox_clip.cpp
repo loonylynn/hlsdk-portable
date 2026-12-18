@@ -199,62 +199,14 @@ namespace
 		if( modelIndex <= 0 || !HUD_LoadJphysSidecar() )
 			return NULL;
 		for( size_t i = 0; i < g_jphysModels.size(); ++i )
-			if( g_jphysModels[i].modelIndex == modelIndex )
+			if( g_jphysModels[i].modelIndex == static_cast<uint32_t>( modelIndex ) )
 				return &g_jphysModels[i];
 
-		uint32_t pieceCount = 0;
-		const unsigned char *modelHeader = NULL;
-		const unsigned char *pieceData = XASH_Jphys_FindModel(
-			g_jphysSidecarData.data(),
-			g_jphysSidecarData.size(),
-			static_cast<uint32_t>( modelIndex ),
-			&pieceCount,
-			&modelHeader
-		);
-		if( !pieceData || !modelHeader || pieceCount == 0 )
-			return NULL;
-
 		HUDJPhysModel model;
-		model.modelIndex = modelIndex;
-		const unsigned char *cursor = pieceData;
-		for( uint32_t pieceIndex = 0; pieceIndex < pieceCount; ++pieceIndex )
-		{
-			const uint32_t pointCount = XASH_Jphys_ReadU32LE( cursor );
-			const uint32_t faceCount = XASH_Jphys_ReadU32LE( cursor + 4 );
-			cursor += XASH_JPHYS_PIECE_HEADER_SIZE;
-
-			HUDJPhysPiece piece;
-			piece.points.reserve( pointCount );
-			for( uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex )
-			{
-				piece.points.push_back( HUDVec3(
-					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 0 ),
-					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 4 ),
-					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 8 )
-				) );
-			}
-			cursor += static_cast<size_t>( pointCount ) * 12u;
-
-			piece.faces.reserve( faceCount );
-			for( uint32_t faceIndex = 0; faceIndex < faceCount; ++faceIndex )
-			{
-				HUDJPhysFace face;
-				const uint32_t vertexCount = XASH_Jphys_ReadU32LE( cursor );
-				face.normal = HUDVec3(
-					XASH_Jphys_ReadF32LE( cursor + 4 ),
-					XASH_Jphys_ReadF32LE( cursor + 8 ),
-					XASH_Jphys_ReadF32LE( cursor + 12 ) );
-				face.dist = XASH_Jphys_ReadF32LE( cursor + 16 );
-				cursor += XASH_JPHYS_FACE_HEADER_SIZE;
-				face.indices.reserve( vertexCount );
-				for( uint32_t vertex = 0; vertex < vertexCount; ++vertex )
-					face.indices.push_back( XASH_Jphys_ReadU32LE(
-						cursor + static_cast<size_t>( vertex ) * 4u ) );
-				cursor += static_cast<size_t>( vertexCount ) * 4u;
-				piece.faces.push_back( std::move( face ) );
-			}
-			model.pieces.push_back( std::move( piece ) );
-		}
+		if( !XASHJPhysTrace::LoadModel(
+			g_jphysSidecarData.data(), g_jphysSidecarData.size(),
+			static_cast<uint32_t>( modelIndex ), model ) )
+			return NULL;
 
 		g_jphysModels.push_back( std::move( model ) );
 		return &g_jphysModels.back();
@@ -272,7 +224,7 @@ namespace
 		return true;
 	}
 
-	static void HUD_TraceJphysModel(
+	static bool HUD_TraceJphysModel(
 		const physent_t *pe,
 		const HUDJPhysModel &model,
 		const float *start,
@@ -293,7 +245,7 @@ namespace
 		if( !XASHJPhysTrace::Trace(
 			model, quaternion, entityOrigin,
 			start, mins, maxs, end, sharedResult ) )
-			return;
+			return false;
 
 		result.hit = sharedResult.hit;
 		result.startSolid = sharedResult.startSolid;
@@ -306,6 +258,7 @@ namespace
 		result.normal[1] = sharedResult.normal.y;
 		result.normal[2] = sharedResult.normal.z;
 		result.planeDistance = sharedResult.planeDistance;
+		return true;
 	}
 
 	/* Safe compatibility fallback for maps without a baked sidecar. */
@@ -454,9 +407,7 @@ extern "C" void DLLEXPORT HUD_ClipMoveToEntity(
 	if( HUD_ParseInlineModelIndex( pe->model, modelIndex ) )
 		model = HUD_GetJphysModel( modelIndex );
 
-	if( model )
-		HUD_TraceJphysModel( pe, *model, start, mins, maxs, end, result );
-	else
+	if( !model || !HUD_TraceJphysModel( pe, *model, start, mins, maxs, end, result ) )
 		HUD_TraceCustomAABB( pe, start, mins, maxs, end, result );
 
 	trace->allsolid = result.allSolid;
