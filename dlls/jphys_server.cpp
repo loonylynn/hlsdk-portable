@@ -8748,6 +8748,7 @@ namespace
 			g_jphysWorld.contactListener.Clear();
 			g_projectileSweeps.clear();
 			JPhys_DestroyActorColliders();
+			JPhys_ReportConstraints();
 			return;
 		}
 
