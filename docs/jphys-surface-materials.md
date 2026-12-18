@@ -20,7 +20,7 @@ Jolt stores a 5-bit material index per mesh triangle, so one mesh can use at mos
 
 The contact listener explicitly uses the Source/IVP material-manager rule: `contact_friction = friction_1 * friction_2` and `contact_elasticity = elasticity_1 * elasticity_2`.
 
-This overrides Jolt's default geometric-mean friction and maximum-restitution combination. Bodies without a JPhys surface material continue to use their body-level friction and restitution as their individual coefficients.
+This overrides Jolt's default geometric-mean friction and maximum-restitution combination. Bodies without a JPhys surface material continue to use their body-level friction and restitution as their individual coefficients. Material-aware BSP bodies also disable Jolt manifold reduction so contacts from adjacent coplanar triangles keep their individual subshape IDs; otherwise Jolt can merge different triangle contacts and retain only one ID. This preserves friction across texture boundaries at some contact-generation and solver-performance cost. Legacy v1 meshes retain manifold reduction.
 
 ## Current coverage and limitation
 
