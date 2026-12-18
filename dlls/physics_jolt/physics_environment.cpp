@@ -227,6 +227,11 @@ std::size_t PhysicsEnvironment::GetConstraintCount() const
 	return m_constraints.size();
 }
 
+PhysicsConstraint *PhysicsEnvironment::GetConstraint( std::size_t index ) const
+{
+	return index < m_constraints.size() ? m_constraints[index].get() : nullptr;
+}
+
 void PhysicsEnvironment::DestroyConstraintsForObject( PhysicsObject *object )
 {
 	if( !object )
