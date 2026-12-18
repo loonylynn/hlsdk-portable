@@ -43,6 +43,7 @@ The controls below are registered by the server game DLL. They apply to the Jolt
 | `sv_jphys_debug_contacts` | `0` | Enables the integration's ragdoll contact-event capture and corresponding console diagnostics. This is not a visual contact overlay and does not currently dump every ordinary prop-to-prop contact. |
 | `sv_jphys_debug_grabs` | `0` | Logs held-prop target error, contact count, carry pivot, and commanded linear/angular velocity. |
 | `sv_jphys_debug_players` | `0` | Logs player shadow-controller/support state used to diagnose moving-platform and player/prop interaction issues. |
+| `sv_jphys_debug_constraints` | `0` | Prints each registered Jolt environment constraint once per second, including enabled state and both endpoint entity/serial/body IDs. The current game adapter does not yet create environment constraints, so expect a “no constraints registered” message until a game feature uses that API. |
 | `sv_jphys_show_active` | `0` | Prints a once-per-second count of active/tracked Jolt bodies, ragdoll bodies, props, player/actor proxies, brush colliders, grabs, and registered environment constraints. |
 | `sv_jphys_speeds` | `0` | Prints once-per-second fixed-step and timing data. The reported milliseconds measure the Jolt `PhysicsSystem::Update` calls, not the whole game-side integration frame. |
 
