@@ -3064,17 +3064,19 @@ namespace
 		cachedShape.shape = compoundResult.Get();
 		cachedShape.centerOfMass = centerOfMass;
 		cachedShape.traceModel = std::move( traceModel );
-		g_dynamicPropModelShapes.push_back( cachedShape );
+		const float shapeVolume = cachedShape.shape->GetVolume();
+		Ref<Shape> resultShape = cachedShape.shape;
+		g_dynamicPropModelShapes.push_back( std::move( cachedShape ) );
 
 		ALERT(
 			at_console,
 			"[Jolt physbox] Loaded baked model *%d: %u convex pieces, volume %.2f, COM (%.2f %.2f %.2f).\n",
 			modelIndex,
 			static_cast<unsigned int>( pieceCount ),
-			cachedShape.shape->GetVolume(),
+			shapeVolume,
 			centerOfMass.GetX(), centerOfMass.GetY(), centerOfMass.GetZ()
 		);
-		return cachedShape.shape;
+		return resultShape;
 	}
 
 	static const XASHJPhysTrace::Model *JPhys_GetDynamicPropTraceModel( int modelIndex )
