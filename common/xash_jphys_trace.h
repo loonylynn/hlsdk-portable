@@ -500,7 +500,7 @@ namespace XASHJPhysTrace
 		for( size_t i = 0; i < initialIntervals.size(); ++i )
 		{
 			const PieceInterval &interval = initialIntervals[i];
-			if( !interval.startInside )
+			if( !interval.startInside || interval.startDepth <= 0.001f )
 				continue;
 			if( !haveDeepest || interval.startDepth > deepestDepth )
 			{
