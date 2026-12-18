@@ -2967,45 +2967,36 @@ namespace
 		if( modelIndex <= 0 || !JPhys_LoadJphysSidecar() )
 			return Ref<Shape>();
 
-		uint32_t pieceCount = 0;
-		const unsigned char *modelHeader = NULL;
-		const unsigned char *pieceData = XASH_Jphys_FindModel(
-			g_jphysSidecarData.data(),
-			g_jphysSidecarData.size(),
-			static_cast<uint32_t>( modelIndex ),
-			&pieceCount,
-			&modelHeader
-		);
-		if( !pieceData || !modelHeader || pieceCount == 0 ||
-			pieceCount > XASH_JPHYS_MAX_PIECES_PER_MODEL )
+		/*
+		 * Parse the sidecar once into the common model representation. The
+		 * exact same vertices and face topology feed both Jolt's body shape
+		 * and the client/server PMove SAT trace, avoiding independent parsers.
+		 */
+		XASHJPhysTrace::Model traceModel;
+		if( !XASHJPhysTrace::LoadModel(
+			g_jphysSidecarData.data(), g_jphysSidecarData.size(),
+			static_cast<uint32_t>( modelIndex ), traceModel ) )
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Sidecar contains no valid convex collision for inline model *%d.\n",
+				"[Jolt physbox] Sidecar contains no valid convex collision for inline model *%d.\\n",
 				modelIndex
 			);
 			return Ref<Shape>();
 		}
 
+		const uint32_t pieceCount = static_cast<uint32_t>( traceModel.pieces.size() );
 		StaticCompoundShapeSettings compoundSettings;
-		const unsigned char *cursor = pieceData;
-		for( uint32_t pieceIndex = 0; pieceIndex < pieceCount; ++pieceIndex )
+		for( size_t pieceIndex = 0; pieceIndex < traceModel.pieces.size(); ++pieceIndex )
 		{
-			const uint32_t pointCount = XASH_Jphys_ReadU32LE( cursor );
-			const uint32_t faceCount = XASH_Jphys_ReadU32LE( cursor + 4 );
-			cursor += XASH_JPHYS_PIECE_HEADER_SIZE;
-
+			const XASHJPhysTrace::Piece &tracePiece = traceModel.pieces[pieceIndex];
 			std::vector<Vec3> points;
-			points.reserve( pointCount );
-			for( uint32_t pointIndex = 0; pointIndex < pointCount; ++pointIndex )
+			points.reserve( tracePiece.points.size() );
+			for( size_t pointIndex = 0; pointIndex < tracePiece.points.size(); ++pointIndex )
 			{
-				points.emplace_back(
-					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 0 ),
-					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 4 ),
-					XASH_Jphys_ReadF32LE( cursor + static_cast<size_t>( pointIndex ) * 12 + 8 )
-				);
+				const XASHJPhysTrace::Vec3 &point = tracePiece.points[pointIndex];
+				points.emplace_back( point.x, point.y, point.z );
 			}
-			cursor += static_cast<size_t>( pointCount ) * 12u;
 
 			ConvexHullShapeSettings hullSettings(
 				points.data(), static_cast<int>( points.size() ), 0.01f );
@@ -3016,8 +3007,9 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[Jolt physbox] Jolt rejected baked convex %u/%u for model *%d.\n",
-					pieceIndex + 1, pieceCount, modelIndex
+					"[Jolt physbox] Jolt rejected baked convex %u/%u for model *%d.\\n",
+					static_cast<unsigned int>( pieceIndex + 1 ),
+					static_cast<unsigned int>( pieceCount ), modelIndex
 				);
 				return Ref<Shape>();
 			}
@@ -3030,13 +3022,6 @@ namespace
 			 */
 			compoundSettings.AddShape(
 				Vec3::sZero(), Quat::sIdentity(), hullResult.Get().GetPtr() );
-
-			for( uint32_t faceIndex = 0; faceIndex < faceCount; ++faceIndex )
-			{
-				const uint32_t faceVertexCount = XASH_Jphys_ReadU32LE( cursor );
-				cursor += XASH_JPHYS_FACE_HEADER_SIZE +
-					static_cast<size_t>( faceVertexCount ) * 4u;
-			}
 		}
 
 		Shape::ShapeResult compoundResult = compoundSettings.Create();
@@ -3046,7 +3031,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Jolt could not create prebuilt compound for model *%d.\n",
+				"[Jolt physbox] Jolt could not create prebuilt compound for model *%d.\\n",
 				modelIndex
 			);
 			return Ref<Shape>();
@@ -3059,15 +3044,15 @@ namespace
 			return Ref<Shape>();
 
 		const Vec3 bakedCenterOfMass(
-			XASH_Jphys_ReadF32LE( modelHeader + 44 ),
-			XASH_Jphys_ReadF32LE( modelHeader + 48 ),
-			XASH_Jphys_ReadF32LE( modelHeader + 52 ) );
+			traceModel.bakedCenterOfMass.x,
+			traceModel.bakedCenterOfMass.y,
+			traceModel.bakedCenterOfMass.z );
 		const float centerDifference = ( centerOfMass - bakedCenterOfMass ).Length();
 		if( !std::isfinite( centerDifference ) || centerDifference > 1.0f )
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Baked COM mismatch for model *%d (Jolt %.2f %.2f %.2f; bake %.2f %.2f %.2f).\n",
+				"[Jolt physbox] Baked COM mismatch for model *%d (Jolt %.2f %.2f %.2f; bake %.2f %.2f %.2f).\\n",
 				modelIndex,
 				centerOfMass.GetX(), centerOfMass.GetY(), centerOfMass.GetZ(),
 				bakedCenterOfMass.GetX(), bakedCenterOfMass.GetY(), bakedCenterOfMass.GetZ()
@@ -3078,29 +3063,20 @@ namespace
 		cachedShape.modelIndex = modelIndex;
 		cachedShape.shape = compoundResult.Get();
 		cachedShape.centerOfMass = centerOfMass;
-		if( !XASHJPhysTrace::LoadModel(
-			g_jphysSidecarData.data(), g_jphysSidecarData.size(),
-			static_cast<uint32_t>( modelIndex ), cachedShape.traceModel ) )
-		{
-			ALERT(
-				at_console,
-				"[Jolt physbox] Could not load shared PMove trace model *%d.\n",
-				modelIndex
-			);
-			return Ref<Shape>();
-		}
+		cachedShape.traceModel = std::move( traceModel );
 		g_dynamicPropModelShapes.push_back( cachedShape );
 
 		ALERT(
 			at_console,
-			"[Jolt physbox] Loaded baked model *%d: %u convex pieces, volume %.2f, COM (%.2f %.2f %.2f).\n",
+			"[Jolt physbox] Loaded baked model *%d: %u convex pieces, volume %.2f, COM (%.2f %.2f %.2f).\\n",
 			modelIndex,
-			pieceCount,
+			static_cast<unsigned int>( pieceCount ),
 			cachedShape.shape->GetVolume(),
 			centerOfMass.GetX(), centerOfMass.GetY(), centerOfMass.GetZ()
 		);
 		return cachedShape.shape;
 	}
+
 	static const XASHJPhysTrace::Model *JPhys_GetDynamicPropTraceModel( int modelIndex )
 	{
 		for( size_t i = 0; i < g_dynamicPropModelShapes.size(); ++i )
