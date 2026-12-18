@@ -50,6 +50,7 @@ public:
 		bool autoDetectPoint = true );
 	bool DestroyConstraint( PhysicsConstraint *constraint );
 	std::size_t GetConstraintCount() const;
+	PhysicsConstraint *GetConstraint( std::size_t index ) const;
 
 	void BeginContactStep();
 	void PublishContactStep();
