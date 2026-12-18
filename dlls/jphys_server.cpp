@@ -1800,6 +1800,7 @@ namespace
 	static cvar_t g_svJPhysSleep = { "sv_jphys_sleep", "1", FCVAR_SERVER };
 	static cvar_t g_svJPhysDebugContacts = { "sv_jphys_debug_contacts", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysDebugGrabs = { "sv_jphys_debug_grabs", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysPlayerGrabFullRadius = { "sv_jphys_player_grab_full_radius", "0", FCVAR_SERVER | FCVAR_ARCHIVE };
 	static cvar_t g_svJPhysDebugPlayers = { "sv_jphys_debug_players", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysDebugConstraints = { "sv_jphys_debug_constraints", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysShowActive = { "sv_jphys_show_active", "0", FCVAR_SERVER };
@@ -8355,10 +8356,17 @@ namespace
 				);
 				radial = currentRotation * localSupport;
 			}
-			// Portal 2 keeps the entire prop's support radius clear of the
-			// player's hull. HL1 projects this vector onto the view ray, which
-			// can underestimate clearance for wide props carried obliquely.
-			const float propRadius = radial.Length();
+			// Default to HL2's projected support extent along the view ray.
+			// Set sv_jphys_player_grab_full_radius 1 to opt into Portal 2's
+			// more conservative full-vector clearance for wide/oblique props.
+			const float projectedPropRadius = fabsf(
+				forward.x * radial.GetX() +
+				forward.y * radial.GetY() +
+				forward.z * radial.GetZ() );
+			const float propRadius =
+				JPhys_GetCvar( "sv_jphys_player_grab_full_radius", 0.0f ) >= 0.5f
+					? radial.Length()
+					: projectedPropRadius;
 			const float playerRadius = sqrtf(
 				player->v.maxs[0] * player->v.maxs[0] +
 				player->v.maxs[1] * player->v.maxs[1] );
@@ -10236,6 +10244,7 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 	CVAR_REGISTER( &g_svJPhysSleep );
 	CVAR_REGISTER( &g_svJPhysDebugContacts );
 	CVAR_REGISTER( &g_svJPhysDebugGrabs );
+	CVAR_REGISTER( &g_svJPhysPlayerGrabFullRadius );
 	CVAR_REGISTER( &g_svJPhysDebugPlayers );
 	CVAR_REGISTER( &g_svJPhysDebugConstraints );
 	CVAR_REGISTER( &g_svJPhysShowActive );
