@@ -104,8 +104,6 @@ namespace
 	static constexpr float RAGDOLL_SOURCE_UNITS_PER_METER = 39.3700787f;
 	static constexpr float RAGDOLL_FIXED_STEP = 1.0f / 120.0f;
 	static constexpr int RAGDOLL_MAX_STEPS_PER_FRAME = 16;
-	// Articulated ragdolls need extra position iterations when multiple limbs
-	// are constrained against static BSP surfaces in tight corners.
 	// Require a joint to remain separated and blocked for several frames
 	// before invoking Source-style articulated separation recovery.
 	static constexpr float RAGDOLL_SEPARATION_PERSISTENCE = 0.20f;
@@ -1713,7 +1711,7 @@ namespace
 		edict_t *ent,
 		const NPCPhysicsRagdoll &ragdoll );
 
-	struct NPCPhysicsWorld
+	struct JoltPhysicsWorld
 	{
 		RagdollBroadPhaseLayers broadPhaseLayers;
 		RagdollObjectLayerFilter objectLayerFilter;
@@ -1729,7 +1727,7 @@ namespace
 		float nextSpeedsReportTime;
 		bool initialized;
 
-		NPCPhysicsWorld()
+		JoltPhysicsWorld()
 			: system( NULL ),
 			  jobs( NULL ),
 			  tempAllocator( NULL ),
@@ -1742,7 +1740,7 @@ namespace
 		}
 	};
 
-	static NPCPhysicsWorld g_npcPhysics;
+	static JoltPhysicsWorld g_npcPhysics;
 	static std::vector<NPCPhysicsRagdoll> g_ragdolls;
 	static std::vector<NPCPhysicsRetiringCorpse> g_retiringCorpses;
 	static std::vector<NPCPhysicsCachedRagdollDefinition> g_ragdollDefinitionCache;
@@ -1815,8 +1813,10 @@ namespace
 		float value = NPCPhysics_GetCvar( name, fallback );
 		if( !std::isfinite( value ) )
 			value = fallback;
-		const int integerValue = static_cast<int>( value );
-		return (std::max)( minimum, (std::min)( maximum, integerValue ) );
+		value = (std::max)(
+			static_cast<float>( minimum ),
+			(std::min)( static_cast<float>( maximum ), value ) );
+		return static_cast<int>( value );
 	}
 
 	static void NPCPhysics_UpdateSolverSettings()
@@ -6256,7 +6256,7 @@ namespace
 				{
 					// The destination is clear, but the full convex body would cross
 					// world/brush geometry on its way there. Do not snap through it.
-					if( NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f )
+					if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 						ALERT(
 							at_console,
 							"[Jolt physics] Ragdoll recovery refused by swept environment check: entity=%d id=%d body=%d parent=%d delta=(%.2f %.2f %.2f).\n",
@@ -6394,7 +6394,7 @@ namespace
 		const NPCPhysicsRagdoll &ragdoll )
 	{
 		if( !ent || !ragdoll.physicsRagdoll.GetPtr() || ragdoll.bodyCount <= 0 ||
-			NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) < 0.5f )
+			NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) < 0.5f )
 			return;
 
 		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
@@ -6458,7 +6458,7 @@ namespace
 			monster->m_iNpcRagdollPersistVersion != 0 ||
 			monster->m_iNpcRagdollPersistBoneCount != 0 ||
 			monster->m_iNpcRagdollPersistBodyCount != 0;
-		const bool debug = NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f;
+		const bool debug = NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f;
 		if( !g_npcPhysics.initialized || g_ragdolls.empty() )
 		{
 			if( hasPriorRagdollSnapshot && debug )
@@ -6602,7 +6602,7 @@ namespace
 		monster->m_iNpcRagdollPersistBoneCount = ragdoll->studioBoneCount;
 		monster->m_iNpcRagdollPersistBodyCount = ragdoll->bodyCount;
 
-		if( NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f )
+		if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			ALERT( at_console,
 				"[Jolt physics] Saved transferable ragdoll: entity=%d bones=%d bodies=%d.\n",
 				ENTINDEX( ent ), ragdoll->studioBoneCount, ragdoll->bodyCount );
