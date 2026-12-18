@@ -58,6 +58,7 @@
 #include <Jolt/Skeleton/SkeletonMapper.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -102,10 +103,9 @@ namespace
 	// against inch-scaled world geometry.
 	static constexpr float RAGDOLL_SOURCE_UNITS_PER_METER = 39.3700787f;
 	static constexpr float RAGDOLL_FIXED_STEP = 1.0f / 120.0f;
-	static constexpr int RAGDOLL_MAX_STEPS_PER_FRAME = 8;
+	static constexpr int RAGDOLL_MAX_STEPS_PER_FRAME = 16;
 	// Articulated ragdolls need extra position iterations when multiple limbs
 	// are constrained against static BSP surfaces in tight corners.
-	static constexpr uint32_t RAGDOLL_CONSTRAINT_POSITION_STEPS = 8;
 	// Require a joint to remain separated and blocked for several frames
 	// before invoking Source-style articulated separation recovery.
 	static constexpr float RAGDOLL_SEPARATION_PERSISTENCE = 0.20f;
@@ -140,7 +140,7 @@ namespace
 
 	// Sampled on the main thread before each Jolt frame; declared before the
 	// contact listener that reads it during Jolt callbacks.
-	static bool g_npcPhysicsContactDebugEnabled = false;
+	static bool g_jphysContactDebugEnabled = false;
 
 	// Set only while validating a Jolt player shadow against GoldSrc-owned
 	// collision. Its own dynamic-physbox contacts have already been solved by Jolt.
@@ -1428,7 +1428,7 @@ namespace
 			const uint64_t otherRagdollID = ragdollPair ? otherBody.GetUserData() : 0;
 			if( ragdollID == 0 ||
 				( ragdollPair && ( otherRagdollID == 0 || otherRagdollID == ragdollID ) ) ||
-				!g_npcPhysicsContactDebugEnabled )
+				!g_jphysContactDebugEnabled )
 				return;
 
 			const RVec3 contact = body1IsRagdoll
@@ -1725,6 +1725,8 @@ namespace
 		TempAllocatorImpl *tempAllocator;
 		void *runtime;
 		float fixedAccumulator;
+		float nextActiveReportTime;
+		float nextSpeedsReportTime;
 		bool initialized;
 
 		NPCPhysicsWorld()
@@ -1733,6 +1735,8 @@ namespace
 			  tempAllocator( NULL ),
 			  runtime( NULL ),
 			  fixedAccumulator( 0.0f ),
+			  nextActiveReportTime( 0.0f ),
+			  nextSpeedsReportTime( 0.0f ),
 			  initialized( false )
 		{
 		}
@@ -1767,23 +1771,35 @@ namespace
 	static Ref<Shape> g_worldCollisionShape;
 	static bool g_worldCollisionReady = false;
 
-	static cvar_t g_svNpcVPhysics = { "sv_npc_vphysics", "1", FCVAR_SERVER | FCVAR_ARCHIVE };
-	static cvar_t g_svNpcVPhysicsMass = { "sv_npc_vphysics_mass", "0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsBulletScale = { "sv_npc_vphysics_bullet_scale", "1.0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsCrowbarScale = { "sv_npc_vphysics_crowbar_scale", "1.0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsCrossbowScale = { "sv_npc_vphysics_crossbow_scale", "1.0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsBlastScale = { "sv_npc_vphysics_blast_scale", "1.0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsImpactDamageScale = { "sv_npc_vphysics_impact_damage_scale", "0.25", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsPlayerPushMass = { "sv_npc_vphysics_player_push_mass", "350", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsPlayerPushSpeed = { "sv_npc_vphysics_player_push_speed", "50", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsPlayerThrowForce = { "sv_npc_vphysics_player_throw_force", "1000", FCVAR_SERVER | FCVAR_ARCHIVE };
-	static cvar_t g_svNpcVPhysicsSleepAfterTime = { "sv_npc_vphysics_sleep_after_time", "5.0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsMaxRagdolls = { "sv_npc_vphysics_max_ragdolls", "8", FCVAR_SERVER | FCVAR_ARCHIVE };
-	static cvar_t g_svNpcVPhysicsMaxImportantRagdolls = { "sv_npc_vphysics_max_important_ragdolls", "2", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsFadeOnRetire = { "sv_npc_vphysics_fade_on_retire", "1", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsLowViolence = { "sv_npc_vphysics_low_violence", "0", FCVAR_SERVER | FCVAR_ARCHIVE };
-	static cvar_t g_svNpcVPhysicsFadeTime = { "sv_npc_vphysics_fade_time", "2.0", FCVAR_SERVER };
-	static cvar_t g_svNpcVPhysicsDebug = { "sv_npc_vphysics_debug", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysEnabled = { "sv_jphys_enabled", "1", FCVAR_SERVER | FCVAR_ARCHIVE };
+	static cvar_t g_svJPhysRagdollMass = { "sv_jphys_ragdoll_mass", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysBulletScale = { "sv_jphys_bullet_scale", "1.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysCrowbarScale = { "sv_jphys_crowbar_scale", "1.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysCrossbowScale = { "sv_jphys_crossbow_scale", "1.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysBlastScale = { "sv_jphys_blast_scale", "1.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysImpactDamageScale = { "sv_jphys_impact_damage_scale", "0.25", FCVAR_SERVER };
+	static cvar_t g_svJPhysPlayerPushMass = { "sv_jphys_player_push_mass", "350", FCVAR_SERVER };
+	static cvar_t g_svJPhysPlayerPushSpeed = { "sv_jphys_player_push_speed", "50", FCVAR_SERVER };
+	static cvar_t g_svJPhysPlayerThrowForce = { "sv_jphys_player_throw_force", "1000", FCVAR_SERVER | FCVAR_ARCHIVE };
+	static cvar_t g_svJPhysRagdollSleepAfterTime = { "sv_jphys_ragdoll_sleep_after_time", "5.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysMaxRagdolls = { "sv_jphys_max_ragdolls", "8", FCVAR_SERVER | FCVAR_ARCHIVE };
+	static cvar_t g_svJPhysMaxImportantRagdolls = { "sv_jphys_max_important_ragdolls", "2", FCVAR_SERVER };
+	static cvar_t g_svJPhysFadeOnRetire = { "sv_jphys_fade_on_retire", "1", FCVAR_SERVER };
+	static cvar_t g_svJPhysLowViolence = { "sv_jphys_low_violence", "0", FCVAR_SERVER | FCVAR_ARCHIVE };
+	static cvar_t g_svJPhysFadeTime = { "sv_jphys_fade_time", "2.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysDebug = { "sv_jphys_debug", "0", FCVAR_SERVER };
+
+	// Source-style controls backed by the current Jolt integration.
+	static cvar_t g_svJPhysTimeScale = { "sv_jphys_timescale", "1.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysMaxSubsteps = { "sv_jphys_max_substeps", "8", FCVAR_SERVER };
+	static cvar_t g_svJPhysPositionSteps = { "sv_jphys_position_steps", "8", FCVAR_SERVER };
+	static cvar_t g_svJPhysVelocitySteps = { "sv_jphys_velocity_steps", "10", FCVAR_SERVER };
+	static cvar_t g_svJPhysSleep = { "sv_jphys_sleep", "1", FCVAR_SERVER };
+	static cvar_t g_svJPhysDebugContacts = { "sv_jphys_debug_contacts", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysDebugGrabs = { "sv_jphys_debug_grabs", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysDebugPlayers = { "sv_jphys_debug_players", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysShowActive = { "sv_jphys_show_active", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysSpeeds = { "sv_jphys_speeds", "0", FCVAR_SERVER };
 
 	static float NPCPhysics_GetCvar( const char *name, float fallback )
 	{
@@ -1793,9 +1809,72 @@ namespace
 		return g_engfuncs.pfnCVarGetFloat( name );
 	}
 
+	static int NPCPhysics_GetBoundedCvarInt(
+		const char *name, float fallback, int minimum, int maximum )
+	{
+		float value = NPCPhysics_GetCvar( name, fallback );
+		if( !std::isfinite( value ) )
+			value = fallback;
+		const int integerValue = static_cast<int>( value );
+		return (std::max)( minimum, (std::min)( maximum, integerValue ) );
+	}
+
+	static void NPCPhysics_UpdateSolverSettings()
+	{
+		if( !g_npcPhysics.system )
+			return;
+
+		PhysicsSettings settings = g_npcPhysics.system->GetPhysicsSettings();
+		const uint32_t positionSteps = static_cast<uint32_t>(
+			NPCPhysics_GetBoundedCvarInt( "sv_jphys_position_steps", 8.0f, 1, 16 ) );
+		const uint32_t velocitySteps = static_cast<uint32_t>(
+			NPCPhysics_GetBoundedCvarInt( "sv_jphys_velocity_steps", 10.0f, 2, 20 ) );
+		const bool allowSleeping =
+			NPCPhysics_GetCvar( "sv_jphys_sleep", 1.0f ) >= 0.5f;
+
+		if( settings.mNumPositionSteps != positionSteps ||
+			settings.mNumVelocitySteps != velocitySteps ||
+			settings.mAllowSleeping != allowSleeping )
+		{
+			const bool wasSleepingAllowed = settings.mAllowSleeping;
+			settings.mNumPositionSteps = positionSteps;
+			settings.mNumVelocitySteps = velocitySteps;
+			settings.mAllowSleeping = allowSleeping;
+			g_npcPhysics.system->SetPhysicsSettings( settings );
+
+			if( wasSleepingAllowed && !allowSleeping )
+			{
+				BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
+				for( size_t r = 0; r < g_ragdolls.size(); ++r )
+				{
+					if( !g_ragdolls[r].physicsRagdoll.GetPtr() )
+						continue;
+					for( int body = 0; body < g_ragdolls[r].bodyCount; ++body )
+					{
+						const BodyID id = g_ragdolls[r].physicsRagdoll->GetBodyID( body );
+						if( !id.IsInvalid() && bodyInterface.IsAdded( id ) )
+							bodyInterface.ActivateBody( id );
+					}
+				}
+				for( size_t p = 0; p < g_dynamicProps.size(); ++p )
+				{
+					const BodyID id = g_dynamicProps[p].GetBodyID();
+					if( !id.IsInvalid() && bodyInterface.IsAdded( id ) )
+						bodyInterface.ActivateBody( id );
+				}
+			}
+
+			ALERT(
+				at_console,
+				"[Jolt physics] Solver settings: position-steps=%u velocity-steps=%u sleeping=%s.\n",
+				positionSteps, velocitySteps, allowSleeping ? "enabled" : "disabled"
+			);
+		}
+	}
+
 	static bool NPCPhysics_Enabled()
 	{
-		return NPCPhysics_GetCvar( "sv_npc_vphysics", 1.0f ) >= 0.5f;
+		return NPCPhysics_GetCvar( "sv_jphys_enabled", 1.0f ) >= 0.5f;
 	}
 
 	// Source's default NPC physics impact table is keyed by squared velocity
@@ -1804,7 +1883,7 @@ namespace
 	static float NPCPhysics_CalculateCollisionDamage( float velocityLoss )
 	{
 		const float scale = NPCPhysics_GetCvar(
-			"sv_npc_vphysics_impact_damage_scale", 0.25f );
+			"sv_jphys_impact_damage_scale", 0.25f );
 		if( !std::isfinite( velocityLoss ) || velocityLoss <= 0.0f ||
 			!std::isfinite( scale ) || scale <= 0.0f )
 			return 0.0f;
@@ -1825,7 +1904,7 @@ namespace
 
 	static bool NPCPhysics_RagdollSetupFailed( const char *reason )
 	{
-		ALERT( at_console, "[NPC physics] Ragdoll setup failed: %s.\n", reason );
+		ALERT( at_console, "[Jolt physics] Ragdoll setup failed: %s.\n", reason );
 		return false;
 	}
 
@@ -1859,7 +1938,7 @@ namespace
 		if( !g_jphysModule || !g_jphysModule->CreateRuntime ||
 			!g_jphysModule->SetContactListener || !g_jphysModule->DestroyRuntime )
 		{
-			ALERT( at_console, "[NPC physics] Engine-loaded libjphys module is unavailable.\n" );
+			ALERT( at_console, "[Jolt physics] Engine-loaded libjphys module is unavailable.\n" );
 			return false;
 		}
 
@@ -1880,7 +1959,7 @@ namespace
 		{
 			if( runtimeHandles.runtime )
 				g_jphysModule->DestroyRuntime( runtimeHandles.runtime );
-			ALERT( at_console, "[NPC physics] libjphys could not create a Jolt runtime.\n" );
+			ALERT( at_console, "[Jolt physics] libjphys could not create a Jolt runtime.\n" );
 			return false;
 		}
 
@@ -1918,7 +1997,12 @@ namespace
 		// Ragdoll joint constraints also request 8 steps; match the global
 		// setting so contacts without an active joint override get the same
 		// position-solver budget.
-		sourceUnitSettings.mNumPositionSteps = 8;
+		sourceUnitSettings.mNumPositionSteps = static_cast<uint32_t>(
+			NPCPhysics_GetBoundedCvarInt( "sv_jphys_position_steps", 8.0f, 1, 16 ) );
+		sourceUnitSettings.mNumVelocitySteps = static_cast<uint32_t>(
+			NPCPhysics_GetBoundedCvarInt( "sv_jphys_velocity_steps", 10.0f, 2, 20 ) );
+		sourceUnitSettings.mAllowSleeping =
+			NPCPhysics_GetCvar( "sv_jphys_sleep", 1.0f ) >= 0.5f;
 		g_npcPhysics.system->SetPhysicsSettings( sourceUnitSettings );
 		g_jphysModule->SetContactListener( g_npcPhysics.runtime, &g_npcPhysics.contactListener );
 
@@ -1929,7 +2013,7 @@ namespace
 			&g_npcPhysics.environment->GetFrictionSnapshotCache() );
 		ALERT(
 			at_console,
-			"[NPC physics] Jolt GoldSrc-unit scaling: units/m=%.3f max-penetration-correction=%.2f penetration-slop=%.2f speculative-distance=%.2f baumgarte=%.2f linear-cast-max-penetration=%.2f position-steps=%u constraint-position-steps=%u.\n",
+			"[Jolt physics] Jolt GoldSrc-unit scaling: units/m=%.3f max-penetration-correction=%.2f penetration-slop=%.2f speculative-distance=%.2f baumgarte=%.2f linear-cast-max-penetration=%.2f position-steps=%u velocity-steps=%u.\n",
 			sourceScale,
 			sourceUnitSettings.mMaxPenetrationDistance,
 			sourceUnitSettings.mPenetrationSlop,
@@ -1937,9 +2021,11 @@ namespace
 			sourceUnitSettings.mBaumgarte,
 			sourceUnitSettings.mLinearCastMaxPenetration,
 			sourceUnitSettings.mNumPositionSteps,
-			RAGDOLL_CONSTRAINT_POSITION_STEPS
+			sourceUnitSettings.mNumVelocitySteps
 		);
 		g_npcPhysics.fixedAccumulator = 0.0f;
+		g_npcPhysics.nextActiveReportTime = 0.0f;
+		g_npcPhysics.nextSpeedsReportTime = 0.0f;
 		g_npcPhysics.initialized = true;
 		return true;
 	}
@@ -2243,12 +2329,12 @@ namespace
 	static bool NPCPhysics_StartRagdollFade( edict_t *entity, int serialNumber )
 	{
 		const float fadeEnabled =
-			NPCPhysics_GetCvar( "sv_npc_vphysics_fade_on_retire", 1.0f );
+			NPCPhysics_GetCvar( "sv_jphys_fade_on_retire", 1.0f );
 		if( !entity || entity->free || entity->serialnumber != serialNumber ||
 			!std::isfinite( fadeEnabled ) || fadeEnabled < 0.5f )
 			return false;
 
-		float duration = NPCPhysics_GetCvar( "sv_npc_vphysics_fade_time", 2.0f );
+		float duration = NPCPhysics_GetCvar( "sv_jphys_fade_time", 2.0f );
 		if( !std::isfinite( duration ) || duration <= 0.0f )
 			return false;
 		duration = (std::min)( duration, 30.0f );
@@ -2354,7 +2440,7 @@ namespace
 		g_ragdolls.erase( g_ragdolls.begin() + oldestIndex );
 		ALERT(
 			at_console,
-			"[NPC physics] LRU retired %s ragdoll: entity=%d id=%d bodies=%d mode=%s.\n",
+			"[Jolt physics] LRU retired %s ragdoll: entity=%d id=%d bodies=%d mode=%s.\n",
 			important ? "important" : "ordinary",
 			entityIndex, networkID, bodyCount, fading ? "fade" : "remove"
 		);
@@ -2373,14 +2459,14 @@ namespace
 	static void NPCPhysics_EnforceRagdollLimits()
 	{
 		int ordinaryLimit = NPCPhysics_GetRagdollLimit(
-			"sv_npc_vphysics_max_ragdolls", 8.0f );
+			"sv_jphys_max_ragdolls", 8.0f );
 		int importantLimit = NPCPhysics_GetRagdollLimit(
-			"sv_npc_vphysics_max_important_ragdolls", 2.0f );
+			"sv_jphys_max_important_ragdolls", 2.0f );
 
 		// Source low-violence mode fades every server ragdoll instead of
 		// retaining a physics corpse. Force both pools to zero, even when
 		// the ordinary per-pool limits have been configured as unlimited.
-		if( NPCPhysics_GetCvar( "sv_npc_vphysics_low_violence", 0.0f ) >= 0.5f )
+		if( NPCPhysics_GetCvar( "sv_jphys_low_violence", 0.0f ) >= 0.5f )
 		{
 			ordinaryLimit = 0;
 			importantLimit = 0;
@@ -2476,7 +2562,7 @@ namespace
 			!g_worldCollisionMeshAPI->GetMeshInfo ||
 			!g_worldCollisionMeshAPI->GetMeshData )
 		{
-			ALERT( at_console, "[NPC physics] Native Xash BSP collision mesh API is unavailable.\n" );
+			ALERT( at_console, "[Jolt physics] Native Xash BSP collision mesh API is unavailable.\n" );
 			return false;
 		}
 
@@ -2485,7 +2571,7 @@ namespace
 		if( !g_worldCollisionMeshAPI->GetMeshInfo( &vertexCount, &indexCount ) ||
 			vertexCount < 3 || indexCount < 3 || ( indexCount % 3 ) != 0 )
 		{
-			ALERT( at_console, "[NPC physics] Xash did not provide a valid solid BSP mesh.\n" );
+			ALERT( at_console, "[Jolt physics] Xash did not provide a valid solid BSP mesh.\n" );
 			return false;
 		}
 
@@ -2495,7 +2581,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[NPC physics] BSP collision mesh is too large (%u vertices, %u indices).\n",
+				"[Jolt physics] BSP collision mesh is too large (%u vertices, %u indices).\n",
 				vertexCount,
 				indexCount
 			);
@@ -2510,7 +2596,7 @@ namespace
 			sourceIndices.data(),
 			indexCount ) )
 		{
-			ALERT( at_console, "[NPC physics] Failed to read native Xash BSP collision mesh.\n" );
+			ALERT( at_console, "[Jolt physics] Failed to read native Xash BSP collision mesh.\n" );
 			return false;
 		}
 
@@ -2526,7 +2612,7 @@ namespace
 			const float z = sourceVertices[i * 3 + 2];
 			if( !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) )
 			{
-				ALERT( at_console, "[NPC physics] BSP collision mesh contains a non-finite vertex.\n" );
+				ALERT( at_console, "[Jolt physics] BSP collision mesh contains a non-finite vertex.\n" );
 				return false;
 			}
 			vertices.emplace_back( x, y, z );
@@ -2539,7 +2625,7 @@ namespace
 			const uint32_t i2 = sourceIndices[i + 2];
 			if( i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount )
 			{
-				ALERT( at_console, "[NPC physics] BSP collision mesh contains an invalid triangle index.\n" );
+				ALERT( at_console, "[Jolt physics] BSP collision mesh contains an invalid triangle index.\n" );
 				return false;
 			}
 			triangles.emplace_back( i0, i1, i2, 0 );
@@ -2557,7 +2643,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[NPC physics] Jolt could not build the native BSP mesh: %s\n",
+				"[Jolt physics] Jolt could not build the native BSP mesh: %s\n",
 				"mesh shape creation failed"
 			);
 			return false;
@@ -2581,7 +2667,7 @@ namespace
 		);
 		if( worldBody.IsInvalid() )
 		{
-			ALERT( at_console, "[NPC physics] Jolt could not create the native BSP body.\n" );
+			ALERT( at_console, "[Jolt physics] Jolt could not create the native BSP body.\n" );
 			return false;
 		}
 
@@ -2590,7 +2676,7 @@ namespace
 		g_worldCollisionReady = true;
 		ALERT(
 			at_console,
-			"[NPC physics] Native BSP collision loaded: %u vertices, %u outward-wound triangles.\n",
+			"[Jolt physics] Native BSP collision loaded: %u vertices, %u outward-wound triangles.\n",
 			vertexCount,
 			indexCount / 3
 		);
@@ -2687,7 +2773,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[NPC physics] Jolt could not build inline brush model %d collision mesh.\n",
+				"[Jolt physics] Jolt could not build inline brush model %d collision mesh.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
@@ -2700,7 +2786,7 @@ namespace
 
 		ALERT(
 			at_console,
-			"[NPC physics] Cached inline brush model %d: %u vertices, %u triangles.\n",
+			"[Jolt physics] Cached inline brush model %d: %u vertices, %u triangles.\n",
 			modelIndex,
 			vertexCount,
 			indexCount / 3
@@ -3018,7 +3104,7 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[NPC physics] Inline BSP entity collision API is unavailable; func_wall and other brush entities will not collide.\n"
+					"[Jolt physics] Inline BSP entity collision API is unavailable; func_wall and other brush entities will not collide.\n"
 				);
 				g_brushCollisionUnavailableLogged = true;
 			}
@@ -3030,7 +3116,7 @@ namespace
 			return;
 		if( !g_brushCollisionStatusLogged )
 		{
-			ALERT( at_console, "[NPC physics] Found %d inline SOLID_BSP entity colliders.\n", entityCount );
+			ALERT( at_console, "[Jolt physics] Found %d inline SOLID_BSP entity colliders.\n", entityCount );
 			g_brushCollisionStatusLogged = true;
 		}
 
@@ -3099,7 +3185,7 @@ namespace
 				{
 					ALERT(
 						at_console,
-						"[NPC physics] Could not create inline brush collider for entity %d.\n",
+						"[Jolt physics] Could not create inline brush collider for entity %d.\n",
 						entityInfo.entityIndex
 					);
 					continue;
@@ -3114,7 +3200,7 @@ namespace
 				g_brushColliders.push_back( collider );
 				ALERT(
 					at_console,
-					"[NPC physics] Added static inline BSP collider: entity %d, model %d.\n",
+					"[Jolt physics] Added static inline BSP collider: entity %d, model %d.\n",
 					entityInfo.entityIndex,
 					entityInfo.modelIndex
 				);
@@ -3144,7 +3230,7 @@ namespace
 					collider.isKinematic = true;
 					ALERT(
 						at_console,
-						"[NPC physics] Promoted inline BSP collider to kinematic: entity %d, model %d.\n",
+						"[Jolt physics] Promoted inline BSP collider to kinematic: entity %d, model %d.\n",
 						collider.entityIndex, collider.modelIndex
 					);
 				}
@@ -3184,7 +3270,7 @@ namespace
 				collider.pendingStaticTransition = false;
 				ALERT(
 					at_console,
-					"[NPC physics] Settled inline BSP collider to static: entity %d, model %d.\n",
+					"[Jolt physics] Settled inline BSP collider to static: entity %d, model %d.\n",
 					collider.entityIndex, collider.modelIndex
 				);
 			}
@@ -4230,7 +4316,7 @@ namespace
 
 				ALERT(
 					at_console,
-					"[NPC physics] Added %s hull: entity=%d half=(%.1f %.1f %.1f) mass=%.1f.\n",
+					"[Jolt physics] Added %s hull: entity=%d half=(%.1f %.1f %.1f) mass=%.1f.\n",
 					isPlayerController ? "dynamic player-shadow" : "kinematic actor",
 					entityIndex, halfExtents.GetX(), halfExtents.GetY(),
 					halfExtents.GetZ(), isPlayerController ? NPC_PHYSICS_PLAYER_CONTROLLER_MASS : 0.0f
@@ -4373,7 +4459,7 @@ namespace
 			// When explicitly enabled, expose support/controller state for
 			// the physbox ride-height and lateral-drift path. Throttle because
 			// UpdatePlayerControllers runs per fixed step.
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+			if( NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f &&
 				gpGlobals && gpGlobals->time >= collider.nextPushDebugTime &&
 				player->v.groundentity && !player->v.groundentity->free )
 			{
@@ -5004,7 +5090,7 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[NPC physics] No ragdoll for model '%s': %s. GoldSrc death animation will be used.\n",
+					"[Jolt physics] No ragdoll for model '%s': %s. GoldSrc death animation will be used.\n",
 					path.c_str(),
 					cached.error.c_str()
 				);
@@ -5023,7 +5109,7 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[NPC physics] No ragdoll for model '%s': %s. GoldSrc death animation will be used.\n",
+					"[Jolt physics] No ragdoll for model '%s': %s. GoldSrc death animation will be used.\n",
 					path.c_str(),
 					failed.error.c_str()
 				);
@@ -5037,7 +5123,7 @@ namespace
 		const NPCPhysicsRagdollDefinition *loaded = &g_ragdollDefinitionCache.back().definition;
 		ALERT(
 			at_console,
-			"[NPC physics] Loaded '%s': %u rigid bodies, mass %.1f.\n",
+			"[Jolt physics] Loaded '%s': %u rigid bodies, mass %.1f.\n",
 			path.c_str(),
 			static_cast<unsigned int>( loaded->bodies.size() ),
 			loaded->totalMass
@@ -5168,7 +5254,7 @@ namespace
 				boneRotations[bone] = Quat( saved[3], saved[4], saved[5], saved[6] ).Normalized();
 			}
 			ALERT( at_console,
-				"[NPC physics] Restoring saved ragdoll pose: entity=%d bones=%d bodies=%d.\n",
+				"[Jolt physics] Restoring saved ragdoll pose: entity=%d bones=%d bodies=%d.\n",
 				ENTINDEX( ent ), ragdoll.studioBoneCount,
 				static_cast<int>( physicsDefinition->bodies.size() ) );
 		}
@@ -5195,7 +5281,7 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[NPC physics] Ragdoll setup failed: physics bone '%s' is missing from model '%s'.\n",
+					"[Jolt physics] Ragdoll setup failed: physics bone '%s' is missing from model '%s'.\n",
 					requiredName,
 					STRING( ent->v.model )
 				);
@@ -5216,7 +5302,7 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[NPC physics] Ragdoll setup failed: parent mismatch for physics bone '%s'.\n",
+					"[Jolt physics] Ragdoll setup failed: parent mismatch for physics bone '%s'.\n",
 					bodyDefinition.boneName.c_str()
 				);
 				return false;
@@ -5304,7 +5390,7 @@ namespace
 			Shape::ShapeResult result = hullSettings.Create();
 			if( !result.IsValid() )
 			{
-				ALERT( at_console, "[NPC physics] Ragdoll setup failed: Jolt could not build hull '%s'.\n",
+				ALERT( at_console, "[Jolt physics] Ragdoll setup failed: Jolt could not build hull '%s'.\n",
 					bodyDefinition.boneName.c_str() );
 				return false;
 			}
@@ -5317,7 +5403,7 @@ namespace
 		if( totalWeight <= 0.0001f || !std::isfinite( totalWeight ) )
 			return NPCPhysics_RagdollSetupFailed( "authored NPC hull set has zero combined volume" );
 
-		float totalMass = NPCPhysics_GetCvar( "sv_npc_vphysics_mass", 0.0f );
+		float totalMass = NPCPhysics_GetCvar( "sv_jphys_ragdoll_mass", 0.0f );
 		if( totalMass <= 0.0f )
 			totalMass = physicsDefinition->totalMass;
 		totalMass = (std::max)( 10.0f, (std::min)( totalMass, 300.0f ) );
@@ -5440,10 +5526,10 @@ namespace
 			{
 				SixDOFConstraintSettings *constraint = new SixDOFConstraintSettings();
 				constraint->mSpace = EConstraintSpace::WorldSpace;
-				// Raise the solver iteration count for the entire articulated
-				// island, including its environment contacts. This improves
-				// convergence when several limbs are trapped against corner faces.
-				constraint->mNumPositionStepsOverride = RAGDOLL_CONSTRAINT_POSITION_STEPS;
+				// Inherit the backend-wide solver budget. This keeps the
+				// sv_jphys_position_steps control effective for ragdoll joints
+				// as well as their environment contacts.
+				constraint->mNumPositionStepsOverride = 0;
 				const Vec3 joint(
 					bonePositions[studioBone][0],
 					bonePositions[studioBone][1],
@@ -5628,8 +5714,8 @@ namespace
 		ALERT(
 			at_console,
 			hasPersistentPose
-				? "[NPC physics] Restored articulated Jolt ragdoll: entity=%d classname='%s' model='%s' id=%d bodies=%d studio-bones=%d source=persistent-restore health=%.1f deadflag=%d movetype=%d iuser4=%d.\n"
-				: "[NPC physics] Created articulated Jolt ragdoll: entity=%d classname='%s' model='%s' id=%d bodies=%d studio-bones=%d source=lethal-handoff health=%.1f deadflag=%d movetype=%d iuser4=%d.\n",
+				? "[Jolt physics] Restored articulated Jolt ragdoll: entity=%d classname='%s' model='%s' id=%d bodies=%d studio-bones=%d source=persistent-restore health=%.1f deadflag=%d movetype=%d iuser4=%d.\n"
+				: "[Jolt physics] Created articulated Jolt ragdoll: entity=%d classname='%s' model='%s' id=%d bodies=%d studio-bones=%d source=lethal-handoff health=%.1f deadflag=%d movetype=%d iuser4=%d.\n",
 			ENTINDEX( ent ),
 			STRING( ent->v.classname ),
 			STRING( ent->v.model ),
@@ -5789,7 +5875,7 @@ namespace
 			return;
 
 		const float sleepAfterTime = NPCPhysics_GetCvar(
-			"sv_npc_vphysics_sleep_after_time", 5.0f );
+			"sv_jphys_ragdoll_sleep_after_time", 5.0f );
 		if( ragdoll.animatedFrictionState == RAGDOLL_FRICTION_IN ||
 			ragdoll.animatedFrictionState == RAGDOLL_FRICTION_HOLD ||
 			ragdoll.animatedFrictionState == RAGDOLL_FRICTION_OUT )
@@ -5854,7 +5940,7 @@ namespace
 		bodyInterface.DeactivateBodies( bodyIDs.data(), static_cast<int>( bodyIDs.size() ) );
 		ALERT(
 			at_console,
-			"[NPC physics] Forced ragdoll sleep after %.2f seconds stationary: entity=%d id=%d bodies=%d.\n",
+			"[Jolt physics] Forced ragdoll sleep after %.2f seconds stationary: entity=%d id=%d bodies=%d.\n",
 			stationaryTime, ENTINDEX( ragdoll.entity ), ragdoll.networkID, ragdoll.bodyCount
 		);
 		// Start a fresh settle window if an impact wakes the ragdoll again.
@@ -6170,10 +6256,10 @@ namespace
 				{
 					// The destination is clear, but the full convex body would cross
 					// world/brush geometry on its way there. Do not snap through it.
-					if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+					if( NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f )
 						ALERT(
 							at_console,
-							"[NPC physics] Ragdoll recovery refused by swept environment check: entity=%d id=%d body=%d parent=%d delta=(%.2f %.2f %.2f).\n",
+							"[Jolt physics] Ragdoll recovery refused by swept environment check: entity=%d id=%d body=%d parent=%d delta=(%.2f %.2f %.2f).\n",
 							ENTINDEX( ragdoll.entity ), ragdoll.networkID, body, parent,
 							newChildCenter.GetX() - childPosition.GetX(),
 							newChildCenter.GetY() - childPosition.GetY(),
@@ -6211,7 +6297,7 @@ namespace
 			ragdoll.lastOriginChangeTime = gpGlobals->time;
 			ALERT(
 				at_console,
-				"[NPC physics] Ragdoll joint separation recovery: entity=%d id=%d corrected=%d/%d bodies.\n",
+				"[Jolt physics] Ragdoll joint separation recovery: entity=%d id=%d corrected=%d/%d bodies.\n",
 				ENTINDEX( ragdoll.entity ), ragdoll.networkID, recoveryCount, ragdoll.bodyCount );
 		}
 	}
@@ -6259,7 +6345,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[NPC physics] Sending first ragdoll pose: entity=%d model='%s' id=%d bodies=%d studio-bones=%d pvs-origin=(%.1f %.1f %.1f).\n",
+				"[Jolt physics] Sending first ragdoll pose: entity=%d model='%s' id=%d bodies=%d studio-bones=%d pvs-origin=(%.1f %.1f %.1f).\n",
 				entityIndex,
 				STRING( ragdoll.entity->v.model ),
 				ragdoll.networkID,
@@ -6308,7 +6394,7 @@ namespace
 		const NPCPhysicsRagdoll &ragdoll )
 	{
 		if( !ent || !ragdoll.physicsRagdoll.GetPtr() || ragdoll.bodyCount <= 0 ||
-			NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) < 0.5f )
+			NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) < 0.5f )
 			return;
 
 		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
@@ -6341,7 +6427,7 @@ namespace
 
 		ALERT(
 			at_console,
-			"[NPC physics] %s ragdoll velocities: entity=%d root-body=%d root-v=(%.1f %.1f %.1f) root-w=(%.2f %.2f %.2f) fastest-body=%d speed=%.1f v=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
+			"[Jolt physics] %s ragdoll velocities: entity=%d root-body=%d root-v=(%.1f %.1f %.1f) root-w=(%.2f %.2f %.2f) fastest-body=%d speed=%.1f v=(%.1f %.1f %.1f) w=(%.2f %.2f %.2f).\n",
 			stage, ENTINDEX( ent ), rootBodyIndex,
 			rootLinear.GetX(), rootLinear.GetY(), rootLinear.GetZ(),
 			rootAngular.GetX(), rootAngular.GetY(), rootAngular.GetZ(),
@@ -6372,12 +6458,12 @@ namespace
 			monster->m_iNpcRagdollPersistVersion != 0 ||
 			monster->m_iNpcRagdollPersistBoneCount != 0 ||
 			monster->m_iNpcRagdollPersistBodyCount != 0;
-		const bool debug = NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f;
+		const bool debug = NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f;
 		if( !g_npcPhysics.initialized || g_ragdolls.empty() )
 		{
 			if( hasPriorRagdollSnapshot && debug )
 				ALERT( at_console,
-					"[NPC physics] Existing ragdoll snapshot for entity %d could not be refreshed: Jolt world has no active ragdolls.\n",
+					"[Jolt physics] Existing ragdoll snapshot for entity %d could not be refreshed: Jolt world has no active ragdolls.\n",
 					ENTINDEX( ent ) );
 			return;
 		}
@@ -6397,7 +6483,7 @@ namespace
 		{
 			if( hasPriorRagdollSnapshot && debug )
 				ALERT( at_console,
-					"[NPC physics] Existing ragdoll snapshot for entity %d could not be refreshed: live Jolt state is not registered.\n",
+					"[Jolt physics] Existing ragdoll snapshot for entity %d could not be refreshed: live Jolt state is not registered.\n",
 					ENTINDEX( ent ) );
 			return;
 		}
@@ -6499,7 +6585,7 @@ namespace
 			NPCPhysics_ClearPersistentRagdollState( ent, ent->serialnumber );
 			if( debug )
 				ALERT( at_console,
-					"[NPC physics] Rejected transferable ragdoll snapshot for entity %d: %s.\n",
+					"[Jolt physics] Rejected transferable ragdoll snapshot for entity %d: %s.\n",
 					ENTINDEX( ent ), invalidSnapshotReason );
 			return;
 		}
@@ -6516,9 +6602,9 @@ namespace
 		monster->m_iNpcRagdollPersistBoneCount = ragdoll->studioBoneCount;
 		monster->m_iNpcRagdollPersistBodyCount = ragdoll->bodyCount;
 
-		if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+		if( NPCPhysics_GetCvar( "sv_jphys_debug_players", 0.0f ) >= 0.5f )
 			ALERT( at_console,
-				"[NPC physics] Saved transferable ragdoll: entity=%d bones=%d bodies=%d.\n",
+				"[Jolt physics] Saved transferable ragdoll: entity=%d bones=%d bodies=%d.\n",
 				ENTINDEX( ent ), ragdoll->studioBoneCount, ragdoll->bodyCount );
 	}
 
@@ -6564,7 +6650,7 @@ namespace
 		std::vector<NPCPhysicsPendingContactDiagnostic> pending =
 			g_npcPhysics.contactListener.DrainDiagnostics();
 		if( pending.empty() || !gpGlobals ||
-			NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) < 0.5f )
+			NPCPhysics_GetCvar( "sv_jphys_debug_contacts", 0.0f ) < 0.5f )
 			return;
 
 		for( size_t i = 0; i < pending.size(); ++i )
@@ -6628,7 +6714,7 @@ namespace
 
 			ALERT(
 				at_console,
-				"[NPC physics] Contact %s: ent=%d classname='%s' id=%d body=%d bone='%s' other=%s/%d other-ragdoll-id=%llu samples=%u jolt-depth=%.3f closing=%.1f point=(%.1f %.1f %.1f) ragdoll-normal=(%.2f %.2f %.2f) subshape-ragdoll=%u subshape-other=%u.\n",
+				"[Jolt physics] Contact %s: ent=%d classname='%s' id=%d body=%d bone='%s' other=%s/%d other-ragdoll-id=%llu samples=%u jolt-depth=%.3f closing=%.1f point=(%.1f %.1f %.1f) ragdoll-normal=(%.2f %.2f %.2f) subshape-ragdoll=%u subshape-other=%u.\n",
 				event.removed ? "ended" : "began",
 				ENTINDEX( ragdoll->entity ), STRING( ragdoll->entity->v.classname ),
 				ragdoll->networkID, bodyIndex, boneName,
@@ -6642,7 +6728,7 @@ namespace
 			);
 			ALERT(
 				at_console,
-				"[NPC physics] Contact shape detail: ent=%d id=%d body=%d mass=%.1f ragdoll-shape=%s com=(%.1f %.1f %.1f) rot=(%.3f %.3f %.3f %.3f) bounds-com=(%.1f %.1f %.1f)-(%.1f %.1f %.1f) other-shape=%s other-com=(%.1f %.1f %.1f) other-rot=(%.3f %.3f %.3f %.3f) other-bounds-com=(%.1f %.1f %.1f)-(%.1f %.1f %.1f).\n",
+				"[Jolt physics] Contact shape detail: ent=%d id=%d body=%d mass=%.1f ragdoll-shape=%s com=(%.1f %.1f %.1f) rot=(%.3f %.3f %.3f %.3f) bounds-com=(%.1f %.1f %.1f)-(%.1f %.1f %.1f) other-shape=%s other-com=(%.1f %.1f %.1f) other-rot=(%.3f %.3f %.3f %.3f) other-bounds-com=(%.1f %.1f %.1f)-(%.1f %.1f %.1f).\n",
 				ENTINDEX( ragdoll->entity ), ragdoll->networkID, bodyIndex, bodyMass,
 				NPCPhysics_ShapeSubTypeName( event.ragdollShapeSubType ),
 				event.ragdollCenterOfMass.GetX(), event.ragdollCenterOfMass.GetY(), event.ragdollCenterOfMass.GetZ(),
@@ -6844,8 +6930,8 @@ namespace
 		if( pending.empty() )
 			return;
 
-		float massLimit = NPCPhysics_GetCvar( "sv_npc_vphysics_player_push_mass", 350.0f );
-		float speedLimit = NPCPhysics_GetCvar( "sv_npc_vphysics_player_push_speed", 50.0f );
+		float massLimit = NPCPhysics_GetCvar( "sv_jphys_player_push_mass", 350.0f );
+		float speedLimit = NPCPhysics_GetCvar( "sv_jphys_player_push_speed", 50.0f );
 		if( !std::isfinite( massLimit ) ) massLimit = 350.0f;
 		if( !std::isfinite( speedLimit ) ) speedLimit = 50.0f;
 		massLimit = (std::max)( 0.0f, massLimit );
@@ -7313,11 +7399,11 @@ namespace
 					event.ragdollPointVelocity.GetZ()
 				};
 				if( NPCPhysics_ApplyPushableRagdollPush( movable, pointVelocity ) &&
-					NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+					NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 				{
 					ALERT(
 						at_console,
-						"[NPC physics] Ragdoll pushed func_pushable: entity=%d approach=%.1f point-v=(%.1f %.1f %.1f).\n",
+						"[Jolt physics] Ragdoll pushed func_pushable: entity=%d approach=%.1f point-v=(%.1f %.1f %.1f).\n",
 						event.entityIndex, event.approachSpeed,
 						pointVelocity[0], pointVelocity[1], pointVelocity[2]
 					);
@@ -7416,10 +7502,10 @@ namespace
 				}
 			}
 
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+			if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 				ALERT(
 					at_console,
-					"[NPC physics] Ragdoll pushed toss/bounce entity: entity=%d approach=%.1f delta-v=(%.1f %.1f %.1f) delta-a=(%.1f %.1f %.1f).\n",
+					"[Jolt physics] Ragdoll pushed toss/bounce entity: entity=%d approach=%.1f delta-v=(%.1f %.1f %.1f) delta-a=(%.1f %.1f %.1f).\n",
 					event.entityIndex, event.approachSpeed,
 					event.pushDirection.GetX() * impulseSpeed,
 					event.pushDirection.GetY() * impulseSpeed,
@@ -7534,7 +7620,7 @@ namespace
 					projectile, hitEntity, startArray, endArray,
 					hitFraction, hitPosition ) )
 				{
-					if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+					if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 						ALERT(
 							at_console,
 							"[NPC projectile] Explosive projectile intercepted by ragdoll: projectile=%d target=%d fraction=%.3f point=(%.1f %.1f %.1f).\n",
@@ -7556,7 +7642,7 @@ namespace
 			if( NPCPhysics_TriggerHornetProjectileImpact(
 				projectile, hitEntity, startArray, endArray,
 				blockingTrace.flFraction ) &&
-				NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+				NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			{
 				ALERT(
 					at_console,
@@ -7664,10 +7750,10 @@ namespace
 			}
 			if( !attacker )
 			{
-				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+				if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 					ALERT(
 						at_console,
-						"[NPC physics] Skipped collision damage: no valid world or contact attacker (entity=%d id=%d other=%d).\n",
+						"[Jolt physics] Skipped collision damage: no valid world or contact attacker (entity=%d id=%d other=%d).\n",
 						ENTINDEX( ragdoll->entity ), ragdoll->networkID, attackerIndex
 					);
 				continue;
@@ -7682,10 +7768,10 @@ namespace
 			// normal monster gib path only after the corpse's remaining health
 			// has been exhausted.
 			ragdoll->nextCollisionDamageTime = gpGlobals->time + 0.25f;
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+			if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 				ALERT(
 					at_console,
-					"[NPC physics] Applying collision damage: entity=%d id=%d jolt-body=%u inflictor=%d attacker=%d delta-v=%.1f damage=%.1f health=%.1f.\n",
+					"[Jolt physics] Applying collision damage: entity=%d id=%d jolt-body=%u inflictor=%d attacker=%d delta-v=%.1f damage=%.1f health=%.1f.\n",
 					ENTINDEX( ragdoll->entity ), ragdoll->networkID,
 					event.ragdollBodyID.GetIndex(), ENTINDEX( attacker ),
 					ENTINDEX( attacker ), event.velocityLoss, damage,
@@ -7693,10 +7779,10 @@ namespace
 				);
 			victim->TakeDamage( attackerVars, attackerVars, damage, DMG_GIB_CORPSE );
 
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+			if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 				ALERT(
 					at_console,
-					"[NPC physics] Collision impact damage applied: entity=%d id=%d jolt-body=%u attacker=%d delta-v=%.1f damage=%.1f health=%.1f.\n",
+					"[Jolt physics] Collision impact damage applied: entity=%d id=%d jolt-body=%u attacker=%d delta-v=%.1f damage=%.1f health=%.1f.\n",
 					ENTINDEX( ragdoll->entity ), ragdoll->networkID,
 					event.ragdollBodyID.GetIndex(), ENTINDEX( attacker ),
 					event.velocityLoss, damage, ragdoll->entity->v.health
@@ -8350,7 +8436,7 @@ namespace
 
 					if( !std::isfinite( grab.error ) || grab.error > 12.0f )
 					{
-						if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+						if( NPCPhysics_GetCvar( "sv_jphys_debug_grabs", 0.0f ) >= 0.5f )
 							ALERT(
 								at_console,
 								"[Jolt physbox] Releasing held entity %d: Source-style target error %.2f units exceeded 12.\n",
@@ -8454,7 +8540,7 @@ namespace
 			// Report target lag, solver contacts and commanded body velocity
 			// while a prop is held. This is the telemetry needed to diagnose
 			// wall tunnelling, runaway angular correction and release snaps.
-			if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f &&
+			if( NPCPhysics_GetCvar( "sv_jphys_debug_grabs", 0.0f ) >= 0.5f &&
 				gpGlobals && gpGlobals->time >= grab.nextDebugTime )
 			{
 				const Vec3 grabPositionError =
@@ -8498,13 +8584,72 @@ namespace
 
 		}
 	}
+	static void NPCPhysics_ReportActiveBodies( BodyInterface &bodyInterface )
+	{
+		if( !gpGlobals ||
+			NPCPhysics_GetCvar( "sv_jphys_show_active", 0.0f ) < 0.5f ||
+			gpGlobals->time < g_npcPhysics.nextActiveReportTime )
+			return;
+
+		unsigned int trackedBodies = 0;
+		unsigned int activeBodies = 0;
+		const auto countBody = [&]( const BodyID &bodyID )
+		{
+			if( bodyID.IsInvalid() || !bodyInterface.IsAdded( bodyID ) )
+				return;
+			++trackedBodies;
+			if( bodyInterface.IsActive( bodyID ) )
+				++activeBodies;
+		};
+
+		if( !g_worldCollisionBodyID.IsInvalid() )
+			countBody( g_worldCollisionBodyID );
+		for( size_t i = 0; i < g_brushColliders.size(); ++i )
+			countBody( g_brushColliders[i].bodyID );
+		for( size_t i = 0; i < g_actorColliders.size(); ++i )
+			countBody( g_actorColliders[i].bodyID );
+		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
+			countBody( g_dynamicProps[i].GetBodyID() );
+		unsigned int ragdollBodies = 0;
+		for( size_t i = 0; i < g_ragdolls.size(); ++i )
+		{
+			const NPCPhysicsRagdoll &ragdoll = g_ragdolls[i];
+			if( !ragdoll.physicsRagdoll.GetPtr() || !ragdoll.addedToPhysicsSystem )
+				continue;
+			for( int body = 0; body < ragdoll.bodyCount; ++body )
+			{
+				const BodyID bodyID = ragdoll.physicsRagdoll->GetBodyID( body );
+				if( !bodyID.IsInvalid() && bodyInterface.IsAdded( bodyID ) )
+				{
+					++ragdollBodies;
+					countBody( bodyID );
+				}
+			}
+		}
+
+		ALERT(
+			at_console,
+			"[Jolt active] active=%u tracked=%u ragdoll-bodies=%u ragdolls=%u props=%u players/actors=%u brush-colliders=%u grabs=%u constraints=%u.\n",
+			activeBodies, trackedBodies, ragdollBodies,
+			static_cast<unsigned int>( g_ragdolls.size() ),
+			static_cast<unsigned int>( g_dynamicProps.size() ),
+			static_cast<unsigned int>( g_actorColliders.size() ),
+			static_cast<unsigned int>( g_brushColliders.size() ),
+			static_cast<unsigned int>( g_playerGrabs.size() ),
+			static_cast<unsigned int>(
+				g_npcPhysics.environment
+					? g_npcPhysics.environment->GetConstraintCount() : 0 )
+		);
+		g_npcPhysics.nextActiveReportTime = gpGlobals->time + 1.0f;
+	}
+
 	static void NPCPhysics_EndFrame( void )
 	{
 		if( !g_npcPhysics.initialized || !gpGlobals )
 			return;
 
-		g_npcPhysicsContactDebugEnabled =
-			NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f;
+		g_jphysContactDebugEnabled =
+			NPCPhysics_GetCvar( "sv_jphys_debug_contacts", 0.0f ) >= 0.5f;
 
 		NPCPhysics_UpdateRetiringCorpses();
 		NPCPhysics_RemoveGibbedRagdolls();
@@ -8526,21 +8671,41 @@ namespace
 		NPCPhysics_UpdateBrushColliders();
 		NPCPhysics_UpdateActorColliders();
 
+		NPCPhysics_UpdateSolverSettings();
+
 		float frameTime = gpGlobals->frametime;
 		if( frameTime < 0.0f )
 			frameTime = 0.0f;
 		if( frameTime > 0.1f )
 			frameTime = 0.1f;
 
+		float timeScale = NPCPhysics_GetCvar( "sv_jphys_timescale", 1.0f );
+		if( !std::isfinite( timeScale ) )
+			timeScale = 1.0f;
+		timeScale = (std::max)( 0.0f, (std::min)( timeScale, 4.0f ) );
+		frameTime *= timeScale;
+
+		const int maxSteps = NPCPhysics_GetBoundedCvarInt(
+			"sv_jphys_max_substeps", 8.0f, 1, RAGDOLL_MAX_STEPS_PER_FRAME );
+		if( timeScale <= 0.0f )
+		{
+			frameTime = 0.0f;
+			g_npcPhysics.fixedAccumulator = 0.0f;
+		}
+
 		g_npcPhysics.fixedAccumulator += frameTime;
-		const float maxAccumulatedTime = RAGDOLL_FIXED_STEP * RAGDOLL_MAX_STEPS_PER_FRAME;
+		const float maxAccumulatedTime = RAGDOLL_FIXED_STEP * maxSteps;
 		if( g_npcPhysics.fixedAccumulator > maxAccumulatedTime )
 			g_npcPhysics.fixedAccumulator = maxAccumulatedTime;
 
+		const bool reportSpeeds =
+			NPCPhysics_GetCvar( "sv_jphys_speeds", 0.0f ) >= 0.5f &&
+			gpGlobals->time >= g_npcPhysics.nextSpeedsReportTime;
+		double solverMilliseconds = 0.0;
 		BodyInterface &bodyInterface = g_npcPhysics.system->GetBodyInterface();
 		int steps = 0;
 		while( g_npcPhysics.fixedAccumulator >= RAGDOLL_FIXED_STEP &&
-			steps < RAGDOLL_MAX_STEPS_PER_FRAME )
+			steps < maxSteps )
 		{
 			if( steps == 0 )
 				g_npcPhysics.contactListener.BeginSeparationContactFrame();
@@ -8551,12 +8716,18 @@ namespace
 			g_npcPhysics.contactListener.BeginGrabContactStep();
 			if( g_npcPhysics.environment )
 				g_npcPhysics.environment->BeginSimulation();
+			const std::chrono::steady_clock::time_point solverStart = reportSpeeds
+				? std::chrono::steady_clock::now()
+				: std::chrono::steady_clock::time_point();
 			g_npcPhysics.system->Update(
 				RAGDOLL_FIXED_STEP,
 				1,
 				g_npcPhysics.tempAllocator,
 				g_npcPhysics.jobs
 			);
+			if( reportSpeeds )
+				solverMilliseconds += std::chrono::duration<double, std::milli>(
+					std::chrono::steady_clock::now() - solverStart ).count();
 			if( g_npcPhysics.environment )
 				g_npcPhysics.environment->EndSimulation();
 			g_npcPhysics.contactListener.PublishGrabContactStep();
@@ -8564,6 +8735,22 @@ namespace
 			NPCPhysics_ProcessPlayerControllerContacts( bodyInterface );
 			g_npcPhysics.fixedAccumulator -= RAGDOLL_FIXED_STEP;
 			++steps;
+		}
+
+		if( reportSpeeds )
+		{
+			const double averageStepMilliseconds = steps > 0
+				? solverMilliseconds / static_cast<double>( steps ) : 0.0;
+			ALERT(
+				at_console,
+				"[Jolt speeds] steps=%d/%d fixed-dt=%.5f scale=%.2f accumulator=%.5f solver-total=%.3fms solver-average=%.3fms ragdolls=%u props=%u.\n",
+				steps, maxSteps, RAGDOLL_FIXED_STEP, timeScale,
+				g_npcPhysics.fixedAccumulator, solverMilliseconds,
+				averageStepMilliseconds,
+				static_cast<unsigned int>( g_ragdolls.size() ),
+				static_cast<unsigned int>( g_dynamicProps.size() )
+			);
+			g_npcPhysics.nextSpeedsReportTime = gpGlobals->time + 1.0f;
 		}
 
 		NPCPhysics_ProcessMovableImpacts();
@@ -8575,6 +8762,7 @@ namespace
 		NPCPhysics_UpdateDynamicProps();
 		if( steps > 0 )
 			NPCPhysics_SynchronizePlayerControllers( bodyInterface );
+		NPCPhysics_ReportActiveBodies( bodyInterface );
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
 		{
@@ -8607,7 +8795,7 @@ namespace
 				}
 				ALERT(
 					at_console,
-					"[NPC blast] Post-step: ent=%d id=%d body=%d dt=%.2f body-delta=(%.1f %.1f %.1f) body-v=(%.1f %.1f %.1f) body-w=(%.1f %.1f %.1f) root-delta=(%.1f %.1f %.1f) root-v=(%.1f %.1f %.1f).\n",
+					"[Jolt blast] Post-step: ent=%d id=%d body=%d dt=%.2f body-delta=(%.1f %.1f %.1f) body-v=(%.1f %.1f %.1f) body-w=(%.1f %.1f %.1f) root-delta=(%.1f %.1f %.1f) root-v=(%.1f %.1f %.1f).\n",
 					ENTINDEX( ragdoll.entity ), ragdoll.networkID, ragdoll.blastDebugBodyIndex,
 					gpGlobals->time - ragdoll.blastDebugTime,
 					bodyDelta.GetX(), bodyDelta.GetY(), bodyDelta.GetZ(),
@@ -8638,7 +8826,8 @@ namespace
 
 			NPCPhysics_UpdateRagdollSeparation( ragdoll, bodyInterface );
 			NPCPhysics_UpdateRagdollAnimatedFriction( ragdoll, bodyInterface );
-			NPCPhysics_UpdateRagdollSleep( ragdoll, bodyInterface );
+			if( NPCPhysics_GetCvar( "sv_jphys_sleep", 1.0f ) >= 0.5f )
+				NPCPhysics_UpdateRagdollSleep( ragdoll, bodyInterface );
 
 			if( gpGlobals->time >= ragdoll.nextPoseTime )
 			{
@@ -8691,7 +8880,7 @@ int NPCPhysics_ApplyBlastImpulse(
 	float radius,
 	float blastDamage )
 {
-	const float blastScale = NPCPhysics_GetCvar( "sv_npc_vphysics_blast_scale", 1.0f );
+	const float blastScale = NPCPhysics_GetCvar( "sv_jphys_blast_scale", 1.0f );
 	if( !NPCPhysics_Enabled() || !g_npcPhysics.initialized || g_ragdolls.empty() ||
 		!targetEntity || targetEntity->free || !origin || !targetPoint ||
 		!std::isfinite( radius ) || radius <= 0.001f ||
@@ -8841,10 +9030,10 @@ int NPCPhysics_ApplyBlastImpulse(
 	targetRagdoll->blastDebugTime = gpGlobals ? gpGlobals->time : 0.0f;
 	targetRagdoll->blastDebugPending = true;
 
-	if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+	if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 		ALERT(
 			at_console,
-			"[NPC blast] Immediate velocity: ent=%d body=%d impulse=(%.1f %.1f %.1f) v-before=(%.1f %.1f %.1f) v-after=(%.1f %.1f %.1f) w-before=(%.1f %.1f %.1f) w-after=(%.1f %.1f %.1f).\n",
+			"[Jolt blast] Immediate velocity: ent=%d body=%d impulse=(%.1f %.1f %.1f) v-before=(%.1f %.1f %.1f) v-after=(%.1f %.1f %.1f) w-before=(%.1f %.1f %.1f) w-after=(%.1f %.1f %.1f).\n",
 			ENTINDEX( targetEntity ), impactBodyIndex,
 			impulse.GetX(), impulse.GetY(), impulse.GetZ(),
 			velocityBefore.GetX(), velocityBefore.GetY(), velocityBefore.GetZ(),
@@ -8853,10 +9042,10 @@ int NPCPhysics_ApplyBlastImpulse(
 			angularAfter.GetX(), angularAfter.GetY(), angularAfter.GetZ()
 		);
 
-	if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+	if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 		ALERT(
 			at_console,
-			"[NPC blast] Distributed character impulse: ent=%d id=%d body=%d mass=%.1f total-mass=%.1f damage=%.1f radius=%.1f impulse=%.1f random=%.2f scale=%.2f origin=(%.1f %.1f %.1f) target=(%.1f %.1f %.1f) dir=(%.2f %.2f %.2f).\n",
+			"[Jolt blast] Distributed character impulse: ent=%d id=%d body=%d mass=%.1f total-mass=%.1f damage=%.1f radius=%.1f impulse=%.1f random=%.2f scale=%.2f origin=(%.1f %.1f %.1f) target=(%.1f %.1f %.1f) dir=(%.2f %.2f %.2f).\n",
 			ENTINDEX( targetEntity ), targetRagdoll->networkID,
 			impactBodyIndex, impactBodyMass, totalRagdollMass,
 			blastDamage, radius, scaledImpulse, randomScale, blastScale,
@@ -8922,7 +9111,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 		}
 	}
 	const JPH::IgnoreSingleBodyFilter bodyFilter( ignoredActorBodyID );
-	if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+	if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 		ALERT(
 			at_console,
 			"[NPC projectile] Physics trace: start=(%.1f %.1f %.1f) end=(%.1f %.1f %.1f) base-fraction=%.3f jolt-length=%.1f.\n",
@@ -8934,7 +9123,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 			ray, hit, JPH::BroadPhaseLayerFilter(),
 			JPH::ObjectLayerFilter(), bodyFilter ) )
 	{
-		if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+		if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			ALERT( at_console, "[NPC projectile] Jolt ray did not hit any physics body.\n" );
 		return FALSE;
 	}
@@ -8971,7 +9160,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 	if( !foundRagdollBody || !targetEntity ||
 		( requiredTarget && targetEntity != requiredTarget ) )
 	{
-		if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+		if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			ALERT(
 				at_console,
 				"[NPC projectile] Jolt ray hit a non-ragdoll body (fraction %.4f).\n",
@@ -9004,7 +9193,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 	{
 		CBaseEntity *hitObject = CBaseEntity::Instance( targetEntity );
 		const int bloodColor = hitObject ? hitObject->BloodColor() : DONT_BLEED;
-		if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+		if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			ALERT(
 				at_console,
 				"[NPC projectile] Hit ragdoll ent=%d id=%d body=%d fraction=%.4f blood=%d msg=%d.\n",
@@ -9045,7 +9234,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 					WRITE_BYTE( markColor );
 				MESSAGE_END();
 
-				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+				if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 					ALERT(
 						at_console,
 						"[NPC projectile] Sent RagdollImpact: ent=%d id=%d studio-bone=%d radius=%.2f color=%d.\n",
@@ -9053,13 +9242,13 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 						bone.studioBoneIndex, markRadius, markColor
 					);
 			}
-			else if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+			else if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 				ALERT( at_console, "[NPC decals] Hit body has invalid studio bone %d.\n", bone.studioBoneIndex );
 		}
-		else if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+		else if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			ALERT( at_console, "[NPC decals] Blood mark suppressed by blood color or violence cvar.\n" );
 	}
-	else if( sendImpactMark && NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+	else if( sendImpactMark && NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 		ALERT( at_console, "[NPC projectile] Impact usermessage is not registered or body index is invalid.\n" );
 
 	*hitFraction = hit.mFraction;
@@ -9225,7 +9414,7 @@ int NPCPhysics_ApplyImpactImpulseToRagdoll(
 	if( gpGlobals && targetRagdoll->nextPoseTime > gpGlobals->time )
 		targetRagdoll->nextPoseTime = gpGlobals->time;
 
-	if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+	if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 	{
 		const float bodyMass = impactBodyIndex < static_cast<int>( targetRagdoll->bodyMasses.size() )
 			? targetRagdoll->bodyMasses[impactBodyIndex] : 0.0f;
@@ -9294,24 +9483,24 @@ int NPCPhysics_RestorePersistentRagdoll( edict_t *ent )
 		monster->m_iNpcRagdollPersistBodyCount > NPC_RAGDOLL_PERSIST_MAX_BODIES )
 	{
 		if( hasAnyPersistentRagdollData &&
-			NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+			NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 			ALERT( at_console,
-				"[NPC physics] Entity %d has incomplete ragdoll snapshot data (version=%d bones=%d bodies=%d).\n",
+				"[Jolt physics] Entity %d has incomplete ragdoll snapshot data (version=%d bones=%d bodies=%d).\n",
 				ENTINDEX( ent ), monster->m_iNpcRagdollPersistVersion,
 				monster->m_iNpcRagdollPersistBoneCount, monster->m_iNpcRagdollPersistBodyCount );
 		return FALSE;
 	}
 
-	if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+	if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 		ALERT( at_console,
-			"[NPC physics] Found transferred ragdoll state: entity=%d bones=%d bodies=%d.\n",
+			"[Jolt physics] Found transferred ragdoll state: entity=%d bones=%d bodies=%d.\n",
 			ENTINDEX( ent ), monster->m_iNpcRagdollPersistBoneCount,
 			monster->m_iNpcRagdollPersistBodyCount );
 
 	if( !NPCPhysics_CreateRagdoll( ent, true ) )
 	{
 		ALERT( at_console,
-			"[NPC physics] Could not restore transferred ragdoll for entity %d; keeping saved pose data for retry.\n",
+			"[Jolt physics] Could not restore transferred ragdoll for entity %d; keeping saved pose data for retry.\n",
 			ENTINDEX( ent ) );
 		return FALSE;
 	}
@@ -9327,7 +9516,7 @@ int NPCPhysics_TryCreateRagdoll( edict_t *ent )
 
 	if( !NPCPhysics_CreateRagdoll( ent, false ) )
 	{
-		ALERT( at_console, "[NPC physics] Jolt ragdoll creation failed; using GoldSrc death animation.\n" );
+		ALERT( at_console, "[Jolt physics] Jolt ragdoll creation failed; using GoldSrc death animation.\n" );
 		return FALSE;
 	}
 
@@ -9573,7 +9762,7 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 
 				bodyInterface.SetLinearAndAngularVelocity( bodyID, linear, angular );
 
-				if( NPCPhysics_GetCvar( "sv_npc_vphysics_debug", 0.0f ) >= 0.5f )
+				if( NPCPhysics_GetCvar( "sv_jphys_debug", 0.0f ) >= 0.5f )
 				{
 					const RVec3 releasePosition = bodyInterface.GetPosition( bodyID );
 					ALERT(
@@ -9606,7 +9795,7 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 						gpGlobals->v_forward[2] );
 					const float directionLength = throwDirection.Length();
 					float throwForce = NPCPhysics_GetCvar(
-						"sv_npc_vphysics_player_throw_force", 1000.0f );
+						"sv_jphys_player_throw_force", 1000.0f );
 					if( !std::isfinite( throwForce ) || throwForce < 0.0f )
 						throwForce = 1000.0f;
 
@@ -9895,23 +10084,33 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 		!serverAPI || !callbacks )
 		return FALSE;
 
-	CVAR_REGISTER( &g_svNpcVPhysics );
-	CVAR_REGISTER( &g_svNpcVPhysicsMass );
-	CVAR_REGISTER( &g_svNpcVPhysicsBulletScale );
-	CVAR_REGISTER( &g_svNpcVPhysicsCrowbarScale );
-	CVAR_REGISTER( &g_svNpcVPhysicsCrossbowScale );
-	CVAR_REGISTER( &g_svNpcVPhysicsBlastScale );
-	CVAR_REGISTER( &g_svNpcVPhysicsImpactDamageScale );
-	CVAR_REGISTER( &g_svNpcVPhysicsPlayerPushMass );
-	CVAR_REGISTER( &g_svNpcVPhysicsPlayerPushSpeed );
-	CVAR_REGISTER( &g_svNpcVPhysicsPlayerThrowForce );
-	CVAR_REGISTER( &g_svNpcVPhysicsSleepAfterTime );
-	CVAR_REGISTER( &g_svNpcVPhysicsMaxRagdolls );
-	CVAR_REGISTER( &g_svNpcVPhysicsMaxImportantRagdolls );
-	CVAR_REGISTER( &g_svNpcVPhysicsFadeOnRetire );
-	CVAR_REGISTER( &g_svNpcVPhysicsLowViolence );
-	CVAR_REGISTER( &g_svNpcVPhysicsFadeTime );
-	CVAR_REGISTER( &g_svNpcVPhysicsDebug );
+	CVAR_REGISTER( &g_svJPhysEnabled );
+	CVAR_REGISTER( &g_svJPhysRagdollMass );
+	CVAR_REGISTER( &g_svJPhysBulletScale );
+	CVAR_REGISTER( &g_svJPhysCrowbarScale );
+	CVAR_REGISTER( &g_svJPhysCrossbowScale );
+	CVAR_REGISTER( &g_svJPhysBlastScale );
+	CVAR_REGISTER( &g_svJPhysImpactDamageScale );
+	CVAR_REGISTER( &g_svJPhysPlayerPushMass );
+	CVAR_REGISTER( &g_svJPhysPlayerPushSpeed );
+	CVAR_REGISTER( &g_svJPhysPlayerThrowForce );
+	CVAR_REGISTER( &g_svJPhysRagdollSleepAfterTime );
+	CVAR_REGISTER( &g_svJPhysMaxRagdolls );
+	CVAR_REGISTER( &g_svJPhysMaxImportantRagdolls );
+	CVAR_REGISTER( &g_svJPhysFadeOnRetire );
+	CVAR_REGISTER( &g_svJPhysLowViolence );
+	CVAR_REGISTER( &g_svJPhysFadeTime );
+	CVAR_REGISTER( &g_svJPhysDebug );
+	CVAR_REGISTER( &g_svJPhysTimeScale );
+	CVAR_REGISTER( &g_svJPhysMaxSubsteps );
+	CVAR_REGISTER( &g_svJPhysPositionSteps );
+	CVAR_REGISTER( &g_svJPhysVelocitySteps );
+	CVAR_REGISTER( &g_svJPhysSleep );
+	CVAR_REGISTER( &g_svJPhysDebugContacts );
+	CVAR_REGISTER( &g_svJPhysDebugGrabs );
+	CVAR_REGISTER( &g_svJPhysDebugPlayers );
+	CVAR_REGISTER( &g_svJPhysShowActive );
+	CVAR_REGISTER( &g_svJPhysSpeeds );
 
 	g_serverPhysicsAPI = reinterpret_cast<xash_server_physics_api_s *>( serverAPI );
 
@@ -9930,13 +10129,13 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 		{
 			g_jphysModule = moduleAPI;
 			ALERT( at_console,
-				"[NPC physics] Engine-loaded libjphys API v%u is available.\n",
+				"[Jolt physics] Engine-loaded libjphys API v%u is available.\n",
 				moduleAPI->version );
 		}
 		else
 		{
 			ALERT( at_console,
-				"[NPC physics] Engine-loaded libjphys API is missing or incompatible.\n" );
+				"[Jolt physics] Engine-loaded libjphys API is missing or incompatible.\n" );
 		}
 	}
 	g_worldCollisionMeshAPI = NULL;
@@ -9948,7 +10147,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 
 	ALERT(
 		at_console,
-		"[NPC physics] Native-object bridge: serverAPI=%p getter=%s.\n",
+		"[Jolt physics] Native-object bridge: serverAPI=%p getter=%s.\n",
 		serverAPI,
 		g_serverPhysicsAPI->pfnGetNativeObject ? "present" : "NULL"
 	);
@@ -9959,7 +10158,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 		g_worldCollisionMeshAPI = reinterpret_cast<xash_world_collision_mesh_api_s *>( worldObject );
 		ALERT(
 			at_console,
-			"[NPC physics] World mesh API lookup: ptr=%p%s.\n",
+			"[Jolt physics] World mesh API lookup: ptr=%p%s.\n",
 			worldObject,
 			g_worldCollisionMeshAPI
 				? ( g_worldCollisionMeshAPI->version == XASH_WORLD_COLLISION_MESH_API_VERSION &&
@@ -9983,7 +10182,7 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 				g_brushCollisionMeshAPI->GetMeshData;
 			ALERT(
 				at_console,
-				"[NPC physics] Brush mesh API lookup: ptr=%p version=%d expected=%d callbacks=%d/%d/%d/%d.\n",
+				"[Jolt physics] Brush mesh API lookup: ptr=%p version=%d expected=%d callbacks=%d/%d/%d/%d.\n",
 				brushObject,
 				g_brushCollisionMeshAPI->version,
 				XASH_BRUSH_COLLISION_MESH_API_VERSION,
@@ -9997,13 +10196,13 @@ int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks )
 		}
 		else
 		{
-			ALERT( at_console, "[NPC physics] Brush mesh API lookup returned NULL.\n" );
+			ALERT( at_console, "[Jolt physics] Brush mesh API lookup returned NULL.\n" );
 		}
 
 	}
 	else
 	{
-		ALERT( at_console, "[NPC physics] Native-object bridge has no getter callback.\n" );
+		ALERT( at_console, "[Jolt physics] Native-object bridge has no getter callback.\n" );
 	}
 	if( gpGlobals )
 	{
