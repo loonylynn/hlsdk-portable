@@ -2982,6 +2982,9 @@ namespace
 		// material; actual BSP faces use their triangle material above.
 		bodySettings.mFriction = 0.9f;
 		bodySettings.mRestitution = 0.0f;
+		// Preserve triangle SubShapeIDs so coplanar BSP faces with different
+		// texture materials do not collapse into one material-less manifold.
+		bodySettings.mUseManifoldReduction = !hasMaterialAPI;
 
 		BodyInterface &bodyInterface = g_jphysWorld.system->GetBodyInterface();
 		const BodyID worldBody = bodyInterface.CreateAndAddBody(
@@ -3543,6 +3546,9 @@ namespace
 				bodySettings.mUserData = static_cast<uint64_t>( entityInfo.entityIndex );
 				bodySettings.mFriction = 0.9f;
 				bodySettings.mRestitution = 0.0f;
+				// Keep material boundaries distinct in the contact cache.
+				bodySettings.mUseManifoldReduction =
+					!g_brushCollisionMeshMaterialAPI;
 
 				const BodyID bodyID = bodyInterface.CreateAndAddBody(
 					bodySettings,
