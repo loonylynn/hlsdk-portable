@@ -10,6 +10,7 @@
 #include "pm_defs.h"
 #include "../common/xash_jphys.h"
 #include "../common/xash_jphys_builder.h"
+#include "../common/xash_jphys_trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,64 +25,10 @@
 
 namespace
 {
-	struct HUDVec3
-	{
-		float x, y, z;
-
-		HUDVec3() : x( 0.0f ), y( 0.0f ), z( 0.0f ) {}
-		HUDVec3( float inX, float inY, float inZ ) : x( inX ), y( inY ), z( inZ ) {}
-		HUDVec3 operator+( const HUDVec3 &other ) const { return HUDVec3( x + other.x, y + other.y, z + other.z ); }
-		HUDVec3 operator-( const HUDVec3 &other ) const { return HUDVec3( x - other.x, y - other.y, z - other.z ); }
-		HUDVec3 operator*( float scale ) const { return HUDVec3( x * scale, y * scale, z * scale ); }
-	};
-
-	static float HUD_Dot( const HUDVec3 &a, const HUDVec3 &b )
-	{
-		return a.x * b.x + a.y * b.y + a.z * b.z;
-	}
-
-	static HUDVec3 HUD_Cross( const HUDVec3 &a, const HUDVec3 &b )
-	{
-		return HUDVec3(
-			a.y * b.z - a.z * b.y,
-			a.z * b.x - a.x * b.z,
-			a.x * b.y - a.y * b.x );
-	}
-
-	static float HUD_LengthSq( const HUDVec3 &value )
-	{
-		return HUD_Dot( value, value );
-	}
-
-	static HUDVec3 HUD_Normalized( const HUDVec3 &value )
-	{
-		const float lengthSq = HUD_LengthSq( value );
-		if( !std::isfinite( lengthSq ) || lengthSq < 1.0e-10f )
-			return HUDVec3();
-		const float inverseLength = 1.0f / std::sqrt( lengthSq );
-		return value * inverseLength;
-	}
-
-	struct HUDJPhysFace
-	{
-		HUDVec3 normal;
-		float dist;
-		std::vector<uint32_t> indices;
-	};
-
-	struct HUDJPhysPiece
-	{
-		std::vector<HUDVec3> points;
-		std::vector<HUDJPhysFace> faces;
-	};
-
-	struct HUDJPhysModel
-	{
-		int modelIndex;
-		std::vector<HUDJPhysPiece> pieces;
-
-		HUDJPhysModel() : modelIndex( 0 ) {}
-	};
+	using HUDVec3 = XASHJPhysTrace::Vec3;
+	using HUDJPhysFace = XASHJPhysTrace::Face;
+	using HUDJPhysPiece = XASHJPhysTrace::Piece;
+	using HUDJPhysModel = XASHJPhysTrace::Model;
 
 	struct HUDPhysboxTraceResult
 	{
@@ -104,59 +51,6 @@ namespace
 			{
 				endPosition[axis] = 0.0f;
 				normal[axis] = 0.0f;
-			}
-		}
-	};
-
-	struct HUDPieceInterval
-	{
-		float enter;
-		float leave;
-		bool startInside;
-		bool endInside;
-		float normal[3];
-		float planeDistance;
-		float startDepth;
-
-		HUDPieceInterval()
-			: enter( 0.0f ),
-			  leave( 1.0f ),
-			  startInside( false ),
-			  endInside( false ),
-			  planeDistance( 0.0f ),
-			  startDepth( FLT_MAX )
-		{
-			normal[0] = normal[1] = normal[2] = 0.0f;
-		}
-	};
-
-	struct HUDSATState
-	{
-		float enter;
-		float leave;
-		bool startInside;
-		bool endInside;
-		bool valid;
-		float enterNormal[3];
-		float enterPlaneDistance;
-		float startNormal[3];
-		float startPlaneDistance;
-		float startDepth;
-
-		HUDSATState()
-			: enter( -FLT_MAX ),
-			  leave( FLT_MAX ),
-			  startInside( true ),
-			  endInside( true ),
-			  valid( true ),
-			  enterPlaneDistance( 0.0f ),
-			  startPlaneDistance( 0.0f ),
-			  startDepth( FLT_MAX )
-		{
-			for( int axis = 0; axis < 3; ++axis )
-			{
-				enterNormal[axis] = 0.0f;
-				startNormal[axis] = 0.0f;
 			}
 		}
 	};
@@ -378,224 +272,6 @@ namespace
 		return true;
 	}
 
-	static void HUD_BuildQuaternion( const float *angles, float q[4] )
-	{
-		const float degreesToRadians = 0.01745329251994329577f;
-		const float halfPitch = angles[0] * degreesToRadians * 0.5f;
-		const float halfYaw = angles[1] * degreesToRadians * 0.5f;
-		const float halfRoll = angles[2] * degreesToRadians * 0.5f;
-		const float sp = std::sin( halfPitch );
-		const float cp = std::cos( halfPitch );
-		const float sy = std::sin( halfYaw );
-		const float cy = std::cos( halfYaw );
-		const float sr = std::sin( halfRoll );
-		const float cr = std::cos( halfRoll );
-
-		/* Keep exactly the same GoldSrc pitch/yaw/roll conversion as the server. */
-		q[0] = sr * cp * cy - cr * sp * sy;
-		q[1] = cr * sp * cy + sr * cp * sy;
-		q[2] = cr * cp * sy - sr * sp * cy;
-		q[3] = cr * cp * cy + sr * sp * sy;
-		const float lengthSq =
-			q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-		if( std::isfinite( lengthSq ) && lengthSq > 1.0e-12f )
-		{
-			const float inverseLength = 1.0f / std::sqrt( lengthSq );
-			for( int axis = 0; axis < 4; ++axis )
-				q[axis] *= inverseLength;
-		}
-	}
-
-	static HUDVec3 HUD_RotateByQuaternion( const float q[4], const HUDVec3 &value )
-	{
-		const HUDVec3 qv( q[0], q[1], q[2] );
-		const HUDVec3 t = HUD_Cross( qv, value ) * 2.0f;
-		return value + t * q[3] + HUD_Cross( qv, t );
-	}
-
-	static bool HUD_TestSATAxis(
-		const HUDVec3 &axisInput,
-		const std::vector<HUDVec3> &worldPoints,
-		const HUDVec3 &boxCenterStart,
-		const HUDVec3 &boxHalfExtents,
-		const HUDVec3 &movement,
-		HUDSATState &state )
-	{
-		const HUDVec3 axis = HUD_Normalized( axisInput );
-		if( HUD_LengthSq( axis ) < 0.5f )
-			return true;
-
-		float polyMin = FLT_MAX;
-		float polyMax = -FLT_MAX;
-		for( size_t i = 0; i < worldPoints.size(); ++i )
-		{
-			const float projection = HUD_Dot( worldPoints[i], axis );
-			polyMin = (std::min)( polyMin, projection );
-			polyMax = (std::max)( polyMax, projection );
-		}
-
-		const float radius =
-			std::fabs( axis.x ) * boxHalfExtents.x +
-			std::fabs( axis.y ) * boxHalfExtents.y +
-			std::fabs( axis.z ) * boxHalfExtents.z;
-		const float lower = polyMin - radius;
-		const float upper = polyMax + radius;
-		const float startProjection = HUD_Dot( boxCenterStart, axis );
-		const float movementProjection = HUD_Dot( movement, axis );
-		const float endProjection = startProjection + movementProjection;
-		const float epsilon = 0.0005f;
-
-		const bool startOverlap =
-			startProjection >= lower - epsilon && startProjection <= upper + epsilon;
-		const bool endOverlap =
-			endProjection >= lower - epsilon && endProjection <= upper + epsilon;
-		state.startInside = state.startInside && startOverlap;
-		state.endInside = state.endInside && endOverlap;
-		if( !startOverlap )
-			state.startInside = false;
-
-		if( startOverlap )
-		{
-			const float overlapLow = startProjection - lower;
-			const float overlapHigh = upper - startProjection;
-			const float depth = (std::min)( overlapLow, overlapHigh );
-			if( depth < state.startDepth )
-			{
-				state.startDepth = depth;
-				if( startProjection < ( lower + upper ) * 0.5f )
-				{
-					state.startNormal[0] = -axis.x;
-					state.startNormal[1] = -axis.y;
-					state.startNormal[2] = -axis.z;
-					state.startPlaneDistance = -polyMin;
-				}
-				else
-				{
-					state.startNormal[0] = axis.x;
-					state.startNormal[1] = axis.y;
-					state.startNormal[2] = axis.z;
-					state.startPlaneDistance = polyMax;
-				}
-			}
-		}
-
-		if( std::fabs( movementProjection ) < 0.000001f )
-		{
-			if( !startOverlap )
-				state.valid = false;
-			return state.valid;
-		}
-
-		float nearFraction;
-		float farFraction;
-		float nearSign;
-		float planeDistance;
-		if( movementProjection > 0.0f )
-		{
-			nearFraction = ( lower - startProjection ) / movementProjection;
-			farFraction = ( upper - startProjection ) / movementProjection;
-			nearSign = -1.0f;
-			planeDistance = -polyMin;
-		}
-		else
-		{
-			nearFraction = ( upper - startProjection ) / movementProjection;
-			farFraction = ( lower - startProjection ) / movementProjection;
-			nearSign = 1.0f;
-			planeDistance = polyMax;
-		}
-
-		if( nearFraction > state.enter )
-		{
-			state.enter = nearFraction;
-			state.enterNormal[0] = axis.x * nearSign;
-			state.enterNormal[1] = axis.y * nearSign;
-			state.enterNormal[2] = axis.z * nearSign;
-			state.enterPlaneDistance = planeDistance;
-		}
-		state.leave = (std::min)( state.leave, farFraction );
-		if( state.enter > state.leave + epsilon )
-			state.valid = false;
-		return state.valid;
-	}
-
-	static bool HUD_TraceJphysPiece(
-		const HUDJPhysPiece &piece,
-		const float quaternion[4],
-		const HUDVec3 &entityOrigin,
-		const HUDVec3 &boxCenterStart,
-		const HUDVec3 &boxHalfExtents,
-		const HUDVec3 &movement,
-		HUDPieceInterval &interval )
-	{
-		std::vector<HUDVec3> worldPoints;
-		worldPoints.reserve( piece.points.size() );
-		for( size_t i = 0; i < piece.points.size(); ++i )
-			worldPoints.push_back(
-				entityOrigin + HUD_RotateByQuaternion( quaternion, piece.points[i] ) );
-
-		HUDSATState state;
-		const HUDVec3 worldAxes[3] = {
-			HUDVec3( 1.0f, 0.0f, 0.0f ),
-			HUDVec3( 0.0f, 1.0f, 0.0f ),
-			HUDVec3( 0.0f, 0.0f, 1.0f )
-		};
-
-		for( int axis = 0; axis < 3; ++axis )
-			if( !HUD_TestSATAxis(
-				worldAxes[axis], worldPoints, boxCenterStart,
-				boxHalfExtents, movement, state ) )
-				return false;
-
-		for( size_t faceIndex = 0; faceIndex < piece.faces.size(); ++faceIndex )
-		{
-			const HUDVec3 normal = HUD_RotateByQuaternion(
-				quaternion, piece.faces[faceIndex].normal );
-			if( !HUD_TestSATAxis(
-				normal, worldPoints, boxCenterStart,
-				boxHalfExtents, movement, state ) )
-				return false;
-
-			const HUDJPhysFace &face = piece.faces[faceIndex];
-			for( size_t edgeIndex = 0; edgeIndex < face.indices.size(); ++edgeIndex )
-			{
-				const uint32_t indexA = face.indices[edgeIndex];
-				const uint32_t indexB = face.indices[( edgeIndex + 1 ) % face.indices.size()];
-				const HUDVec3 edge = worldPoints[indexB] - worldPoints[indexA];
-				for( int boxAxis = 0; boxAxis < 3; ++boxAxis )
-				{
-					const HUDVec3 separatingAxis = HUD_Cross( edge, worldAxes[boxAxis] );
-					if( !HUD_TestSATAxis(
-						separatingAxis, worldPoints, boxCenterStart,
-						boxHalfExtents, movement, state ) )
-						return false;
-				}
-			}
-		}
-
-		if( !state.valid || state.leave < 0.0f || state.enter > 1.0f )
-			return false;
-
-		interval.startInside = state.startInside;
-		interval.endInside = state.endInside;
-		interval.enter = (std::max)( 0.0f, state.enter );
-		interval.leave = (std::min)( 1.0f, state.leave );
-		interval.startDepth = state.startDepth;
-		if( state.startInside )
-		{
-			for( int axis = 0; axis < 3; ++axis )
-				interval.normal[axis] = state.startNormal[axis];
-			interval.planeDistance = state.startPlaneDistance;
-		}
-		else
-		{
-			for( int axis = 0; axis < 3; ++axis )
-				interval.normal[axis] = state.enterNormal[axis];
-			interval.planeDistance = state.enterPlaneDistance;
-		}
-		return interval.enter <= interval.leave + 0.0005f;
-	}
-
 	static void HUD_TraceJphysModel(
 		const physent_t *pe,
 		const HUDJPhysModel &model,
@@ -608,101 +284,28 @@ namespace
 		for( int axis = 0; axis < 3; ++axis )
 			result.endPosition[axis] = end[axis];
 
-		HUDVec3 entityOrigin( pe->origin[0], pe->origin[1], pe->origin[2] );
-		HUDVec3 boxMins( mins[0], mins[1], mins[2] );
-		HUDVec3 boxMaxs( maxs[0], maxs[1], maxs[2] );
-		HUDVec3 movement( end[0] - start[0], end[1] - start[1], end[2] - start[2] );
-		HUDVec3 boxCenterOffset = ( boxMins + boxMaxs ) * 0.5f;
-		HUDVec3 boxHalfExtents = ( boxMaxs - boxMins ) * 0.5f;
-		HUDVec3 boxCenterStart(
-			start[0] + boxCenterOffset.x,
-			start[1] + boxCenterOffset.y,
-			start[2] + boxCenterOffset.z );
 		float quaternion[4];
-		HUD_BuildQuaternion( pe->angles, quaternion );
-
-		std::vector<HUDPieceInterval> intervals;
-		intervals.reserve( model.pieces.size() );
-		for( size_t pieceIndex = 0; pieceIndex < model.pieces.size(); ++pieceIndex )
-		{
-			HUDPieceInterval interval;
-			if( HUD_TraceJphysPiece(
-				model.pieces[pieceIndex], quaternion, entityOrigin,
-				boxCenterStart, boxHalfExtents, movement, interval ) )
-				intervals.push_back( interval );
-		}
-		if( intervals.empty() )
-			return;
-
-		bool startSolid = false;
-		bool hasNearestStart = false;
-		HUDPieceInterval nearestStart;
-		for( size_t i = 0; i < intervals.size(); ++i )
-		{
-			if( intervals[i].startInside )
-			{
-				startSolid = true;
-				if( !hasNearestStart || intervals[i].startDepth < nearestStart.startDepth )
-				{
-					nearestStart = intervals[i];
-					hasNearestStart = true;
-				}
-			}
-		}
-
-		if( startSolid )
-		{
-			std::sort(
-				intervals.begin(), intervals.end(),
-				[]( const HUDPieceInterval &a, const HUDPieceInterval &b )
-				{
-					return a.enter < b.enter;
-				}
-			);
-			float coveredUntil = 0.0f;
-			for( size_t i = 0; i < intervals.size(); ++i )
-			{
-				if( intervals[i].enter > coveredUntil + 0.001f )
-					break;
-				coveredUntil = (std::max)( coveredUntil, intervals[i].leave );
-				if( coveredUntil >= 1.0f - 0.001f )
-					break;
-			}
-
-			result.startSolid = true;
-			result.allSolid = coveredUntil >= 1.0f - 0.001f;
-			result.hit = result.allSolid;
-			result.fraction = result.allSolid ? 0.0f : 1.0f;
-			for( int axis = 0; axis < 3; ++axis )
-			{
-				result.endPosition[axis] = result.allSolid ? start[axis] : end[axis];
-				if( hasNearestStart )
-					result.normal[axis] = nearestStart.normal[axis];
-			}
-			if( hasNearestStart )
-				result.planeDistance = nearestStart.planeDistance;
-			return;
-		}
-
-		const HUDPieceInterval *firstHit = NULL;
-		for( size_t i = 0; i < intervals.size(); ++i )
-			if( !firstHit || intervals[i].enter < firstHit->enter )
-				firstHit = &intervals[i];
-		if( !firstHit || firstHit->enter < 0.0f || firstHit->enter > 1.0f )
-			return;
-
-		result.hit = true;
-		result.fraction = firstHit->enter;
-		const float movementComponents[3] = {
-			movement.x, movement.y, movement.z
+		XASHJPhysTrace::QuaternionFromAngles( pe->angles, quaternion );
+		const float entityOrigin[3] = {
+			pe->origin[0], pe->origin[1], pe->origin[2]
 		};
-		for( int axis = 0; axis < 3; ++axis )
-		{
-			result.endPosition[axis] =
-				start[axis] + movementComponents[axis] * firstHit->enter;
-			result.normal[axis] = firstHit->normal[axis];
-		}
-		result.planeDistance = firstHit->planeDistance;
+		XASHJPhysTrace::Result sharedResult;
+		if( !XASHJPhysTrace::Trace(
+			model, quaternion, entityOrigin,
+			start, mins, maxs, end, sharedResult ) )
+			return;
+
+		result.hit = sharedResult.hit;
+		result.startSolid = sharedResult.startSolid;
+		result.allSolid = sharedResult.allSolid;
+		result.fraction = sharedResult.fraction;
+		result.endPosition[0] = sharedResult.endPosition.x;
+		result.endPosition[1] = sharedResult.endPosition.y;
+		result.endPosition[2] = sharedResult.endPosition.z;
+		result.normal[0] = sharedResult.normal.x;
+		result.normal[1] = sharedResult.normal.y;
+		result.normal[2] = sharedResult.normal.z;
+		result.planeDistance = sharedResult.planeDistance;
 	}
 
 	/* Safe compatibility fallback for maps without a baked sidecar. */
