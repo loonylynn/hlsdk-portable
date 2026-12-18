@@ -512,7 +512,7 @@ namespace XASHJPhysTrace
 		PieceInterval support;
 		float deepestDepth = 0.0f;
 		float supportDepth = 0.0f;
-		Vec3 tangentTouchNormal = Vec3::sZero();
+		Vec3 tangentTouchNormal;
 		for( size_t i = 0; i < model.pieces.size(); ++i )
 		{
 			PieceInterval interval;
