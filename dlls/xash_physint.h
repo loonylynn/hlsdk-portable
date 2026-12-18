@@ -192,7 +192,7 @@ static_assert(
 
 typedef xash_trace_s xash_trace_t;
 
-int NPCPhysics_CreateDynamicProp(
+int JPhys_CreateDynamicProp(
 	edict_t *ent,
 	float mass,
 	float density,
@@ -201,19 +201,19 @@ int NPCPhysics_CreateDynamicProp(
 	float linearDamping,
 	float angularDamping
 );
-int NPCPhysics_ApplyImpulseToDynamicProp(
+int JPhys_ApplyImpulseToDynamicProp(
 	edict_t *targetEntity,
 	const float *impactPosition,
 	const float *impulse
 );
-int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player );
-int NPCPhysics_HandlePlayerUse( edict_t *player );
-int NPCPhysics_HandlePlayerGrabInput(
+int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player );
+int JPhys_HandlePlayerUse( edict_t *player );
+int JPhys_HandlePlayerGrabInput(
 	edict_t *player,
 	int pressedButtons,
 	int currentButtons
 );
-int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
+int JPhys_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
 int NPCPhysics_TryCreateRagdoll( edict_t *ent );
 int NPCPhysics_RestorePersistentRagdoll( edict_t *ent );
@@ -290,5 +290,5 @@ int NPCPhysics_ApplyBulletImpulseToRagdoll(
 	const float *direction,
 	float impulseMagnitude
 );
-void NPCPhysics_ResetMap( void );
-void NPCPhysics_Shutdown( void );
+void JPhys_ResetMap( void );
+void JPhys_Shutdown( void );

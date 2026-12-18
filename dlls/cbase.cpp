@@ -22,6 +22,7 @@
 #include	"gamerules.h"
 #include	"game.h"
 #include "xash_physint.h"
+#include "exportdef.h"
 
 bool g_fIsXash3D = false;
 
@@ -128,6 +129,27 @@ int GetEntityAPI2( DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
 	return TRUE;
 }
 
+static void GameShutdown( void )
+{
+	// The engine unloads libjphys only after this callback returns.
+	JPhys_Shutdown();
+}
+
+extern "C" EXPORT int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
+{
+	if( !pFunctionTable || !interfaceVersion ||
+		*interfaceVersion != NEW_DLL_FUNCTIONS_VERSION )
+	{
+		if( interfaceVersion )
+			*interfaceVersion = NEW_DLL_FUNCTIONS_VERSION;
+		return FALSE;
+	}
+
+	memset( pFunctionTable, 0, sizeof( *pFunctionTable ) );
+	pFunctionTable->pfnGameShutdown = GameShutdown;
+	return TRUE;
+}
+
 int Server_GetPhysicsInterface( int version, server_physics_api_t *api, physics_interface_t *interface )
 {
 	g_fIsXash3D = true;
@@ -135,7 +157,7 @@ int Server_GetPhysicsInterface( int version, server_physics_api_t *api, physics_
 	// The legacy declarations intentionally keep these Xash ABI tables
 	// opaque (void *). Pass their addresses through to the ragdoll module,
 	// which interprets the server API trace callbacks and output table.
-	return NPCPhysics_GetInterface(
+	return JPhys_GetInterface(
 		version,
 		reinterpret_cast<void *>( api ),
 		reinterpret_cast<void *>( interface )

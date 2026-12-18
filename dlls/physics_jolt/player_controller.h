@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Vec3.h>
 
@@ -21,7 +23,7 @@ namespace JoltPhysicsBackend
 	 * is updated in place; outImpulse receives the controller-only velocity
 	 * correction before the physics contact plane pass.
 	 */
-	bool ComputePlayerController(
+	XASH_JPHYS_MODULE_EXPORT bool ComputePlayerController(
 		JPH::Vec3 &currentVelocity,
 		JPH::Vec3Arg targetDelta,
 		JPH::Vec3Arg maximumSpeed,

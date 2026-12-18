@@ -2001,7 +2001,7 @@ void CBasePlayer::PlayerUse( void )
 
 	// A held Jolt prop is released by the next E press, even if the player
 	// is no longer aiming at it. This runs before ordinary train/entity use.
-	if( ( m_afButtonPressed & IN_USE ) && NPCPhysics_HandlePlayerUse( ENT( pev ) ) )
+	if( ( m_afButtonPressed & IN_USE ) && JPhys_HandlePlayerUse( ENT( pev ) ) )
 		return;
 
 	// Hit Use on a train?
@@ -5493,7 +5493,7 @@ void CBasePlayer::ItemPostFrame()
 #ifndef CLIENT_DLL
 	// A held Jolt prop owns mouse input: M1 throws, M2/E drops. Do this
 	// before weapon cooldown checks so carry controls remain responsive.
-	if( NPCPhysics_HandlePlayerGrabInput( ENT( pev ), m_afButtonPressed, pev->button ) )
+	if( JPhys_HandlePlayerGrabInput( ENT( pev ), m_afButtonPressed, pev->button ) )
 		return;
 #endif
 

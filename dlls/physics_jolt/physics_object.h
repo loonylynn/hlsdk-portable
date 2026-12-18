@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Quat.h>
 #include <Jolt/Math/Vec3.h>
@@ -23,7 +25,7 @@ class FrictionSnapshot;
 
 static constexpr JPH::ObjectLayer DISABLED_OBJECT_LAYER = 7;
 
-class PhysicsObject
+class XASH_JPHYS_MODULE_EXPORT PhysicsObject
 {
 public:
 	JPH::BodyID GetBodyID() const;

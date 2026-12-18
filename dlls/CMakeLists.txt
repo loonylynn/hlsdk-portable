@@ -150,15 +150,7 @@ set (SVDLL_SOURCES
 	world.cpp
 	xen.cpp
 	zombie.cpp
-	npc_physics.cpp
-	physics_jolt/shadow_controller.cpp
-	physics_jolt/player_controller.cpp
-	physics_jolt/player_support.cpp
-	physics_jolt/physics_object.cpp
-	physics_jolt/physics_constraint.cpp
-	physics_jolt/physics_environment.cpp
-	physics_jolt/contact_snapshot.cpp
-	physics_jolt/friction_snapshot.cpp
+	jphys_server.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
 	../game_shared/voice_gamemgr.cpp
@@ -184,12 +176,12 @@ endif()
 
 include_directories (. wpn_shared ../common ../engine ../pm_shared ../game_shared ../public)
 
-# Jolt is the rigid-body solver for the Xash NPC shadow-physics bridge.
-# Build it as PIC static code because the SDK server is a shared game DLL.
+# Jolt and the reusable physics_jolt backend helpers are built into the shared,
+# engine-loaded libjphys module. Half-Life entity/gameplay integration stays in hl.so.
 include(FetchContent)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-set(JPH_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(JPH_BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
 set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
@@ -221,6 +213,33 @@ FetchContent_Declare(
 	SOURCE_SUBDIR Build
 )
 FetchContent_MakeAvailable(JoltPhysics)
+# Build Jolt as the engine-loaded physics backend. The target keeps its
+# internal name for SDK linking, but the runtime module is libjphys.so/jphys.dll.
+# Jolt's target is created by FetchContent in its own Build directory.
+# Use absolute paths here so the helper sources resolve relative to this SDK
+# directory regardless of CMP0076 policy behavior.
+target_sources(Jolt PRIVATE
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/module_api.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/shadow_controller.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/player_controller.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/player_support.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/physics_object.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/physics_constraint.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/physics_environment.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/contact_snapshot.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/friction_snapshot.cpp"
+)
+target_compile_definitions(Jolt PRIVATE XASH_JPHYS_BUILD_MODULE=1)
+target_compile_features(Jolt PRIVATE cxx_std_17)
+set_target_properties(Jolt PROPERTIES OUTPUT_NAME "jphys")
+
+# libjphys is installed beside the Xash executable (the install prefix),
+# while the game DLL remains in valve/dlls. This lets the engine own the
+# module handle and lets hl.so resolve the same module through RUNPATH.
+install(TARGETS Jolt
+    LIBRARY DESTINATION "."
+    RUNTIME DESTINATION "."
+)
 
 # The player shadow controller needs actual post-solver contact impulses.
 # Jolt 5.6.0 does not expose them through ContactListener, so keep the extension
@@ -271,6 +290,12 @@ endif()
 
 add_library (${SVDLL_LIBRARY} SHARED ${SVDLL_SOURCES})
 target_link_libraries(${SVDLL_LIBRARY} vcs_info Jolt)
+if(UNIX AND NOT APPLE)
+    set_target_properties(${SVDLL_LIBRARY} PROPERTIES
+        BUILD_RPATH "$ORIGIN/../..;$<TARGET_FILE_DIR:Jolt>"
+        INSTALL_RPATH "$ORIGIN/../.."
+    )
+endif()
 
 set_target_properties (${SVDLL_LIBRARY} PROPERTIES
 	POSITION_INDEPENDENT_CODE 1

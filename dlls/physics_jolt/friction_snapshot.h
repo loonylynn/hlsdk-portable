@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Vec3.h>
 #include <Jolt/Physics/Body/BodyID.h>
@@ -17,7 +19,7 @@
 
 namespace JoltPhysicsBackend
 {
-struct FrictionContact
+struct XASH_JPHYS_MODULE_EXPORT FrictionContact
 {
 	JPH::BodyID bodyID;
 	JPH::BodyID otherBodyID;
@@ -40,7 +42,7 @@ struct FrictionContact
 		float mass );
 };
 
-class FrictionSnapshot
+class XASH_JPHYS_MODULE_EXPORT FrictionSnapshot
 {
 public:
 	FrictionSnapshot();
@@ -65,7 +67,7 @@ private:
 	std::size_t m_index;
 };
 
-class FrictionSnapshotCache
+class XASH_JPHYS_MODULE_EXPORT FrictionSnapshotCache
 {
 public:
 	explicit FrictionSnapshotCache( std::size_t maximumContacts = 16384 );

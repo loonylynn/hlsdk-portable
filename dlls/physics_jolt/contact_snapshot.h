@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Vec3.h>
 #include <Jolt/Physics/Body/BodyID.h>
@@ -19,7 +21,7 @@
 
 namespace JoltPhysicsBackend
 {
-	struct ContactSnapshot
+	struct XASH_JPHYS_MODULE_EXPORT ContactSnapshot
 	{
 		JPH::BodyID bodyID;
 		JPH::BodyID otherBodyID;
@@ -34,7 +36,7 @@ namespace JoltPhysicsBackend
 			float mass );
 	};
 
-	class ContactSnapshotCache
+	class XASH_JPHYS_MODULE_EXPORT ContactSnapshotCache
 	{
 	public:
 		explicit ContactSnapshotCache( std::size_t maximumContacts = 8192 );

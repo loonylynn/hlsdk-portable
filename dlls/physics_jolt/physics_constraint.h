@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Constraints/Constraint.h>
 
@@ -15,7 +17,7 @@ namespace JoltPhysicsBackend
 class PhysicsObject;
 class PhysicsEnvironment;
 
-class PhysicsConstraint
+class XASH_JPHYS_MODULE_EXPORT PhysicsConstraint
 {
 public:
 	bool IsAlive() const;

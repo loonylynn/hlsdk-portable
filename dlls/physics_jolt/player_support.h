@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "module_api.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Vec3.h>
 #include <Jolt/Physics/Body/BodyID.h>
@@ -18,7 +20,7 @@ class Quat;
 
 namespace JoltPhysicsBackend
 {
-class PlayerSupportAnchor
+class XASH_JPHYS_MODULE_EXPORT PlayerSupportAnchor
 {
 public:
 	PlayerSupportAnchor();
@@ -53,5 +55,5 @@ private:
 
 // Source CBasePlayer::IsRideablePhysics: platform mass must be strictly
 // greater than twice the player's VPhysics mass.
-bool IsRideablePlayerSupport( float supportMass, float playerMass );
+XASH_JPHYS_MODULE_EXPORT bool IsRideablePlayerSupport( float supportMass, float playerMass );
 }
