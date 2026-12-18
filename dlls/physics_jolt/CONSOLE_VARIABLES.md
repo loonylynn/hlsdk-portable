@@ -56,6 +56,7 @@ sv_jphys_debug 1
 sv_jphys_debug_contacts 1
 sv_jphys_debug_grabs 1
 sv_jphys_debug_players 1
+sv_jphys_debug_constraints 1
 sv_jphys_show_active 1
 sv_jphys_speeds 1
 ```
@@ -84,7 +85,7 @@ sv_jphys_sleep 1
 The Jolt controls use a separate `sv_jphys_*` namespace. Some Source VPhysics variables are not exposed because this integration does not yet have the same underlying feature to control:
 
 - Source's `phys_impactforcescale` and `phys_upimpactforcescale` are used by its character shadow-collision damage path, including vehicle/passenger impact handling. The current Jolt adapter does not implement that equivalent VPhysics shadow-collision damage callback, so these names are not presented as direct equivalents. `sv_jphys_ragdoll_impact_scale` is a separate control for the external impulses listed above.
-- Source's visual contact/constraint draw tools require a physics debug-overlay renderer. The current server-side Jolt module only exposes console diagnostics and counters, so `sv_jphys_debug_contacts` is textual telemetry, not a visual overlay.
+- Source's visual contact/constraint draw tools require a physics debug-overlay renderer. The current server-side Jolt module exposes textual contact and constraint telemetry, not a visual overlay. The shared environment can register fixed constraints, but the game adapter currently has no callsite that creates one; `sv_jphys_debug_constraints` will report an empty registry until a game feature starts using that API.
 
 ## Renamed legacy controls
 
