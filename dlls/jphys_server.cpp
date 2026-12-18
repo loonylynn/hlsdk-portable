@@ -1157,6 +1157,7 @@ namespace
 			const ContactManifold &manifold,
 			ContactSettings &settings ) override
 		{
+			JPhys_ApplySourceMaterialCombination( body1, body2, manifold, settings );
 			QueueSeparationContacts( body1, body2, manifold );
 			QueueGrabContacts( body1, body2, manifold );
 			RequestSolvedContactReporting( body1, body2, settings );
@@ -1340,6 +1341,7 @@ namespace
 			const ContactManifold &manifold,
 			ContactSettings &settings ) override
 		{
+			JPhys_ApplySourceMaterialCombination( body1, body2, manifold, settings );
 			QueueSeparationContacts( body1, body2, manifold );
 			QueueGrabContacts( body1, body2, manifold );
 			RequestSolvedContactReporting( body1, body2, settings );
@@ -10525,6 +10527,8 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 	g_serverPhysicsAPI = reinterpret_cast<xash_server_physics_api_s *>( serverAPI );
 
 	g_jphysModule = NULL;
+	g_worldCollisionMeshMaterialAPI = NULL;
+	g_brushCollisionMeshMaterialAPI = NULL;
 	if( g_serverPhysicsAPI->pfnGetNativeObject )
 	{
 		void *moduleObject = g_serverPhysicsAPI->pfnGetNativeObject(
@@ -10581,6 +10585,19 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 			  !g_worldCollisionMeshAPI->GetMeshInfo || !g_worldCollisionMeshAPI->GetMeshData ) )
 			g_worldCollisionMeshAPI = NULL;
 
+		void *worldMaterialObject =
+			g_serverPhysicsAPI->pfnGetNativeObject( "xash_world_collision_mesh_v2" );
+		g_worldCollisionMeshMaterialAPI =
+			reinterpret_cast<xash_world_collision_mesh_material_api_s *>( worldMaterialObject );
+		if( g_worldCollisionMeshMaterialAPI &&
+			( g_worldCollisionMeshMaterialAPI->version != XASH_WORLD_COLLISION_MATERIAL_API_VERSION ||
+			  !g_worldCollisionMeshMaterialAPI->GetMeshInfo ||
+			  !g_worldCollisionMeshMaterialAPI->GetMeshData ) )
+			g_worldCollisionMeshMaterialAPI = NULL;
+		if( g_worldCollisionMeshMaterialAPI )
+			ALERT( at_console,
+				"[Jolt physics] World material mesh API v2 is available.\\n" );
+
 		void *brushObject = g_serverPhysicsAPI->pfnGetNativeObject( "xash_brush_collision_mesh_v1" );
 		g_brushCollisionMeshAPI = reinterpret_cast<xash_brush_collision_mesh_api_s *>( brushObject );
 		if( g_brushCollisionMeshAPI )
@@ -10608,6 +10625,30 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 		{
 			ALERT( at_console, "[Jolt physics] Brush mesh API lookup returned NULL.\n" );
 		}
+
+		void *brushMaterialObject =
+			g_serverPhysicsAPI->pfnGetNativeObject( "xash_brush_collision_mesh_v2" );
+		g_brushCollisionMeshMaterialAPI =
+			reinterpret_cast<xash_brush_collision_mesh_material_api_s *>( brushMaterialObject );
+		if( g_brushCollisionMeshMaterialAPI )
+		{
+			const bool versionOK =
+				g_brushCollisionMeshMaterialAPI->version == XASH_BRUSH_COLLISION_MATERIAL_API_VERSION;
+			const bool callbacksOK =
+				g_brushCollisionMeshMaterialAPI->GetEntityCount &&
+				g_brushCollisionMeshMaterialAPI->GetEntityInfo &&
+				g_brushCollisionMeshMaterialAPI->GetMeshInfo &&
+				g_brushCollisionMeshMaterialAPI->GetMeshData;
+			if( !versionOK || !callbacksOK )
+				g_brushCollisionMeshMaterialAPI = NULL;
+		}
+		if( g_brushCollisionMeshMaterialAPI )
+			ALERT( at_console,
+				"[Jolt physics] Brush material mesh API v2 is available.\\n" );
+
+		if( !g_worldCollisionMeshMaterialAPI || !g_brushCollisionMeshMaterialAPI )
+			ALERT( at_console,
+				"[Jolt physics] Some BSP collision meshes lack per-surface material metadata; those meshes use fallback friction.\\n" );
 
 	}
 	else
