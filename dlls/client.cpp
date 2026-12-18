@@ -1899,6 +1899,25 @@ void UpdateClientData( const struct edict_s *ent, int sendweapons, struct client
 			}
 		}
 	}
+	else if( pl && pl->m_pActiveItem )
+	{
+		// cl_lw 0 does not transmit weapon_data_t. Reuse the clientdata
+		// prediction-only slots to publish the active weapon and MP5 heat.
+		CBasePlayerWeapon *gun = (CBasePlayerWeapon *)pl->m_pActiveItem->GetWeaponPtr();
+		if( gun )
+		{
+			ItemInfo II = {0};
+			gun->GetItemInfo( &II );
+			if( II.iId > 0 && II.iId < MAX_WEAPONS )
+				cd->m_iId = II.iId;
+
+			if( gun->UsesWeaponHeat() )
+			{
+				cd->fuser2 = gun->GetWeaponHeat();
+				cd->fuser3 = gun->IsWeaponOverheated() ? 1.0f : 0.0f;
+			}
+		}
+	}
 #endif
 }
 
