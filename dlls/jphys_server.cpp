@@ -372,6 +372,7 @@ namespace
 		int modelIndex;
 		Ref<Shape> shape;
 		Vec3 centerOfMass;
+		XASHJPhysTrace::Model traceModel;
 	};
 
 	struct NPCPhysicsBrushCollider
@@ -480,7 +481,6 @@ namespace
 		int entityIndex;
 		int serialNumber;
 		int modelIndex;
-		XASHJPhysTrace::Model traceModel;
 		JoltPhysicsBackend::PhysicsObject *physicsObject;
 		float nextPlayerPushDebugTime;
 
@@ -3078,6 +3078,17 @@ namespace
 		cachedShape.modelIndex = modelIndex;
 		cachedShape.shape = compoundResult.Get();
 		cachedShape.centerOfMass = centerOfMass;
+		if( !XASHJPhysTrace::LoadModel(
+			g_jphysSidecarData.data(), g_jphysSidecarData.size(),
+			static_cast<uint32_t>( modelIndex ), cachedShape.traceModel ) )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physbox] Could not load shared PMove trace model *%d.\\n",
+				modelIndex
+			);
+			return Ref<Shape>();
+		}
 		g_dynamicPropModelShapes.push_back( cachedShape );
 
 		ALERT(
@@ -3090,6 +3101,14 @@ namespace
 		);
 		return cachedShape.shape;
 	}
+	static const XASHJPhysTrace::Model *JPhys_GetDynamicPropTraceModel( int modelIndex )
+	{
+		for( size_t i = 0; i < g_dynamicPropModelShapes.size(); ++i )
+			if( g_dynamicPropModelShapes[i].modelIndex == modelIndex )
+				return &g_dynamicPropModelShapes[i].traceModel;
+		return NULL;
+	}
+
 	static bool JPhys_QuaternionsDiffer( const Quat &a, const Quat &b )
 	{
 		const float epsilon = 0.0001f;
@@ -3451,8 +3470,12 @@ namespace
 		if( !g_jphysWorld.initialized || !g_jphysWorld.system ||
 			!prop.IsAlive() || prop.GetBodyID().IsInvalid() ||
 			!prop.physicsObject || !prop.physicsObject->IsCollisionEnabled() ||
-			prop.traceModel.pieces.empty() ||
 			!start || !mins || !maxs || !end )
+			return false;
+
+		const XASHJPhysTrace::Model *traceModel =
+			JPhys_GetDynamicPropTraceModel( prop.modelIndex );
+		if( !traceModel || traceModel->pieces.empty() )
 			return false;
 
 		BodyInterface &bodyInterface = g_jphysWorld.system->GetBodyInterface();
@@ -3477,7 +3500,7 @@ namespace
 
 		XASHJPhysTrace::Result sharedResult;
 		if( !XASHJPhysTrace::Trace(
-			prop.traceModel, quaternion, entityOrigin,
+			*traceModel, quaternion, entityOrigin,
 			start, mins, maxs, end, sharedResult ) )
 			return false;
 
@@ -9891,25 +9914,6 @@ int JPhys_CreateDynamicProp(
 		return FALSE;
 	}
 
-	/*
-	 * Keep the exact baked convex pieces alongside the Jolt body. PMove
-	 * clipping uses the same piece data and sweep implementation on both
-	 * client and server; Jolt still owns the body and rigid-body solver.
-	 */
-	NPCPhysicsDynamicProp prop;
-	if( g_jphysSidecarData.empty() ||
-		!XASHJPhysTrace::LoadModel(
-			g_jphysSidecarData.data(), g_jphysSidecarData.size(),
-			static_cast<uint32_t>( bspModelIndex ), prop.traceModel ) )
-	{
-		ALERT(
-			at_console,
-			"[Jolt physbox] Refusing entity %d: shared PMove trace data is unavailable for model *%d.\n",
-			ENTINDEX( ent ), static_cast<int>( bspModelIndex )
-		);
-		return FALSE;
-	}
-
 	if( !std::isfinite( density ) || density <= 0.0f )
 		density = 100.0f;
 	if( !std::isfinite( friction ) )
@@ -10000,6 +10004,7 @@ int JPhys_CreateDynamicProp(
 		return FALSE;
 	}
 
+	NPCPhysicsDynamicProp prop;
 	prop.entity = ent;
 	prop.entityIndex = ENTINDEX( ent );
 	prop.serialNumber = ent->serialnumber;
