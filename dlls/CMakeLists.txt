@@ -215,16 +215,19 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JoltPhysics)
 # Build Jolt as the engine-loaded physics backend. The target keeps its
 # internal name for SDK linking, but the runtime module is libjphys.so/jphys.dll.
+# Jolt's target is created by FetchContent in its own Build directory.
+# Use absolute paths here so the helper sources resolve relative to this SDK
+# directory regardless of CMP0076 policy behavior.
 target_sources(Jolt PRIVATE
-	physics_jolt/module_api.cpp
-	physics_jolt/shadow_controller.cpp
-	physics_jolt/player_controller.cpp
-	physics_jolt/player_support.cpp
-	physics_jolt/physics_object.cpp
-	physics_jolt/physics_constraint.cpp
-	physics_jolt/physics_environment.cpp
-	physics_jolt/contact_snapshot.cpp
-	physics_jolt/friction_snapshot.cpp
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/module_api.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/shadow_controller.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/player_controller.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/player_support.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/physics_object.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/physics_constraint.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/physics_environment.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/contact_snapshot.cpp"
+	"${CMAKE_CURRENT_LIST_DIR}/physics_jolt/friction_snapshot.cpp"
 )
 target_compile_definitions(Jolt PRIVATE XASH_JPHYS_BUILD_MODULE=1)
 target_compile_features(Jolt PRIVATE cxx_std_17)
