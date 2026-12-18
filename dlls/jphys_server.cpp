@@ -10204,7 +10204,6 @@ void JPhys_Shutdown( void )
 	JPhys_DestroyActorColliders();
 	JPhys_DestroyBrushColliders();
 	JPhys_DestroyWorldCollider();
-	g_traceHullShapes.clear();
 	g_jphysWorld.contactListener.SetFrictionSnapshotCache( NULL );
 	g_jphysWorld.environment.reset();
 
