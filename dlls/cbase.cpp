@@ -132,7 +132,7 @@ int GetEntityAPI2( DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
 static void GameShutdown( void )
 {
 	// The engine unloads libjphys only after this callback returns.
-	NPCPhysics_Shutdown();
+	JPhys_Shutdown();
 }
 
 extern "C" EXPORT int GetNewDLLFunctions( NEW_DLL_FUNCTIONS *pFunctionTable, int *interfaceVersion )
@@ -157,7 +157,7 @@ int Server_GetPhysicsInterface( int version, server_physics_api_t *api, physics_
 	// The legacy declarations intentionally keep these Xash ABI tables
 	// opaque (void *). Pass their addresses through to the ragdoll module,
 	// which interprets the server API trace callbacks and output table.
-	return NPCPhysics_GetInterface(
+	return JPhys_GetInterface(
 		version,
 		reinterpret_cast<void *>( api ),
 		reinterpret_cast<void *>( interface )
