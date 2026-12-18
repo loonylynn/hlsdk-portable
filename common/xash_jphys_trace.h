@@ -178,6 +178,9 @@ namespace XASHJPhysTrace
 		uint32_t modelIndex,
 		Model &outModel )
 	{
+		if( !data || length == 0 )
+			return false;
+
 		uint32_t pieceCount = 0;
 		const unsigned char *modelHeader = NULL;
 		const unsigned char *pieceData = XASH_Jphys_FindModel(
