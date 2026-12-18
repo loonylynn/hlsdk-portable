@@ -758,7 +758,7 @@ namespace
 		}
 	};
 
-	static const char *NPCPhysics_ShapeSubTypeName( int shapeSubType )
+	static const char *JPhys_ShapeSubTypeName( int shapeSubType )
 	{
 		switch( static_cast<EShapeSubType>( shapeSubType ) )
 		{
@@ -781,7 +781,7 @@ namespace
 		}
 	}
 
-	static void NPCPhysics_CaptureContactShapeData(
+	static void JPhys_CaptureContactShapeData(
 		const Body &body, Vec3 &centerOfMass, Quat &rotation,
 		Vec3 &boundsMin, Vec3 &boundsMax, int &shapeSubType )
 	{
@@ -1476,11 +1476,11 @@ namespace
 			// inspects intersecting entities before reconciling movement.
 			// Capture both Jolt bodies so we can diagnose overlap without
 			// changing collision response.
-			NPCPhysics_CaptureContactShapeData(
+			JPhys_CaptureContactShapeData(
 				ragdollBody, diagnostic.ragdollCenterOfMass, diagnostic.ragdollRotation,
 				diagnostic.ragdollBoundsMin, diagnostic.ragdollBoundsMax,
 				diagnostic.ragdollShapeSubType );
-			NPCPhysics_CaptureContactShapeData(
+			JPhys_CaptureContactShapeData(
 				otherBody, diagnostic.otherCenterOfMass, diagnostic.otherRotation,
 				diagnostic.otherBoundsMin, diagnostic.otherBoundsMax,
 				diagnostic.otherShapeSubType );
@@ -1829,7 +1829,7 @@ namespace
 		return static_cast<int>( value );
 	}
 
-	static void NPCPhysics_UpdateSolverSettings()
+	static void JPhys_UpdateSolverSettings()
 	{
 		if( !g_jphysWorld.system )
 			return;
@@ -1938,7 +1938,7 @@ namespace
 	static const NPCPhysicsRagdollDefinition *NPCPhysics_GetRagdollDefinition(
 		edict_t *ent, bool reportErrors );
 
-	static bool NPCPhysics_Initialize()
+	static bool JPhys_Initialize()
 	{
 		if( g_jphysWorld.initialized )
 			return true;
@@ -2040,7 +2040,7 @@ namespace
 		return true;
 	}
 
-	static Quat NPCPhysics_AnglesToQuaternion( const ::Vector &angles )
+	static Quat JPhys_AnglesToQuaternion( const ::Vector &angles )
 	{
 		const float halfPitch = angles[0] * RAGDOLL_DEGREES_TO_RADIANS * 0.5f;
 		const float halfYaw = angles[1] * RAGDOLL_DEGREES_TO_RADIANS * 0.5f;
@@ -2063,7 +2063,7 @@ namespace
 		return result.Normalized();
 	}
 
-	static Vec3 NPCPhysics_CrossProduct( const Vec3 &a, const Vec3 &b )
+	static Vec3 JPhys_CrossProduct( const Vec3 &a, const Vec3 &b )
 	{
 		return Vec3(
 			a.GetY() * b.GetZ() - a.GetZ() * b.GetY(),
@@ -2072,7 +2072,7 @@ namespace
 		);
 	}
 
-	static float NPCPhysics_RotationComponent( const Vec3 &value, int axis )
+	static float JPhys_RotationComponent( const Vec3 &value, int axis )
 	{
 		switch( axis )
 		{
@@ -2082,7 +2082,7 @@ namespace
 		}
 	}
 
-	static void NPCPhysics_OrthogonalizeRotationBasis(
+	static void JPhys_OrthogonalizeRotationBasis(
 		Vec3 basis[3],
 		int column )
 	{
@@ -2092,9 +2092,9 @@ namespace
 
 		// This is Valve's MatrixOrthogonalize ordering. The column being
 		// aligned is preserved; the other two are rebuilt around it.
-		basis[index2] = NPCPhysics_CrossProduct(
+		basis[index2] = JPhys_CrossProduct(
 			basis[index0], basis[index1] );
-		basis[index1] = NPCPhysics_CrossProduct(
+		basis[index1] = JPhys_CrossProduct(
 			basis[index2], basis[index0] );
 
 		const float length2 = basis[index2].Length();
@@ -2105,7 +2105,7 @@ namespace
 			basis[index1] *= 1.0f / length1;
 	}
 
-	static Quat NPCPhysics_QuaternionFromRotationBasis( const Vec3 basis[3] )
+	static Quat JPhys_QuaternionFromRotationBasis( const Vec3 basis[3] )
 	{
 		// The three vectors are the matrix columns, matching AngleMatrix.
 		const float m00 = basis[0].GetX();
@@ -2165,7 +2165,7 @@ namespace
 		return Quat( x, y, z, w ).Normalized();
 	}
 
-	static Quat NPCPhysics_AlignCarryRotation(
+	static Quat JPhys_AlignCarryRotation(
 		const Quat &rotationInPlayerSpace )
 	{
 		const float cosineAlignAngle = 0.866025403784f; // DOT_30DEGREE
@@ -2182,7 +2182,7 @@ namespace
 			for( int axis = 0; axis < 3; ++axis )
 			{
 				const float component =
-					NPCPhysics_RotationComponent( basis[column], axis );
+					JPhys_RotationComponent( basis[column], axis );
 				if( fabsf( component ) > cosineAlignAngle )
 				{
 					const float sign = component < 0.0f ? -1.0f : 1.0f;
@@ -2193,13 +2193,13 @@ namespace
 					else
 						basis[column] = Vec3( 0.0f, 0.0f, sign );
 
-					NPCPhysics_OrthogonalizeRotationBasis( basis, column );
+					JPhys_OrthogonalizeRotationBasis( basis, column );
 					break;
 				}
 			}
 		}
 
-		return NPCPhysics_QuaternionFromRotationBasis( basis );
+		return JPhys_QuaternionFromRotationBasis( basis );
 	}
 
 	static bool NPCPhysics_GetStudioHeader( edict_t *ent, studiohdr_t **headerOut, bool reportErrors = false )
@@ -2535,7 +2535,7 @@ namespace
 			::Vector angles;
 			g_engfuncs.pfnGetBonePosition( ent, i, &position[0], &angles[0] );
 			pose.positions[i] = Vec3( position[0], position[1], position[2] );
-			pose.rotations[i] = NPCPhysics_AnglesToQuaternion( angles );
+			pose.rotations[i] = JPhys_AnglesToQuaternion( angles );
 		}
 
 		pose.entityOrigin = ent->v.origin;
@@ -2543,7 +2543,7 @@ namespace
 		pose.sampleTime = gpGlobals->time;
 	}
 
-	static void NPCPhysics_DestroyWorldCollider()
+	static void JPhys_DestroyWorldCollider()
 	{
 		if( g_jphysWorld.initialized && !g_worldCollisionBodyID.IsInvalid() )
 		{
@@ -2558,7 +2558,7 @@ namespace
 		g_worldCollisionReady = false;
 	}
 
-	static bool NPCPhysics_EnsureWorldCollider()
+	static bool JPhys_EnsureWorldCollider()
 	{
 		if( g_worldCollisionReady &&
 			g_jphysWorld.initialized &&
@@ -2693,7 +2693,7 @@ namespace
 		return true;
 	}
 
-	static void NPCPhysics_DestroyBrushCollider( NPCPhysicsBrushCollider &collider )
+	static void JPhys_DestroyBrushCollider( NPCPhysicsBrushCollider &collider )
 	{
 		if( !g_jphysWorld.initialized || collider.bodyID.IsInvalid() )
 			return;
@@ -2705,16 +2705,16 @@ namespace
 		collider.bodyID = BodyID();
 	}
 
-	static void NPCPhysics_DestroyBrushColliders()
+	static void JPhys_DestroyBrushColliders()
 	{
 		for( size_t i = 0; i < g_brushColliders.size(); ++i )
-			NPCPhysics_DestroyBrushCollider( g_brushColliders[i] );
+			JPhys_DestroyBrushCollider( g_brushColliders[i] );
 		g_brushColliders.clear();
 		g_brushModelShapes.clear();
 		g_dynamicPropModelShapes.clear();
 	}
 
-	static int NPCPhysics_FindBrushCollider( int entityIndex )
+	static int JPhys_FindBrushCollider( int entityIndex )
 	{
 		for( size_t i = 0; i < g_brushColliders.size(); ++i )
 			if( g_brushColliders[i].entityIndex == entityIndex )
@@ -2722,7 +2722,7 @@ namespace
 		return -1;
 	}
 
-	static Ref<Shape> NPCPhysics_GetBrushModelShape( int modelIndex )
+	static Ref<Shape> JPhys_GetBrushModelShape( int modelIndex )
 	{
 		for( size_t i = 0; i < g_brushModelShapes.size(); ++i )
 			if( g_brushModelShapes[i].modelIndex == modelIndex )
@@ -2805,7 +2805,7 @@ namespace
 	}
 
 
-	static bool NPCPhysics_TryLoadJphysFile(
+	static bool JPhys_TryLoadJphysFile(
 		const char *path,
 		uint32_t bspLength,
 		uint32_t bspCRC )
@@ -2848,7 +2848,7 @@ namespace
 		return true;
 	}
 
-	static bool NPCPhysics_LoadJphysSidecar()
+	static bool JPhys_LoadJphysSidecar()
 	{
 		if( !g_jphysSidecarData.empty() )
 			return true;
@@ -2918,8 +2918,8 @@ namespace
 			bspBytes, static_cast<size_t>( bspLength ) );
 
 		/* Prefer packaged data, then reuse the writable cache. */
-		if( NPCPhysics_TryLoadJphysFile( sidecarPath, bspByteSize, bspCRC ) ||
-			NPCPhysics_TryLoadJphysFile( cachePath, bspByteSize, bspCRC ) )
+		if( JPhys_TryLoadJphysFile( sidecarPath, bspByteSize, bspCRC ) ||
+			JPhys_TryLoadJphysFile( cachePath, bspByteSize, bspCRC ) )
 		{
 			FREE_FILE( bspBytes );
 			return true;
@@ -2962,13 +2962,13 @@ namespace
 		return true;
 	}
 
-	static Ref<Shape> NPCPhysics_GetDynamicPropShape( int modelIndex )
+	static Ref<Shape> JPhys_GetDynamicPropShape( int modelIndex )
 	{
 		for( size_t i = 0; i < g_dynamicPropModelShapes.size(); ++i )
 			if( g_dynamicPropModelShapes[i].modelIndex == modelIndex )
 				return g_dynamicPropModelShapes[i].shape;
 
-		if( modelIndex <= 0 || !NPCPhysics_LoadJphysSidecar() )
+		if( modelIndex <= 0 || !JPhys_LoadJphysSidecar() )
 			return Ref<Shape>();
 
 		uint32_t pieceCount = 0;
@@ -3094,7 +3094,7 @@ namespace
 		);
 		return cachedShape.shape;
 	}
-	static bool NPCPhysics_QuaternionsDiffer( const Quat &a, const Quat &b )
+	static bool JPhys_QuaternionsDiffer( const Quat &a, const Quat &b )
 	{
 		const float epsilon = 0.0001f;
 		return fabsf( a.GetX() - b.GetX() ) > epsilon ||
@@ -3103,7 +3103,7 @@ namespace
 			fabsf( a.GetW() - b.GetW() ) > epsilon;
 	}
 
-	static void NPCPhysics_UpdateBrushColliders()
+	static void JPhys_UpdateBrushColliders()
 	{
 		if( !g_jphysWorld.initialized || !g_brushCollisionMeshAPI ||
 			g_brushCollisionMeshAPI->version != XASH_BRUSH_COLLISION_MESH_API_VERSION ||
@@ -3143,7 +3143,7 @@ namespace
 
 			const Vec3 position(
 				entityInfo.origin[0], entityInfo.origin[1], entityInfo.origin[2] );
-			const Quat rotation = NPCPhysics_AnglesToQuaternion( ::Vector(
+			const Quat rotation = JPhys_AnglesToQuaternion( ::Vector(
 				entityInfo.angles[0], entityInfo.angles[1], entityInfo.angles[2] ) );
 			if( !std::isfinite( position.GetX() ) ||
 				!std::isfinite( position.GetY() ) ||
@@ -3151,14 +3151,14 @@ namespace
 				continue;
 
 			presentEntities.push_back( entityInfo.entityIndex );
-			Ref<Shape> shape = NPCPhysics_GetBrushModelShape( entityInfo.modelIndex );
+			Ref<Shape> shape = JPhys_GetBrushModelShape( entityInfo.modelIndex );
 			if( !shape.GetPtr() )
 				continue;
-			int colliderIndex = NPCPhysics_FindBrushCollider( entityInfo.entityIndex );
+			int colliderIndex = JPhys_FindBrushCollider( entityInfo.entityIndex );
 			if( colliderIndex >= 0 &&
 				g_brushColliders[colliderIndex].modelIndex != entityInfo.modelIndex )
 			{
-				NPCPhysics_DestroyBrushCollider( g_brushColliders[colliderIndex] );
+				JPhys_DestroyBrushCollider( g_brushColliders[colliderIndex] );
 				g_brushColliders.erase( g_brushColliders.begin() + colliderIndex );
 				colliderIndex = -1;
 			}
@@ -3220,7 +3220,7 @@ namespace
 			NPCPhysicsBrushCollider &collider = g_brushColliders[colliderIndex];
 			const Vec3 positionDelta = position - collider.position;
 			const bool transformChanged = positionDelta.LengthSq() > 0.0001f ||
-				NPCPhysics_QuaternionsDiffer( rotation, collider.rotation );
+				JPhys_QuaternionsDiffer( rotation, collider.rotation );
 
 			float frameTime = gpGlobals ? gpGlobals->frametime : 0.0f;
 			if( frameTime < 0.0f )
@@ -3291,13 +3291,13 @@ namespace
 			const int entityIndex = g_brushColliders[i - 1].entityIndex;
 			if( std::find( presentEntities.begin(), presentEntities.end(), entityIndex ) == presentEntities.end() )
 			{
-				NPCPhysics_DestroyBrushCollider( g_brushColliders[i - 1] );
+				JPhys_DestroyBrushCollider( g_brushColliders[i - 1] );
 				g_brushColliders.erase( g_brushColliders.begin() + ( i - 1 ) );
 			}
 		}
 	}
 
-	static void NPCPhysics_DestroyActorCollider( NPCPhysicsActorCollider &collider )
+	static void JPhys_DestroyActorCollider( NPCPhysicsActorCollider &collider )
 	{
 		if( !g_jphysWorld.initialized || collider.bodyID.IsInvalid() )
 			return;
@@ -3309,14 +3309,14 @@ namespace
 		collider.bodyID = BodyID();
 	}
 
-	static void NPCPhysics_DestroyActorColliders()
+	static void JPhys_DestroyActorColliders()
 	{
 		for( size_t i = 0; i < g_actorColliders.size(); ++i )
-			NPCPhysics_DestroyActorCollider( g_actorColliders[i] );
+			JPhys_DestroyActorCollider( g_actorColliders[i] );
 		g_actorColliders.clear();
 	}
 
-	static void NPCPhysics_DestroyDynamicProp( NPCPhysicsDynamicProp &prop )
+	static void JPhys_DestroyDynamicProp( NPCPhysicsDynamicProp &prop )
 	{
 		if( !prop.physicsObject )
 			return;
@@ -3340,16 +3340,16 @@ namespace
 		prop.physicsObject = NULL;
 	}
 
-	static void NPCPhysics_DestroyDynamicProps()
+	static void JPhys_DestroyDynamicProps()
 	{
 		for( size_t i = 0; i < g_dynamicProps.size(); ++i )
-			NPCPhysics_DestroyDynamicProp( g_dynamicProps[i] );
+			JPhys_DestroyDynamicProp( g_dynamicProps[i] );
 		g_dynamicProps.clear();
 		g_playerGrabs.clear();
 		g_playerGrabInputBlocks.clear();
 	}
 
-	static void NPCPhysics_RemoveInvalidDynamicProps()
+	static void JPhys_RemoveInvalidDynamicProps()
 	{
 		for( size_t i = g_dynamicProps.size(); i > 0; --i )
 		{
@@ -3370,12 +3370,12 @@ namespace
 					g_playerGrabs.erase( g_playerGrabs.begin() + ( grab - 1 ) );
 			}
 
-			NPCPhysics_DestroyDynamicProp( prop );
+			JPhys_DestroyDynamicProp( prop );
 			g_dynamicProps.erase( g_dynamicProps.begin() + ( i - 1 ) );
 		}
 	}
 
-	static int NPCPhysics_FindActorCollider( int entityIndex )
+	static int JPhys_FindActorCollider( int entityIndex )
 	{
 		for( size_t i = 0; i < g_actorColliders.size(); ++i )
 			if( g_actorColliders[i].entityIndex == entityIndex )
@@ -3383,7 +3383,7 @@ namespace
 		return -1;
 	}
 
-	static int NPCPhysics_FindDynamicProp( edict_t *ent )
+	static int JPhys_FindDynamicProp( edict_t *ent )
 	{
 		if( !ent || ent->free )
 			return -1;
@@ -3402,7 +3402,7 @@ namespace
 		return -1;
 	}
 
-	static int NPCPhysics_FindDynamicPropByIndex( int entityIndex )
+	static int JPhys_FindDynamicPropByIndex( int entityIndex )
 	{
 		if( entityIndex <= 0 )
 			return -1;
@@ -3444,7 +3444,7 @@ namespace
 		}
 	};
 
-	static Ref<Shape> NPCPhysics_GetTraceHullShape( const Vec3 &requestedHalfExtents )
+	static Ref<Shape> JPhys_GetTraceHullShape( const Vec3 &requestedHalfExtents )
 	{
 		const Vec3 halfExtents(
 			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetX(), 2048.0f ) ),
@@ -3477,7 +3477,7 @@ namespace
 		return cached.shape;
 	}
 
-	static Vec3 NPCPhysics_TraceContactNormal( const Vec3 &penetrationAxis, const Vec3 &displacement )
+	static Vec3 JPhys_TraceContactNormal( const Vec3 &penetrationAxis, const Vec3 &displacement )
 	{
 		Vec3 normal = -penetrationAxis;
 		const float normalLength = normal.Length();
@@ -3491,7 +3491,7 @@ namespace
 		return Vec3( 0.0f, 0.0f, 1.0f );
 	}
 
-	static bool NPCPhysics_TraceDynamicProp(
+	static bool JPhys_TraceDynamicProp(
 		const NPCPhysicsDynamicProp &prop,
 		const float *start,
 		const float *mins,
@@ -3527,7 +3527,7 @@ namespace
 			( maxs[2] - mins[2] ) * 0.5f
 		);
 
-		Ref<Shape> movingShape = NPCPhysics_GetTraceHullShape( halfExtents );
+		Ref<Shape> movingShape = JPhys_GetTraceHullShape( halfExtents );
 		if( !movingShape.GetPtr() )
 			return false;
 
@@ -3574,7 +3574,7 @@ namespace
 				deepestDepth = hit.mPenetrationDepth;
 				deepestOverlap = &hit;
 			}
-			const Vec3 normal = NPCPhysics_TraceContactNormal(
+			const Vec3 normal = JPhys_TraceContactNormal(
 				hit.mPenetrationAxis, displacement );
 			if( normal.GetZ() > 0.70f && hit.mPenetrationDepth > supportDepth )
 			{
@@ -3618,7 +3618,7 @@ namespace
 		}
 		else if( deepestOverlap )
 		{
-			const Vec3 normal = NPCPhysics_TraceContactNormal(
+			const Vec3 normal = JPhys_TraceContactNormal(
 				deepestOverlap->mPenetrationAxis, displacement );
 			const Vec3 contactPoint(
 				float( startBaseOffset.GetX() ) + deepestOverlap->mContactPointOn2.GetX(),
@@ -3699,7 +3699,7 @@ namespace
 			start[0] + displacement.GetX() * trace.fraction,
 			start[1] + displacement.GetY() * trace.fraction,
 			start[2] + displacement.GetZ() * trace.fraction );
-		trace.planeNormal = NPCPhysics_TraceContactNormal(
+		trace.planeNormal = JPhys_TraceContactNormal(
 			hit.mPenetrationAxis, displacement );
 
 		const Vec3 contactPoint(
@@ -3711,7 +3711,7 @@ namespace
 		return true;
 	}
 
-	static bool NPCPhysics_TraceAABB(
+	static bool JPhys_TraceAABB(
 		const float *targetMins,
 		const float *targetMaxs,
 		const float *start,
@@ -3852,7 +3852,7 @@ namespace
 		return true;
 	}
 
-	static void NPCPhysics_WriteServerTrace(
+	static void JPhys_WriteServerTrace(
 		xash_trace_s *trace,
 		edict_t *ent,
 		const NPCPhysicsTraceResult &result )
@@ -3876,7 +3876,7 @@ namespace
 		trace->hitgroup = 0;
 	}
 
-	static void NPCPhysics_WritePMTrace(
+	static void JPhys_WritePMTrace(
 		pmtrace_t *trace,
 		const NPCPhysicsTraceResult &result )
 	{
@@ -3902,7 +3902,7 @@ namespace
 		// The engine assigns pmtrace_t::ent as the physent-array ordinal.
 	}
 
-	static void NPCPhysics_ClipMoveToEntity(
+	static void JPhys_ClipMoveToEntity(
 		edict_t *ent,
 		const float *start,
 		float *mins,
@@ -3919,7 +3919,7 @@ namespace
 		bool traced = false;
 		if( ent && !ent->free && start && mins && maxs && end )
 		{
-			const int propIndex = NPCPhysics_FindDynamicProp( ent );
+			const int propIndex = JPhys_FindDynamicProp( ent );
 			if( propIndex >= 0 )
 			{
 				if( g_playerControllerReconciliationTrace )
@@ -3929,19 +3929,19 @@ namespace
 					traced = true;
 				}
 				else
-					traced = NPCPhysics_TraceDynamicProp(
+					traced = JPhys_TraceDynamicProp(
 						g_dynamicProps[propIndex], start, mins, maxs, end, result );
 			}
 
 			if( !traced )
-				traced = NPCPhysics_TraceAABB(
+				traced = JPhys_TraceAABB(
 					&ent->v.absmin[0], &ent->v.absmax[0],
 					start, mins, maxs, end, result );
 		}
-		NPCPhysics_WriteServerTrace( trace, ent, result );
+		JPhys_WriteServerTrace( trace, ent, result );
 	}
 
-	static void NPCPhysics_ClipPMoveToEntity(
+	static void JPhys_ClipPMoveToEntity(
 		physent_t *pe,
 		const float *start,
 		float *mins,
@@ -3958,11 +3958,11 @@ namespace
 		bool traced = false;
 		if( pe && start && mins && maxs && end )
 		{
-			const int propIndex = NPCPhysics_FindDynamicPropByIndex( pe->info );
+			const int propIndex = JPhys_FindDynamicPropByIndex( pe->info );
 			if( propIndex >= 0 )
 			{
 				NPCPhysicsDynamicProp &prop = g_dynamicProps[propIndex];
-				traced = NPCPhysics_TraceDynamicProp(
+				traced = JPhys_TraceDynamicProp(
 					prop, start, mins, maxs, end, result );
 			}
 
@@ -3975,12 +3975,12 @@ namespace
 					targetMins[axis] = pe->origin[axis] + pe->mins[axis];
 					targetMaxs[axis] = pe->origin[axis] + pe->maxs[axis];
 				}
-				traced = NPCPhysics_TraceAABB(
+				traced = JPhys_TraceAABB(
 					targetMins, targetMaxs,
 					start, mins, maxs, end, result );
 			}
 		}
-		NPCPhysics_WritePMTrace( trace, result );
+		JPhys_WritePMTrace( trace, result );
 	}
 
 	/*
@@ -3991,7 +3991,7 @@ namespace
 	 * bounded push to the Jolt-owned prop before returning the trace.
 	 */
 
-	static bool NPCPhysics_IsActorColliderCandidate( edict_t *ent )
+	static bool JPhys_IsActorColliderCandidate( edict_t *ent )
 	{
 		if( !ent || ent->free )
 			return false;
@@ -4028,17 +4028,17 @@ namespace
 		return ent->v.solid == SOLID_SLIDEBOX || ent->v.solid == SOLID_BBOX;
 	}
 
-	static Vec3 NPCPhysics_ClampPlayerVelocityToContactPlanes(
+	static Vec3 JPhys_ClampPlayerVelocityToContactPlanes(
 		const Vec3 &velocity,
 		const std::vector<NPCPhysicsPlayerContactPlane> &planes );
 
-	static Vec3 NPCPhysics_GetPlayerDynamicGroundVelocity(
+	static Vec3 JPhys_GetPlayerDynamicGroundVelocity(
 		edict_t *player,
 		BodyInterface &bodyInterface,
 		const Vec3 &origin )
 	{
 		const int colliderIndex = player && !player->free
-			? NPCPhysics_FindActorCollider( ENTINDEX( player ) ) : -1;
+			? JPhys_FindActorCollider( ENTINDEX( player ) ) : -1;
 		NPCPhysicsActorCollider *playerCollider =
 			colliderIndex >= 0 ? &g_actorColliders[colliderIndex] : NULL;
 
@@ -4053,7 +4053,7 @@ namespace
 
 		edict_t *ground = player->v.groundentity;
 		Vec3 groundVelocity = Vec3::sZero();
-		const int propIndex = NPCPhysics_FindDynamicProp( ground );
+		const int propIndex = JPhys_FindDynamicProp( ground );
 		const NPCPhysicsDynamicProp *rideableProp = propIndex >= 0
 			? &g_dynamicProps[propIndex] : NULL;
 		const bool hasRideableDynamicGround = rideableProp &&
@@ -4133,7 +4133,7 @@ namespace
 		return groundVelocity;
 	}
 
-	static void NPCPhysics_RefreshPlayerGroundAnchor(
+	static void JPhys_RefreshPlayerGroundAnchor(
 		edict_t *player,
 		BodyInterface &bodyInterface,
 		const Vec3 &shadowPosition,
@@ -4147,7 +4147,7 @@ namespace
 			return;
 
 		edict_t *ground = player->v.groundentity;
-		const int propIndex = NPCPhysics_FindDynamicProp( ground );
+		const int propIndex = JPhys_FindDynamicProp( ground );
 		if( propIndex < 0 )
 			return;
 
@@ -4173,7 +4173,7 @@ namespace
 			shadowPosition, bodyOrigin, bodyRotation );
 	}
 
-	static void NPCPhysics_UpdateActorColliders()
+	static void JPhys_UpdateActorColliders()
 	{
 		if( !g_jphysWorld.initialized || !gpGlobals )
 			return;
@@ -4191,7 +4191,7 @@ namespace
 		for( int entityIndex = 1; entityIndex < gpGlobals->maxEntities; ++entityIndex )
 		{
 			edict_t *ent = INDEXENT( entityIndex );
-			if( !NPCPhysics_IsActorColliderCandidate( ent ) )
+			if( !JPhys_IsActorColliderCandidate( ent ) )
 				continue;
 
 			const bool isPlayerController = ( ent->v.flags & FL_CLIENT ) != 0;
@@ -4223,7 +4223,7 @@ namespace
 				ent->v.origin[1] + centerOffset.GetY(),
 				ent->v.origin[2] + centerOffset.GetZ() );
 
-			int colliderIndex = NPCPhysics_FindActorCollider( entityIndex );
+			int colliderIndex = JPhys_FindActorCollider( entityIndex );
 			bool playerHullResized = false;
 			if( colliderIndex >= 0 )
 			{
@@ -4237,7 +4237,7 @@ namespace
 					existing.isMovableObject != isMovableObject ||
 					extentDelta.LengthSq() > 0.0001f )
 				{
-					NPCPhysics_DestroyActorCollider( existing );
+					JPhys_DestroyActorCollider( existing );
 					g_actorColliders.erase( g_actorColliders.begin() + colliderIndex );
 					colliderIndex = -1;
 				}
@@ -4357,10 +4357,10 @@ namespace
 
 				const Vec3 playerOrigin(
 					ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
-				NPCPhysics_RefreshPlayerGroundAnchor(
+				JPhys_RefreshPlayerGroundAnchor(
 					ent, bodyInterface, position, collider );
 				const Vec3 groundVelocity =
-					NPCPhysics_GetPlayerDynamicGroundVelocity( ent, bodyInterface, playerOrigin );
+					JPhys_GetPlayerDynamicGroundVelocity( ent, bodyInterface, playerOrigin );
 				const Vec3 currentVelocity =
 					bodyInterface.GetLinearVelocity( collider.bodyID ) - groundVelocity;
 				const float targetSpeed = std::sqrt(
@@ -4426,14 +4426,14 @@ namespace
 			const int entityIndex = g_actorColliders[i - 1].entityIndex;
 			if( std::find( presentEntities.begin(), presentEntities.end(), entityIndex ) == presentEntities.end() )
 			{
-				NPCPhysics_DestroyActorCollider( g_actorColliders[i - 1] );
+				JPhys_DestroyActorCollider( g_actorColliders[i - 1] );
 				g_actorColliders.erase( g_actorColliders.begin() + ( i - 1 ) );
 			}
 		}
 	}
 
 
-	static void NPCPhysics_UpdatePlayerControllers(
+	static void JPhys_UpdatePlayerControllers(
 		BodyInterface &bodyInterface,
 		float deltaTime )
 	{
@@ -4463,7 +4463,7 @@ namespace
 			const Vec3 playerOrigin(
 				player->v.origin[0], player->v.origin[1], player->v.origin[2] );
 			const Vec3 groundVelocity =
-				NPCPhysics_GetPlayerDynamicGroundVelocity(
+				JPhys_GetPlayerDynamicGroundVelocity(
 					player, bodyInterface, playerOrigin );
 
 			// When explicitly enabled, expose support/controller state for
@@ -4474,7 +4474,7 @@ namespace
 				player->v.groundentity && !player->v.groundentity->free )
 			{
 				edict_t *ground = player->v.groundentity;
-				const int supportPropIndex = NPCPhysics_FindDynamicProp( ground );
+				const int supportPropIndex = JPhys_FindDynamicProp( ground );
 				const NPCPhysicsDynamicProp *supportProp = supportPropIndex >= 0
 					? &g_dynamicProps[supportPropIndex] : NULL;
 				const float supportMass =
@@ -4566,7 +4566,7 @@ namespace
 			if( controllerUpdated && !collider.contactPlanes.empty() )
 			{
 				const Vec3 correctedControllerImpulse =
-					NPCPhysics_ClampPlayerVelocityToContactPlanes(
+					JPhys_ClampPlayerVelocityToContactPlanes(
 						controllerAcceleration, collider.contactPlanes );
 				if( !std::isfinite( correctedControllerImpulse.GetX() ) ||
 					!std::isfinite( correctedControllerImpulse.GetY() ) ||
@@ -4603,7 +4603,7 @@ namespace
 	}
 
 
-	static void NPCPhysics_UpdatePlayerBaseVelocity( edict_t *player )
+	static void JPhys_UpdatePlayerBaseVelocity( edict_t *player )
 	{
 		if( !player || player->free || !gpGlobals ||
 			!( player->v.flags & FL_ONGROUND ) )
@@ -4622,7 +4622,7 @@ namespace
 			// Use the same Source-style support-local anchor as the Jolt
 			// player controller. This keeps PMove's base velocity and the
 			// simulated player shadow in the same moving-platform frame.
-			groundVelocity = NPCPhysics_GetPlayerDynamicGroundVelocity(
+			groundVelocity = JPhys_GetPlayerDynamicGroundVelocity(
 				player, bodyInterface, playerOrigin );
 		}
 		else if( ground->v.flags & FL_CONVEYOR )
@@ -5175,7 +5175,7 @@ namespace
 		const NPCPhysicsRagdollDefinition *physicsDefinition = NPCPhysics_GetRagdollDefinition( ent, true );
 		if( !physicsDefinition )
 			return false;
-		if( !NPCPhysics_Initialize() )
+		if( !JPhys_Initialize() )
 			return NPCPhysics_RagdollSetupFailed( "Jolt initialization failed" );
 		if( g_msgRagdollPose <= 0 )
 			return NPCPhysics_RagdollSetupFailed( "RagdollPose network message was not registered" );
@@ -5185,9 +5185,9 @@ namespace
 			return NPCPhysics_RagdollSetupFailed( "native Xash BSP mesh API is missing (engine build may be outdated)" );
 		if( !g_engfuncs.pfnGetBonePosition )
 			return NPCPhysics_RagdollSetupFailed( "engine bone-position callback is missing" );
-		if( !NPCPhysics_EnsureWorldCollider() )
+		if( !JPhys_EnsureWorldCollider() )
 			return false;
-		NPCPhysics_UpdateBrushColliders();
+		JPhys_UpdateBrushColliders();
 
 		studiohdr_t *header = NULL;
 		if( !NPCPhysics_GetStudioHeader( ent, &header, true ) )
@@ -5224,7 +5224,7 @@ namespace
 			if( studioBones[i].parent < -1 || studioBones[i].parent >= ragdoll.studioBoneCount || studioBones[i].parent == i )
 				return NPCPhysics_RagdollSetupFailed( "NPC studio skeleton contains an invalid parent index" );
 			g_engfuncs.pfnGetBonePosition( ent, i, &bonePositions[i][0], &boneAngles[i][0] );
-			boneRotations[i] = NPCPhysics_AnglesToQuaternion( boneAngles[i] );
+			boneRotations[i] = JPhys_AnglesToQuaternion( boneAngles[i] );
 		}
 
 		CBaseMonster *persistentMonster = static_cast<CBaseMonster *>( CBaseEntity::Instance( ent ) );
@@ -5687,8 +5687,8 @@ namespace
 				if( deltaRotation.GetW() < 0.0f )
 					deltaRotation = Quat( -deltaRotation.GetX(), -deltaRotation.GetY(), -deltaRotation.GetZ(), -deltaRotation.GetW() );
 				Quat entityDeltaRotation = (
-					NPCPhysics_AnglesToQuaternion( ent->v.angles ) *
-					NPCPhysics_AnglesToQuaternion( livePose->entityAngles ).Conjugated() ).Normalized();
+					JPhys_AnglesToQuaternion( ent->v.angles ) *
+					JPhys_AnglesToQuaternion( livePose->entityAngles ).Conjugated() ).Normalized();
 				if( entityDeltaRotation.GetW() < 0.0f )
 					entityDeltaRotation = Quat( -entityDeltaRotation.GetX(), -entityDeltaRotation.GetY(), -entityDeltaRotation.GetZ(), -entityDeltaRotation.GetW() );
 				angularVelocity +=
@@ -5771,7 +5771,7 @@ namespace
 		) - rotation * ragdoll.bones[ragdoll.rootElement].localShapeCenter;
 	}
 
-	static float NPCPhysics_ClampUnit( float value )
+	static float JPhys_ClampUnit( float value )
 	{
 		return std::max( 0.0f, std::min( 1.0f, value ) );
 	}
@@ -5816,7 +5816,7 @@ namespace
 			const float remaining = std::max( 0.0f, ragdoll.animatedFrictionEndTime - now );
 			const float duration = ragdoll.animatedFrictionModTime;
 			const float fraction = duration > 0.0f
-				? NPCPhysics_ClampUnit( 1.0f - remaining / duration ) : 1.0f;
+				? JPhys_ClampUnit( 1.0f - remaining / duration ) : 1.0f;
 			ragdoll.animatedFrictionCurrent =
 				minimum + ( maximum - minimum ) * fraction;
 			if( now >= ragdoll.animatedFrictionEndTime )
@@ -5849,7 +5849,7 @@ namespace
 			const float remaining = std::max( 0.0f, ragdoll.animatedFrictionEndTime - now );
 			const float duration = ragdoll.animatedFrictionModTime;
 			const float fraction = duration > 0.0f
-				? NPCPhysics_ClampUnit( remaining / duration ) : 0.0f;
+				? JPhys_ClampUnit( remaining / duration ) : 0.0f;
 			ragdoll.animatedFrictionCurrent =
 				minimum + ( maximum - minimum ) * fraction;
 			if( now >= ragdoll.animatedFrictionEndTime )
@@ -6352,7 +6352,7 @@ namespace
 			ragdoll.studioPoseModelSpace.data() );
 	}
 
-	static short NPCPhysics_QuantizeQuaternion( float value )
+	static short JPhys_QuantizeQuaternion( float value )
 	{
 		value = (std::max)( -1.0f, (std::min)( 1.0f, value ) );
 		return static_cast<short>( value * 32767.0f );
@@ -6408,10 +6408,10 @@ namespace
 					WRITE_COORD( bonePosition.GetX() );
 					WRITE_COORD( bonePosition.GetY() );
 					WRITE_COORD( bonePosition.GetZ() );
-					WRITE_SHORT( NPCPhysics_QuantizeQuaternion( rotation.GetX() ) );
-					WRITE_SHORT( NPCPhysics_QuantizeQuaternion( rotation.GetY() ) );
-					WRITE_SHORT( NPCPhysics_QuantizeQuaternion( rotation.GetZ() ) );
-					WRITE_SHORT( NPCPhysics_QuantizeQuaternion( rotation.GetW() ) );
+					WRITE_SHORT( JPhys_QuantizeQuaternion( rotation.GetX() ) );
+					WRITE_SHORT( JPhys_QuantizeQuaternion( rotation.GetY() ) );
+					WRITE_SHORT( JPhys_QuantizeQuaternion( rotation.GetZ() ) );
+					WRITE_SHORT( JPhys_QuantizeQuaternion( rotation.GetW() ) );
 				}
 			MESSAGE_END();
 		}
@@ -6637,7 +6637,7 @@ namespace
 				ENTINDEX( ent ), ragdoll->studioBoneCount, ragdoll->bodyCount );
 	}
 
-	static bool NPCPhysics_RunDynamicPropThink( edict_t *ent )
+	static bool JPhys_RunDynamicPropThink( edict_t *ent )
 	{
 		if( !ent || ent->free || ( ent->v.flags & FL_KILLME ) )
 			return false;
@@ -6665,8 +6665,8 @@ namespace
 	{
 		// Jolt owns physbox movement. Still dispatch the entity's normal Think
 		// callback, since the engine returns before its built-in SV_RunThink path.
-		if( NPCPhysics_FindDynamicProp( ent ) >= 0 )
-			return NPCPhysics_RunDynamicPropThink( ent ) ? 1 : 0;
+		if( JPhys_FindDynamicProp( ent ) >= 0 )
+			return JPhys_RunDynamicPropThink( ent ) ? 1 : 0;
 
 		// Capture live animation transforms only. Return 0 so GoldSrc remains the
 		// sole owner of living NPC movement, AI, contacts and collision.
@@ -6674,7 +6674,7 @@ namespace
 		return 0;
 	}
 
-	static void NPCPhysics_ProcessContactDiagnostics()
+	static void JPhys_ProcessContactDiagnostics()
 	{
 		std::vector<NPCPhysicsPendingContactDiagnostic> pending =
 			g_jphysWorld.contactListener.DrainDiagnostics();
@@ -6759,13 +6759,13 @@ namespace
 				at_console,
 				"[Jolt physics] Contact shape detail: ent=%d id=%d body=%d mass=%.1f ragdoll-shape=%s com=(%.1f %.1f %.1f) rot=(%.3f %.3f %.3f %.3f) bounds-com=(%.1f %.1f %.1f)-(%.1f %.1f %.1f) other-shape=%s other-com=(%.1f %.1f %.1f) other-rot=(%.3f %.3f %.3f %.3f) other-bounds-com=(%.1f %.1f %.1f)-(%.1f %.1f %.1f).\n",
 				ENTINDEX( ragdoll->entity ), ragdoll->networkID, bodyIndex, bodyMass,
-				NPCPhysics_ShapeSubTypeName( event.ragdollShapeSubType ),
+				JPhys_ShapeSubTypeName( event.ragdollShapeSubType ),
 				event.ragdollCenterOfMass.GetX(), event.ragdollCenterOfMass.GetY(), event.ragdollCenterOfMass.GetZ(),
 				event.ragdollRotation.GetX(), event.ragdollRotation.GetY(),
 				event.ragdollRotation.GetZ(), event.ragdollRotation.GetW(),
 				event.ragdollBoundsMin.GetX(), event.ragdollBoundsMin.GetY(), event.ragdollBoundsMin.GetZ(),
 				event.ragdollBoundsMax.GetX(), event.ragdollBoundsMax.GetY(), event.ragdollBoundsMax.GetZ(),
-				NPCPhysics_ShapeSubTypeName( event.otherShapeSubType ),
+				JPhys_ShapeSubTypeName( event.otherShapeSubType ),
 				event.otherCenterOfMass.GetX(), event.otherCenterOfMass.GetY(), event.otherCenterOfMass.GetZ(),
 				event.otherRotation.GetX(), event.otherRotation.GetY(),
 				event.otherRotation.GetZ(), event.otherRotation.GetW(),
@@ -6776,7 +6776,7 @@ namespace
 		}
 	}
 
-	static Vec3 NPCPhysics_ClampPlayerVelocityToContactPlanes(
+	static Vec3 JPhys_ClampPlayerVelocityToContactPlanes(
 		const Vec3 &velocity,
 		const std::vector<NPCPhysicsPlayerContactPlane> &planes )
 	{
@@ -6945,7 +6945,7 @@ namespace
 		return best;
 	}
 
-	static void NPCPhysics_ProcessPlayerControllerContacts(
+	static void JPhys_ProcessPlayerControllerContacts(
 		BodyInterface &bodyInterface )
 	{
 		for( size_t i = 0; i < g_actorColliders.size(); ++i )
@@ -6989,7 +6989,7 @@ namespace
 				continue;
 
 			const int colliderIndex =
-				NPCPhysics_FindActorCollider( event.playerEntityIndex );
+				JPhys_FindActorCollider( event.playerEntityIndex );
 			if( colliderIndex < 0 )
 				continue;
 
@@ -7144,7 +7144,7 @@ namespace
 			}
 
 			const Vec3 groundVelocity =
-				NPCPhysics_GetPlayerDynamicGroundVelocity(
+				JPhys_GetPlayerDynamicGroundVelocity(
 					player, bodyInterface, shadowEntityOrigin );
 			const Vec3 worldShadowVelocity =
 				bodyInterface.GetLinearVelocity( collider.bodyID );
@@ -7230,7 +7230,7 @@ namespace
 				const Vec3 fallbackBodyOrigin =
 					fallbackOrigin + collider.centerOffset;
 				const Vec3 fallbackGroundVelocity =
-					NPCPhysics_GetPlayerDynamicGroundVelocity(
+					JPhys_GetPlayerDynamicGroundVelocity(
 						player, bodyInterface, fallbackOrigin );
 				Vec3 fallbackWorldVelocity(
 					player->v.velocity[0], player->v.velocity[1], player->v.velocity[2] );
@@ -7267,7 +7267,7 @@ namespace
 			edict_t *groundEntity = player->v.groundentity;
 			if( groundEntity && !groundEntity->free )
 			{
-				const int groundPropIndex = NPCPhysics_FindDynamicProp( groundEntity );
+				const int groundPropIndex = JPhys_FindDynamicProp( groundEntity );
 				if( groundPropIndex >= 0 )
 				{
 					const NPCPhysicsDynamicProp &groundProp =
@@ -7372,7 +7372,7 @@ namespace
 		}
 	}
 
-	static void NPCPhysics_ProcessMovableImpacts()
+	static void JPhys_ProcessMovableImpacts()
 	{
 		std::vector<NPCPhysicsPendingMovableImpact> pending =
 			g_jphysWorld.contactListener.DrainMovableImpacts();
@@ -7401,7 +7401,7 @@ namespace
 		for( size_t i = 0; i < strongest.size(); ++i )
 		{
 			const NPCPhysicsPendingMovableImpact &event = strongest[i];
-			const int colliderIndex = NPCPhysics_FindActorCollider( event.entityIndex );
+			const int colliderIndex = JPhys_FindActorCollider( event.entityIndex );
 			if( colliderIndex < 0 )
 				continue;
 
@@ -7412,7 +7412,7 @@ namespace
 			edict_t *movable = INDEXENT( event.entityIndex );
 			if( !movable || movable->free ||
 				movable->serialnumber != collider.serialNumber ||
-				!NPCPhysics_IsActorColliderCandidate( movable ) )
+				!JPhys_IsActorColliderCandidate( movable ) )
 				continue;
 
 			if( collider.isPushable )
@@ -7839,7 +7839,7 @@ namespace
 		}
 	}
 
-	static void NPCPhysics_UpdateDynamicProps()
+	static void JPhys_UpdateDynamicProps()
 	{
 		if( !g_jphysWorld.initialized || !g_jphysWorld.system ||
 			!g_engfuncs.pfnSetOrigin )
@@ -7961,7 +7961,7 @@ namespace
 		}
 	}
 
-	static bool NPCPhysics_SetPlayerGrabMass(
+	static bool JPhys_SetPlayerGrabMass(
 		NPCPhysicsPlayerGrab &grab,
 		bool carrying )
 	{
@@ -8079,7 +8079,7 @@ namespace
 		return object->Wake( bodyInterface );
 	}
 
-	static void NPCPhysics_RestorePlayerGrabPhysics(
+	static void JPhys_RestorePlayerGrabPhysics(
 		NPCPhysicsPlayerGrab &grab )
 	{
 		// Restore the normal prop layer on every detach/cleanup path, even if
@@ -8098,7 +8098,7 @@ namespace
 		if( !grab.massOverrideApplied && !grab.velocityLimitsOverrideApplied )
 			return;
 
-		if( NPCPhysics_SetPlayerGrabMass( grab, false ) )
+		if( JPhys_SetPlayerGrabMass( grab, false ) )
 			return;
 
 		// If the body is no longer part of the physics world there is nothing
@@ -8112,7 +8112,7 @@ namespace
 		}
 	}
 
-	static bool NPCPhysics_CollectGrabContacts(
+	static bool JPhys_CollectGrabContacts(
 		const NPCPhysicsDynamicProp &prop,
 		float loadWeight,
 		std::vector<Vec3> &heavyContactNormals )
@@ -8153,7 +8153,7 @@ namespace
 		return touchingHeavyObject;
 	}
 
-	static bool NPCPhysics_GetDynamicPropSupportOffset(
+	static bool JPhys_GetDynamicPropSupportOffset(
 		const Shape *shape,
 		const Quat &bodyRotation,
 		const Vec3 &worldDirection,
@@ -8224,7 +8224,7 @@ namespace
 
 
 
-	static void NPCPhysics_UpdatePlayerGrabs(
+	static void JPhys_UpdatePlayerGrabs(
 		BodyInterface &bodyInterface,
 		float deltaTime )
 	{
@@ -8233,7 +8233,7 @@ namespace
 		if( !JPhysGameplayEnabled() )
 		{
 			for( size_t i = 0; i < g_playerGrabs.size(); ++i )
-				NPCPhysics_RestorePlayerGrabPhysics( g_playerGrabs[i] );
+				JPhys_RestorePlayerGrabPhysics( g_playerGrabs[i] );
 			g_playerGrabs.clear();
 			return;
 		}
@@ -8255,7 +8255,7 @@ namespace
 				grab.bodyID.IsInvalid() ||
 				!bodyInterface.IsAdded( grab.bodyID ) )
 			{
-				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				JPhys_RestorePlayerGrabPhysics( grab );
 				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 				continue;
 			}
@@ -8269,22 +8269,22 @@ namespace
 				!propEntity || propEntity->free ||
 				propEntity->serialnumber != grab.propSerialNumber )
 			{
-				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				JPhys_RestorePlayerGrabPhysics( grab );
 				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 				continue;
 			}
 
 			if( player->v.groundentity == propEntity )
 			{
-				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				JPhys_RestorePlayerGrabPhysics( grab );
 				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 				continue;
 			}
 
-			const int propIndex = NPCPhysics_FindDynamicProp( propEntity );
+			const int propIndex = JPhys_FindDynamicProp( propEntity );
 			if( propIndex < 0 || g_dynamicProps[propIndex].GetBodyID() != grab.bodyID )
 			{
-				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				JPhys_RestorePlayerGrabPhysics( grab );
 				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 				continue;
 			}
@@ -8301,7 +8301,7 @@ namespace
 				gpGlobals->v_forward[1],
 				gpGlobals->v_forward[2] );
 
-			const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
+			const Quat playerYaw = JPhys_AnglesToQuaternion(
 				::Vector( 0.0f, eyeAngles[1], 0.0f ) );
 			const Quat targetRotation =
 				( playerYaw * grab.relativeRotation ).Normalized();
@@ -8317,7 +8317,7 @@ namespace
 			const Vec3 supportDirection(
 				-forward.x, -forward.y, -forward.z );
 			Vec3 radial = Vec3::sZero();
-			if( NPCPhysics_GetDynamicPropSupportOffset(
+			if( JPhys_GetDynamicPropSupportOffset(
 				g_dynamicProps[propIndex].GetCollisionShape(),
 				currentRotation,
 				supportDirection,
@@ -8358,7 +8358,7 @@ namespace
 			{
 				// A malformed shape or player hull must release only this grab,
 				// not abort the update loop for every other player.
-				NPCPhysics_RestorePlayerGrabPhysics( grab );
+				JPhys_RestorePlayerGrabPhysics( grab );
 				g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 				continue;
 			}
@@ -8432,7 +8432,7 @@ namespace
 					if( !std::isfinite( grab.errorTime ) ||
 						!std::isfinite( grab.error ) )
 					{
-						NPCPhysics_RestorePlayerGrabPhysics( grab );
+						JPhys_RestorePlayerGrabPhysics( grab );
 						g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 						continue;
 					}
@@ -8450,7 +8450,7 @@ namespace
 					if( !std::isfinite( positionError ) ||
 						errorSampleTime <= 0.0f )
 					{
-						NPCPhysics_RestorePlayerGrabPhysics( grab );
+						JPhys_RestorePlayerGrabPhysics( grab );
 						g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 						continue;
 					}
@@ -8470,7 +8470,7 @@ namespace
 								at_console,
 								"[Jolt physbox] Releasing held entity %d: Source-style target error %.2f units exceeded 12.\n",
 								grab.propEntityIndex, grab.error );
-						NPCPhysics_RestorePlayerGrabPhysics( grab );
+						JPhys_RestorePlayerGrabPhysics( grab );
 						g_playerGrabs.erase( g_playerGrabs.begin() + ( i - 1 ) );
 						continue;
 					}
@@ -8488,7 +8488,7 @@ namespace
 			// Source's InContactWithHeavyObject lowers angular correction
 			// speed while leaving angular damping at the normal 3600 deg/s.
 			std::vector<Vec3> heavyContactNormals;
-			const bool touchingHeavyObject = NPCPhysics_CollectGrabContacts(
+			const bool touchingHeavyObject = JPhys_CollectGrabContacts(
 				g_dynamicProps[propIndex], grab.savedMass, heavyContactNormals );
 			const float targetContactAmount = touchingHeavyObject ? 0.1f : 1.0f;
 			const float contactAmountStep = deltaTime * 2.0f;
@@ -8613,7 +8613,7 @@ namespace
 
 		}
 	}
-	static void NPCPhysics_ReportActiveBodies( BodyInterface &bodyInterface )
+	static void JPhys_ReportActiveBodies( BodyInterface &bodyInterface )
 	{
 		if( !gpGlobals ||
 			JPhys_GetCvar( "sv_jphys_show_active", 0.0f ) < 0.5f ||
@@ -8683,12 +8683,12 @@ namespace
 		NPCPhysics_UpdateRetiringCorpses();
 		NPCPhysics_RemoveGibbedRagdolls();
 		NPCPhysics_EnforceRagdollLimits();
-		NPCPhysics_RemoveInvalidDynamicProps();
+		JPhys_RemoveInvalidDynamicProps();
 		if( g_ragdolls.empty() && g_dynamicProps.empty() )
 		{
 			g_jphysWorld.contactListener.Clear();
 			g_projectileSweeps.clear();
-			NPCPhysics_DestroyActorColliders();
+			JPhys_DestroyActorColliders();
 			return;
 		}
 
@@ -8697,10 +8697,10 @@ namespace
 			gravity = 800.0f;
 		g_jphysWorld.system->SetGravity( Vec3( 0.0f, 0.0f, -gravity ) );
 
-		NPCPhysics_UpdateBrushColliders();
-		NPCPhysics_UpdateActorColliders();
+		JPhys_UpdateBrushColliders();
+		JPhys_UpdateActorColliders();
 
-		NPCPhysics_UpdateSolverSettings();
+		JPhys_UpdateSolverSettings();
 
 		float frameTime = gpGlobals->frametime;
 		if( frameTime < 0.0f )
@@ -8739,8 +8739,8 @@ namespace
 			if( steps == 0 )
 				g_jphysWorld.contactListener.BeginSeparationContactFrame();
 
-			NPCPhysics_UpdatePlayerControllers( bodyInterface, RAGDOLL_FIXED_STEP );
-			NPCPhysics_UpdatePlayerGrabs( bodyInterface, RAGDOLL_FIXED_STEP );
+			JPhys_UpdatePlayerControllers( bodyInterface, RAGDOLL_FIXED_STEP );
+			JPhys_UpdatePlayerGrabs( bodyInterface, RAGDOLL_FIXED_STEP );
 
 			g_jphysWorld.contactListener.BeginGrabContactStep();
 			if( g_jphysWorld.environment )
@@ -8761,7 +8761,7 @@ namespace
 				g_jphysWorld.environment->EndSimulation();
 			g_jphysWorld.contactListener.PublishGrabContactStep();
 
-			NPCPhysics_ProcessPlayerControllerContacts( bodyInterface );
+			JPhys_ProcessPlayerControllerContacts( bodyInterface );
 			g_jphysWorld.fixedAccumulator -= RAGDOLL_FIXED_STEP;
 			++steps;
 		}
@@ -8782,16 +8782,16 @@ namespace
 			g_jphysWorld.nextSpeedsReportTime = gpGlobals->time + 1.0f;
 		}
 
-		NPCPhysics_ProcessMovableImpacts();
+		JPhys_ProcessMovableImpacts();
 		NPCPhysics_ProcessProjectileSweeps();
-		NPCPhysics_ProcessContactDiagnostics();
+		JPhys_ProcessContactDiagnostics();
 		NPCPhysics_ProcessCollisionDamage();
 		NPCPhysics_RemoveGibbedRagdolls();
-		NPCPhysics_RemoveInvalidDynamicProps();
-		NPCPhysics_UpdateDynamicProps();
+		JPhys_RemoveInvalidDynamicProps();
+		JPhys_UpdateDynamicProps();
 		if( steps > 0 )
 			NPCPhysics_SynchronizePlayerControllers( bodyInterface );
-		NPCPhysics_ReportActiveBodies( bodyInterface );
+		JPhys_ReportActiveBodies( bodyInterface );
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
 		{
@@ -9132,7 +9132,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 	if( ignoredActorEntity && !ignoredActorEntity->free )
 	{
 		const int colliderIndex =
-			NPCPhysics_FindActorCollider( ENTINDEX( ignoredActorEntity ) );
+			JPhys_FindActorCollider( ENTINDEX( ignoredActorEntity ) );
 		if( colliderIndex >= 0 )
 		{
 			const NPCPhysicsActorCollider &collider =
@@ -9573,7 +9573,7 @@ int JPhys_ApplyImpulseToDynamicProp(
 		!impactPosition || !impulse )
 		return FALSE;
 
-	const int propIndex = NPCPhysics_FindDynamicProp( targetEntity );
+	const int propIndex = JPhys_FindDynamicProp( targetEntity );
 	if( propIndex < 0 )
 		return FALSE;
 
@@ -9646,7 +9646,7 @@ int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 		player->v.deadflag != DEAD_NO || player->v.health <= 0.0f )
 		return FALSE;
 
-	const int propIndex = NPCPhysics_FindDynamicProp( targetEntity );
+	const int propIndex = JPhys_FindDynamicProp( targetEntity );
 	if( propIndex < 0 )
 		return FALSE;
 
@@ -9682,7 +9682,7 @@ int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	if( !bodyInterface.IsAdded( prop.GetBodyID() ) )
 		return FALSE;
 
-	const Quat playerYaw = NPCPhysics_AnglesToQuaternion(
+	const Quat playerYaw = JPhys_AnglesToQuaternion(
 		::Vector( 0.0f, player->v.v_angle[1], 0.0f ) );
 	Quat currentBodyRotation;
 	if( !prop.physicsObject->GetRotation( bodyInterface, currentBodyRotation ) )
@@ -9690,7 +9690,7 @@ int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	const Quat rotationInPlayerSpace =
 		( playerYaw.Conjugated() * currentBodyRotation ).Normalized();
 	const Quat alignedRotation =
-		NPCPhysics_AlignCarryRotation( rotationInPlayerSpace );
+		JPhys_AlignCarryRotation( rotationInPlayerSpace );
 	// Source's WorldSpaceCenter is the transformed OBB center, not the
 	// midpoint of absmin/absmax (which is a world-axis-aligned bounding box).
 	// Jolt's compound bounds are COM-relative; add the compound COM back to
@@ -9726,7 +9726,7 @@ int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	grab.lastTargetUpdateTime = -1.0f;
 	grab.hasPreviousTarget = false;
 
-	if( !NPCPhysics_SetPlayerGrabMass( grab, true ) )
+	if( !JPhys_SetPlayerGrabMass( grab, true ) )
 		return FALSE;
 
 	// Match Source's shadow-controller pair filtering: the carried body must
@@ -9734,7 +9734,7 @@ int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	if( !prop.physicsObject->SetCollisionLayer(
 			bodyInterface, HELD_DYNAMIC_PROP_OBJECT_LAYER ) )
 	{
-		NPCPhysics_SetPlayerGrabMass( grab, false );
+		JPhys_SetPlayerGrabMass( grab, false );
 		return FALSE;
 	}
 
@@ -9748,7 +9748,7 @@ int JPhys_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player )
 	);
 	return TRUE;
 }
-static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
+static int JPhys_ReleasePlayerGrab( edict_t *player, bool throwObject )
 {
 	if( !player || player->free )
 		return FALSE;
@@ -9769,8 +9769,8 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 		const size_t releaseContactCount = !bodyID.IsInvalid()
 			? g_jphysWorld.contactListener.GetGrabContacts( bodyID ).size() : 0;
 		const bool releaseWhileInContact = releaseContactCount > 0;
-		NPCPhysics_RestorePlayerGrabPhysics( grab );
-		const int propIndex = NPCPhysics_FindDynamicPropByIndex( entityIndex );
+		JPhys_RestorePlayerGrabPhysics( grab );
+		const int propIndex = JPhys_FindDynamicPropByIndex( entityIndex );
 		if( g_jphysWorld.initialized && g_jphysWorld.system &&
 			!bodyID.IsInvalid() && propIndex >= 0 &&
 			g_dynamicProps[propIndex].GetBodyID() == bodyID )
@@ -9889,7 +9889,7 @@ static int NPCPhysics_ReleasePlayerGrab( edict_t *player, bool throwObject )
 
 int JPhys_HandlePlayerUse( edict_t *player )
 {
-	return NPCPhysics_ReleasePlayerGrab( player, false );
+	return JPhys_ReleasePlayerGrab( player, false );
 }
 
 int JPhys_HandlePlayerGrabInput(
@@ -9959,7 +9959,7 @@ int JPhys_HandlePlayerGrabInput(
 				g_playerGrabInputBlocks.push_back( block );
 			}
 
-			NPCPhysics_ReleasePlayerGrab( player, throwPressed );
+			JPhys_ReleasePlayerGrab( player, throwPressed );
 		}
 
 		// While a prop is held, all normal weapon input is suppressed.
@@ -9978,7 +9978,7 @@ int JPhys_CreateDynamicProp(
 	float angularDamping )
 {
 	if( !ent || ent->free || ent->v.modelindex <= 1 ||
-		!NPCPhysics_Initialize() )
+		!JPhys_Initialize() )
 		return FALSE;
 
 	/* The BSP submodel ordinal in "*N" is not the engine model-precache index. */
@@ -9991,10 +9991,10 @@ int JPhys_CreateDynamicProp(
 		bspModelIndex <= 0 || bspModelIndex >= XASH_JPHYS_MAX_MODELS )
 		return FALSE;
 
-	if( NPCPhysics_FindDynamicProp( ent ) >= 0 )
+	if( JPhys_FindDynamicProp( ent ) >= 0 )
 		return TRUE;
 
-	if( !NPCPhysics_EnsureWorldCollider() )
+	if( !JPhys_EnsureWorldCollider() )
 	{
 		ALERT(
 			at_console,
@@ -10004,9 +10004,9 @@ int JPhys_CreateDynamicProp(
 		return FALSE;
 	}
 
-	NPCPhysics_UpdateBrushColliders();
+	JPhys_UpdateBrushColliders();
 
-	Ref<Shape> shape = NPCPhysics_GetDynamicPropShape(
+	Ref<Shape> shape = JPhys_GetDynamicPropShape(
 		static_cast<int>( bspModelIndex ) );
 	if( !shape.GetPtr() )
 	{
@@ -10052,7 +10052,7 @@ int JPhys_CreateDynamicProp(
 
 	const ::Vector origin(
 		ent->v.origin[0], ent->v.origin[1], ent->v.origin[2] );
-	const Quat rotation = NPCPhysics_AnglesToQuaternion( ::Vector(
+	const Quat rotation = JPhys_AnglesToQuaternion( ::Vector(
 		ent->v.angles[0], ent->v.angles[1], ent->v.angles[2] ) );
 	/*
 	 * BodyCreationSettings::mPosition is the shape/model origin, not
@@ -10268,9 +10268,9 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 	memset( physics, 0, sizeof( *physics ) );
 	physics->version = version;
 	physics->SV_PhysicsEntity = JPhys_PhysicsEntity;
-	physics->SV_UpdatePlayerBaseVelocity = NPCPhysics_UpdatePlayerBaseVelocity;
-	physics->ClipMoveToEntity = NPCPhysics_ClipMoveToEntity;
-	physics->ClipPMoveToEntity = NPCPhysics_ClipPMoveToEntity;
+	physics->SV_UpdatePlayerBaseVelocity = JPhys_UpdatePlayerBaseVelocity;
+	physics->ClipMoveToEntity = JPhys_ClipMoveToEntity;
+	physics->ClipPMoveToEntity = JPhys_ClipPMoveToEntity;
 	physics->SV_EndFrame = JPhys_EndFrame;
 	return TRUE;
 }
@@ -10280,10 +10280,10 @@ void JPhys_ResetMap( void )
 	g_retiringCorpses.clear();
 	g_projectileSweeps.clear();
 	NPCPhysics_DestroyAllRagdolls();
-	NPCPhysics_DestroyDynamicProps();
-	NPCPhysics_DestroyActorColliders();
-	NPCPhysics_DestroyBrushColliders();
-	NPCPhysics_DestroyWorldCollider();
+	JPhys_DestroyDynamicProps();
+	JPhys_DestroyActorColliders();
+	JPhys_DestroyBrushColliders();
+	JPhys_DestroyWorldCollider();
 	g_jphysWorld.contactListener.Clear();
 	g_jphysSidecarData.clear();
 	g_jphysSidecarLoadAttempted = false;
@@ -10307,10 +10307,10 @@ void JPhys_Shutdown( void )
 		g_jphysModule->SetContactListener( g_jphysWorld.runtime, NULL );
 	g_jphysWorld.contactListener.Clear();
 	NPCPhysics_DestroyAllRagdolls();
-	NPCPhysics_DestroyDynamicProps();
-	NPCPhysics_DestroyActorColliders();
-	NPCPhysics_DestroyBrushColliders();
-	NPCPhysics_DestroyWorldCollider();
+	JPhys_DestroyDynamicProps();
+	JPhys_DestroyActorColliders();
+	JPhys_DestroyBrushColliders();
+	JPhys_DestroyWorldCollider();
 	g_traceHullShapes.clear();
 	g_jphysWorld.contactListener.SetFrictionSnapshotCache( NULL );
 	g_jphysWorld.environment.reset();
