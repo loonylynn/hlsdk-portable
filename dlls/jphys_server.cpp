@@ -2842,22 +2842,34 @@ namespace
 			g_jphysWorld.system->GetBodyInterface().IsAdded( g_worldCollisionBodyID ) )
 			return true;
 
-		if( !g_jphysWorld.initialized ||
-			!g_worldCollisionMeshAPI ||
-			g_worldCollisionMeshAPI->version != XASH_WORLD_COLLISION_MESH_API_VERSION ||
-			!g_worldCollisionMeshAPI->GetMeshInfo ||
-			!g_worldCollisionMeshAPI->GetMeshData )
+		const bool hasMaterialAPI =
+			g_worldCollisionMeshMaterialAPI &&
+			g_worldCollisionMeshMaterialAPI->version == XASH_WORLD_COLLISION_MATERIAL_API_VERSION &&
+			g_worldCollisionMeshMaterialAPI->GetMeshInfo &&
+			g_worldCollisionMeshMaterialAPI->GetMeshData;
+		const bool hasLegacyAPI =
+			g_worldCollisionMeshAPI &&
+			g_worldCollisionMeshAPI->version == XASH_WORLD_COLLISION_MESH_API_VERSION &&
+			g_worldCollisionMeshAPI->GetMeshInfo &&
+			g_worldCollisionMeshAPI->GetMeshData;
+		if( !g_jphysWorld.initialized || ( !hasMaterialAPI && !hasLegacyAPI ) )
 		{
-			ALERT( at_console, "[Jolt physics] Native Xash BSP collision mesh API is unavailable.\n" );
+			ALERT( at_console, "[Jolt physics] Native Xash BSP collision mesh API is unavailable.\\n" );
 			return false;
 		}
 
 		uint32_t vertexCount = 0;
 		uint32_t indexCount = 0;
-		if( !g_worldCollisionMeshAPI->GetMeshInfo( &vertexCount, &indexCount ) ||
-			vertexCount < 3 || indexCount < 3 || ( indexCount % 3 ) != 0 )
+		uint32_t triangleCount = 0;
+		const bool meshInfoOK = hasMaterialAPI
+			? g_worldCollisionMeshMaterialAPI->GetMeshInfo(
+				&vertexCount, &indexCount, &triangleCount )
+			: g_worldCollisionMeshAPI->GetMeshInfo( &vertexCount, &indexCount );
+		if( !meshInfoOK || vertexCount < 3 || indexCount < 3 ||
+			( indexCount % 3 ) != 0 ||
+			( hasMaterialAPI && triangleCount != indexCount / 3u ) )
 		{
-			ALERT( at_console, "[Jolt physics] Xash did not provide a valid solid BSP mesh.\n" );
+			ALERT( at_console, "[Jolt physics] Xash did not provide a valid solid BSP mesh.\\n" );
 			return false;
 		}
 
@@ -2867,7 +2879,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physics] BSP collision mesh is too large (%u vertices, %u indices).\n",
+				"[Jolt physics] BSP collision mesh is too large (%u vertices, %u indices).\\n",
 				vertexCount,
 				indexCount
 			);
@@ -2876,15 +2888,30 @@ namespace
 
 		std::vector<float> sourceVertices( static_cast<size_t>( vertexCount ) * 3 );
 		std::vector<uint32_t> sourceIndices( indexCount );
-		if( !g_worldCollisionMeshAPI->GetMeshData(
-			sourceVertices.data(),
-			vertexCount,
-			sourceIndices.data(),
-			indexCount ) )
+		std::vector<char> sourceTextureNames;
+		bool meshDataOK = false;
+		if( hasMaterialAPI )
 		{
-			ALERT( at_console, "[Jolt physics] Failed to read native Xash BSP collision mesh.\n" );
+			sourceTextureNames.resize(
+				static_cast<size_t>( triangleCount ) * XASH_COLLISION_TEXTURE_NAME_LENGTH, 0 );
+			meshDataOK = g_worldCollisionMeshMaterialAPI->GetMeshData(
+				sourceVertices.data(), vertexCount,
+				sourceIndices.data(), indexCount,
+				sourceTextureNames.data(), triangleCount );
+		}
+		else
+		{
+			meshDataOK = g_worldCollisionMeshAPI->GetMeshData(
+				sourceVertices.data(), vertexCount,
+				sourceIndices.data(), indexCount );
+		}
+		if( !meshDataOK )
+		{
+			ALERT( at_console, "[Jolt physics] Failed to read native Xash BSP collision mesh.\\n" );
 			return false;
 		}
+
+		JPhys_EnsureSurfaceMaterials();
 
 		VertexList vertices;
 		IndexedTriangleList triangles;
@@ -2898,7 +2925,7 @@ namespace
 			const float z = sourceVertices[i * 3 + 2];
 			if( !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) )
 			{
-				ALERT( at_console, "[Jolt physics] BSP collision mesh contains a non-finite vertex.\n" );
+				ALERT( at_console, "[Jolt physics] BSP collision mesh contains a non-finite vertex.\\n" );
 				return false;
 			}
 			vertices.emplace_back( x, y, z );
@@ -2911,16 +2938,24 @@ namespace
 			const uint32_t i2 = sourceIndices[i + 2];
 			if( i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount )
 			{
-				ALERT( at_console, "[Jolt physics] BSP collision mesh contains an invalid triangle index.\n" );
+				ALERT( at_console, "[Jolt physics] BSP collision mesh contains an invalid triangle index.\\n" );
 				return false;
 			}
-			triangles.emplace_back( i0, i1, i2, 0 );
+
+			uint8_t materialIndex = 0;
+			if( hasMaterialAPI )
+			{
+				const char *textureName = sourceTextureNames.data() +
+					static_cast<size_t>( i / 3u ) * XASH_COLLISION_TEXTURE_NAME_LENGTH;
+				materialIndex = JPhys_GetSurfaceMaterialIndex( textureName );
+			}
+			triangles.emplace_back( i0, i1, i2, materialIndex );
 		}
 
-		// The mesh is static and concave, so Jolt can use its BVH directly.
-		// Shared BSP vertex indices preserve adjacency for internal-edge
-		// handling instead of treating every triangle as a disconnected face.
+		// Shared BSP vertex indices preserve adjacency for Jolt's internal
+		// edge handling. Per-triangle material indices retain the face texture.
 		MeshShapeSettings meshSettings( std::move( vertices ), std::move( triangles ) );
+		meshSettings.mMaterials = g_jphysSurfaceMaterialList;
 		meshSettings.mMaxTrianglesPerLeaf = 8;
 		meshSettings.mBuildQuality = MeshShapeSettings::EBuildQuality::FavorRuntimePerformance;
 
@@ -2929,7 +2964,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physics] Jolt could not build the native BSP mesh: %s\n",
+				"[Jolt physics] Jolt could not build the native BSP mesh: %s\\n",
 				"mesh shape creation failed"
 			);
 			return false;
@@ -2943,6 +2978,8 @@ namespace
 			EMotionType::Static,
 			WORLD_STATIC_OBJECT_LAYER
 		);
+		// This is only the fallback for surfaces that have no assigned
+		// material; actual BSP faces use their triangle material above.
 		bodySettings.mFriction = 0.9f;
 		bodySettings.mRestitution = 0.0f;
 
@@ -2953,7 +2990,7 @@ namespace
 		);
 		if( worldBody.IsInvalid() )
 		{
-			ALERT( at_console, "[Jolt physics] Jolt could not create the native BSP body.\n" );
+			ALERT( at_console, "[Jolt physics] Jolt could not create the native BSP body.\\n" );
 			return false;
 		}
 
@@ -2962,9 +2999,11 @@ namespace
 		g_worldCollisionReady = true;
 		ALERT(
 			at_console,
-			"[Jolt physics] Native BSP collision loaded: %u vertices, %u outward-wound triangles.\n",
+			"[Jolt physics] Native BSP collision loaded: %u vertices, %u triangles, %u surface materials (%s).\\n",
 			vertexCount,
-			indexCount / 3
+			indexCount / 3,
+			static_cast<unsigned int>( g_jphysSurfaceMaterialObjects.size() ),
+			hasMaterialAPI ? "per-face texture metadata" : "legacy uniform fallback"
 		);
 		return true;
 	}
