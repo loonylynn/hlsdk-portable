@@ -1918,7 +1918,6 @@ void UpdateClientData( const struct edict_s *ent, int sendweapons, struct client
 			}
 		}
 	}
-
 #endif
 }
 
