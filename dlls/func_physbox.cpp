@@ -1,7 +1,7 @@
 /*
  * First Jolt-backed func_physbox implementation.
  *
- * The physics-owned body is created by npc_physics.cpp. This entity supplies
+ * The physics-owned body is created by jphys_server.cpp. This entity supplies
  * map keys and selects a conservative GoldSrc BBOX for legacy traces.
  */
 
@@ -63,7 +63,7 @@ void CPhysBox::Use(
 		!pActivator || !pActivator->IsPlayer() )
 		return;
 
-	if( !NPCPhysics_ToggleGrabDynamicProp( ENT( pev ), ENT( pActivator->pev ) ) )
+	if( !JPhys_ToggleGrabDynamicProp( ENT( pev ), ENT( pActivator->pev ) ) )
 		EMIT_SOUND( ENT( pev ), CHAN_ITEM, "common/wpn_denyselect.wav", 0.4, ATTN_NORM );
 }
 
@@ -136,7 +136,7 @@ void CPhysBox::TraceAttack(
 		{
 			const Vector impactPosition = ptr->vecEndPos - vecDir;
 			const Vector impulse = vecDir * impulseScale;
-			NPCPhysics_ApplyImpulseToDynamicProp(
+			JPhys_ApplyImpulseToDynamicProp(
 				ENT( pev ),
 				&impactPosition[0],
 				&impulse[0] );
@@ -196,7 +196,7 @@ void CPhysBox::Spawn( void )
 		return;
 	}
 
-	if( NPCPhysics_CreateDynamicProp(
+	if( JPhys_CreateDynamicProp(
 		ENT( pev ),
 		m_flMass,
 		m_flDensity,
