@@ -1308,11 +1308,19 @@ static void HUD_UpdateViewModelHeat( const local_state_s *state )
 	if( !weapon || !weapon->UsesWeaponHeat() )
 		return;
 
-	if( state->weapondata[weaponId].m_iId == weaponId )
+	if( cl_lw && cl_lw->value )
 	{
+		if( state->weapondata[weaponId].m_iId == weaponId )
+			weapon->RestorePredictedWeaponHeat(
+				state->weapondata[weaponId].fuser2,
+				state->weapondata[weaponId].iuser4 );
+	}
+	else
+	{
+		// Server-authoritative mode carries heat in clientdata fuser2/fuser3.
 		weapon->RestorePredictedWeaponHeat(
-			state->weapondata[weaponId].fuser2,
-			state->weapondata[weaponId].iuser4 );
+			state->client.fuser2,
+			(int)state->client.fuser3 );
 	}
 
 	// Renderer contract: 0x4854 ("HT"), heat=fuser1, resume threshold=fuser2.
