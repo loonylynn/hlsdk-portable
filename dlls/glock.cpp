@@ -20,6 +20,7 @@
 #include "weapons.h"
 #include "nodes.h"
 #include "player.h"
+#include "../common/event_args.h"
 
 #define PISTOL_FASTEST_REFIRE_TIME		0.1f
 #define PISTOL_FASTEST_DRY_REFIRE_TIME	0.2f
