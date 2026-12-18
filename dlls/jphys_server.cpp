@@ -591,17 +591,6 @@ namespace
 		}
 	};
 
-	struct NPCPhysicsTraceHullShape
-	{
-		Vec3 halfExtents;
-		Ref<Shape> shape;
-
-		NPCPhysicsTraceHullShape()
-			: halfExtents( 0.0f, 0.0f, 0.0f )
-		{
-		}
-	};
-
 	struct NPCPhysicsRagdoll
 	{
 		edict_t *entity;
@@ -1767,7 +1756,6 @@ namespace
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
 	static std::vector<NPCPhysicsPlayerGrab> g_playerGrabs;
 	static std::vector<NPCPhysicsPlayerGrabInputBlock> g_playerGrabInputBlocks;
-	static std::vector<NPCPhysicsTraceHullShape> g_traceHullShapes;
 	static bool g_brushCollisionUnavailableLogged = false;
 	static bool g_brushCollisionStatusLogged = false;
 	static BodyID g_worldCollisionBodyID;
@@ -3451,53 +3439,6 @@ namespace
 		{
 		}
 	};
-
-	static Ref<Shape> JPhys_GetTraceHullShape( const Vec3 &requestedHalfExtents )
-	{
-		const Vec3 halfExtents(
-			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetX(), 2048.0f ) ),
-			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetY(), 2048.0f ) ),
-			(std::max)( 0.02f, (std::min)( requestedHalfExtents.GetZ(), 2048.0f ) )
-		);
-		if( !std::isfinite( halfExtents.GetX() ) ||
-			!std::isfinite( halfExtents.GetY() ) ||
-			!std::isfinite( halfExtents.GetZ() ) )
-			return Ref<Shape>();
-
-		for( size_t i = 0; i < g_traceHullShapes.size(); ++i )
-		{
-			const NPCPhysicsTraceHullShape &cached = g_traceHullShapes[i];
-			if( fabsf( cached.halfExtents.GetX() - halfExtents.GetX() ) < 0.001f &&
-				fabsf( cached.halfExtents.GetY() - halfExtents.GetY() ) < 0.001f &&
-				fabsf( cached.halfExtents.GetZ() - halfExtents.GetZ() ) < 0.001f )
-				return cached.shape;
-		}
-
-		BoxShapeSettings settings( halfExtents, 0.01f );
-		Shape::ShapeResult shapeResult = settings.Create();
-		if( !shapeResult.IsValid() || !shapeResult.Get() )
-			return Ref<Shape>();
-
-		NPCPhysicsTraceHullShape cached;
-		cached.halfExtents = halfExtents;
-		cached.shape = shapeResult.Get();
-		g_traceHullShapes.push_back( cached );
-		return cached.shape;
-	}
-
-	static Vec3 JPhys_TraceContactNormal( const Vec3 &penetrationAxis, const Vec3 &displacement )
-	{
-		Vec3 normal = -penetrationAxis;
-		const float normalLength = normal.Length();
-		if( std::isfinite( normalLength ) && normalLength > 0.0001f )
-			return normal / normalLength;
-
-		const float movementLength = displacement.Length();
-		if( std::isfinite( movementLength ) && movementLength > 0.0001f )
-			return ( -displacement ) / movementLength;
-
-		return Vec3( 0.0f, 0.0f, 1.0f );
-	}
 
 	static bool JPhys_TraceDynamicProp(
 		const NPCPhysicsDynamicProp &prop,
@@ -9963,7 +9904,7 @@ int JPhys_CreateDynamicProp(
 	{
 		ALERT(
 			at_console,
-			"[Jolt physbox] Refusing entity %d: shared PMove trace data is unavailable for model *%d.\\n",
+			"[Jolt physbox] Refusing entity %d: shared PMove trace data is unavailable for model *%d.\n",
 			ENTINDEX( ent ), static_cast<int>( bspModelIndex )
 		);
 		return FALSE;
