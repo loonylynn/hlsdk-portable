@@ -18,9 +18,10 @@ The controls below are registered by the server game DLL. They apply to the Jolt
 
 | Variable | Default | Description |
 |---|---:|---|
-| `sv_jphys_push_scale` | `1.0` | Source-style global multiplier on the player-controller push-speed limit. Clamped to 0–4; `0` disables the additional physics push response without changing ordinary player movement. |
+| `sv_jphys_push_scale` | `1.0` | Source `phys_pushscale` analogue: multiplies damage/weapon impulse applied to Jolt-owned `func_physbox` props. Clamped to 0–4; `0` suppresses those impulses. It does not change player-controller push limits. |
+| `sv_jphys_impact_force_scale` | `1.0` | Source `phys_impactforcescale` analogue: global multiplier on ragdoll weapon, trace, and blast impulses. Clamped to 0–4 and multiplied by the weapon-specific or blast-specific scale. |
 | `sv_jphys_player_push_mass` | `350` | Maximum dynamic-body mass eligible for the player-controller push response. |
-| `sv_jphys_player_push_speed` | `50` | Base speed threshold/limit used by the player-controller push response, before `sv_jphys_push_scale`. |
+| `sv_jphys_player_push_speed` | `50` | Base speed threshold/limit used by the player-controller push response. |
 | `sv_jphys_player_throw_force` | `1000` | Force applied when a player throws a held prop. |
 | `sv_jphys_ragdoll_mass` | `0` | Optional total ragdoll mass override; `0` keeps the mass from the ragdoll definition. |
 | `sv_jphys_bullet_scale` | `1.0` | Bullet impulse multiplier for ragdolls. |
