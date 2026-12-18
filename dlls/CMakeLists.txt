@@ -150,7 +150,7 @@ set (SVDLL_SOURCES
 	world.cpp
 	xen.cpp
 	zombie.cpp
-	npc_physics.cpp
+	jphys_server.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
 	../game_shared/voice_gamemgr.cpp
