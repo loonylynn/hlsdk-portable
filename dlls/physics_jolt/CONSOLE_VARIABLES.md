@@ -77,6 +77,14 @@ sv_jphys_timescale 1
 sv_jphys_sleep 1
 ```
 
+
+## Source controls intentionally not mirrored
+
+The Jolt controls use a separate `sv_jphys_*` namespace. Some Source VPhysics variables are not exposed because this integration does not yet have the same underlying feature to control:
+
+- Source's `phys_impactforcescale` and `phys_upimpactforcescale` are used by its character shadow-collision damage path, including vehicle/passenger impact handling. The current Jolt adapter does not implement that equivalent VPhysics shadow-collision damage callback, so these names are not presented as direct equivalents. `sv_jphys_ragdoll_impact_scale` is a separate control for the external impulses listed above.
+- Source's visual contact/constraint draw tools require a physics debug-overlay renderer. The current server-side Jolt module only exposes console diagnostics and counters, so `sv_jphys_debug_contacts` is textual telemetry, not a visual overlay.
+
 ## Renamed legacy controls
 
 The old `sv_npc_vphysics_*` names were removed from the implementation and replaced as follows. Existing local configs using the old names need to be updated; there are no deprecated aliases registered.
