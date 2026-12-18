@@ -719,7 +719,7 @@ void ServerDeactivate( void )
 
 	// Release per-map Jolt bodies while retaining the initialized solver so
 	// subsequent maps do not re-register the process-wide Jolt allocator.
-	NPCPhysics_ResetMap();
+	JPhys_ResetMap();
 }
 
 void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
