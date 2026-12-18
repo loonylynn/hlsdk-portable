@@ -44,8 +44,9 @@ namespace XASHJPhysTrace
 	struct Model
 	{
 		uint32_t modelIndex;
+		Vec3 bakedCenterOfMass;
 		std::vector<Piece> pieces;
-		Model() : modelIndex( 0 ) {}
+		Model() : modelIndex( 0 ), bakedCenterOfMass() {}
 	};
 
 	struct Result
@@ -191,6 +192,14 @@ namespace XASHJPhysTrace
 
 		Model candidate;
 		candidate.modelIndex = modelIndex;
+		candidate.bakedCenterOfMass = Vec3(
+			XASH_Jphys_ReadF32LE( modelHeader + 44 ),
+			XASH_Jphys_ReadF32LE( modelHeader + 48 ),
+			XASH_Jphys_ReadF32LE( modelHeader + 52 ) );
+		if( !std::isfinite( candidate.bakedCenterOfMass.x ) ||
+			!std::isfinite( candidate.bakedCenterOfMass.y ) ||
+			!std::isfinite( candidate.bakedCenterOfMass.z ) )
+			return false;
 		candidate.pieces.reserve( pieceCount );
 		size_t cursor = dataOffset;
 		for( uint32_t pieceIndex = 0; pieceIndex < pieceCount; ++pieceIndex )
