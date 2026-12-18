@@ -1779,7 +1779,7 @@ namespace
 	static cvar_t g_svJPhysPlayerPushMass = { "sv_jphys_player_push_mass", "350", FCVAR_SERVER };
 	static cvar_t g_svJPhysPlayerPushSpeed = { "sv_jphys_player_push_speed", "50", FCVAR_SERVER };
 	static cvar_t g_svJPhysPushScale = { "sv_jphys_push_scale", "1.0", FCVAR_SERVER };
-	static cvar_t g_svJPhysImpactForceScale = { "sv_jphys_impact_force_scale", "1.0", FCVAR_SERVER };
+	static cvar_t g_svJPhysRagdollImpactScale = { "sv_jphys_ragdoll_impact_scale", "1.0", FCVAR_SERVER };
 	static cvar_t g_svJPhysPlayerThrowForce = { "sv_jphys_player_throw_force", "1000", FCVAR_SERVER | FCVAR_ARCHIVE };
 	static cvar_t g_svJPhysRagdollSleepAfterTime = { "sv_jphys_ragdoll_sleep_after_time", "5.0", FCVAR_SERVER };
 	static cvar_t g_svJPhysMaxRagdolls = { "sv_jphys_max_ragdolls", "8", FCVAR_SERVER | FCVAR_ARCHIVE };
@@ -1809,9 +1809,9 @@ namespace
 		return g_engfuncs.pfnCVarGetFloat( name );
 	}
 
-	static float JPhys_GetImpactForceScale()
+	static float JPhys_GetRagdollImpactScale()
 	{
-		float scale = JPhys_GetCvar( "sv_jphys_impact_force_scale", 1.0f );
+		float scale = JPhys_GetCvar( "sv_jphys_ragdoll_impact_scale", 1.0f );
 		if( !std::isfinite( scale ) )
 			scale = 1.0f;
 		return (std::max)( 0.0f, (std::min)( scale, 4.0f ) );
@@ -8975,7 +8975,7 @@ int NPCPhysics_ApplyBlastImpulse(
 	const float baseImpulse = (std::min)( blastDamage * 300.0f, 30000.0f );
 	const float randomScale = RANDOM_FLOAT( 0.85f, 1.15f );
 	const float safeBlastScale = (std::min)( blastScale, 4.0f );
-	const float impactForceScale = JPhys_GetImpactForceScale();
+	const float impactForceScale = JPhys_GetRagdollImpactScale();
 	const float scaledImpulse =
 		baseImpulse * randomScale * safeBlastScale * impactForceScale;
 	if( !std::isfinite( scaledImpulse ) || scaledImpulse <= 0.0f )
@@ -9207,7 +9207,7 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 		const float baseImpactMagnitude =
 			(std::min)( impulseMagnitude, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 		const float scaledImpactMagnitude =
-			baseImpactMagnitude * JPhys_GetImpactForceScale();
+			baseImpactMagnitude * JPhys_GetRagdollImpactScale();
 		JPH::Vec3 impulse =
 			( rayDirection / rayLength ) * scaledImpactMagnitude;
 		impulse = JPhys_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
@@ -9407,7 +9407,7 @@ int NPCPhysics_ApplyImpactImpulseToRagdoll(
 	const float baseImpactMagnitude =
 		(std::min)( impulseMagnitude, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	Vec3 impulse = impulseDirection *
-		( baseImpactMagnitude * JPhys_GetImpactForceScale() );
+		( baseImpactMagnitude * JPhys_GetRagdollImpactScale() );
 	impulse = JPhys_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	if( impulse.Length() <= 1.0e-3f )
 		return FALSE;
@@ -10140,7 +10140,7 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 	CVAR_REGISTER( &g_svJPhysPlayerPushMass );
 	CVAR_REGISTER( &g_svJPhysPlayerPushSpeed );
 	CVAR_REGISTER( &g_svJPhysPushScale );
-	CVAR_REGISTER( &g_svJPhysImpactForceScale );
+	CVAR_REGISTER( &g_svJPhysRagdollImpactScale );
 	CVAR_REGISTER( &g_svJPhysPlayerThrowForce );
 	CVAR_REGISTER( &g_svJPhysRagdollSleepAfterTime );
 	CVAR_REGISTER( &g_svJPhysMaxRagdolls );
