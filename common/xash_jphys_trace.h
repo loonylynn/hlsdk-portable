@@ -528,7 +528,7 @@ namespace XASHJPhysTrace
 				// A zero-depth contact blocks movement into the surface, but
 				// should not snag a parallel or separating sweep at fraction 0.
 				if( Dot( contactNormal, movement ) >= -0.001f )
-					tangentTouchNormal += contactNormal;
+					tangentTouchNormal = tangentTouchNormal + contactNormal;
 				continue;
 			}
 
