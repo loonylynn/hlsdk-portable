@@ -42,6 +42,7 @@
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/PhysicsMaterial.h>
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -61,6 +62,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <cstdio>
 #include <cfloat>
@@ -136,6 +138,38 @@ namespace
 		RAGDOLL_DEFINITION_MAX_BODIES * ( RAGDOLL_DEFINITION_MAX_BODIES - 1 ) / 2;
 	static constexpr int RAGDOLL_DEFINITION_MAX_HULL_POINTS = 32;
 	static constexpr int RAGDOLL_DEFINITION_MAX_FILE_BYTES = 1024 * 1024;
+	static constexpr uint32_t JPHYS_MAX_SURFACE_MATERIALS = 32;
+
+	class NPCPhysicsSurfaceMaterial final : public PhysicsMaterial
+	{
+	public:
+		std::string name;
+		float friction;
+		float elasticity;
+
+		NPCPhysicsSurfaceMaterial(
+			const std::string &materialName,
+			float materialFriction,
+			float materialElasticity )
+			: name( materialName ),
+			  friction( materialFriction ),
+			  elasticity( materialElasticity )
+		{
+		}
+
+		const char *GetDebugName() const override { return name.c_str(); }
+	};
+
+	struct NPCPhysicsSurfaceMaterialRule
+	{
+		std::string prefix;
+		uint8_t materialIndex;
+	};
+
+	static PhysicsMaterialList g_jphysSurfaceMaterialList;
+	static std::vector<Ref<NPCPhysicsSurfaceMaterial> > g_jphysSurfaceMaterialObjects;
+	static std::vector<NPCPhysicsSurfaceMaterialRule> g_jphysSurfaceMaterialRules;
+	static bool g_jphysSurfaceMaterialsLoaded = false;
 
 	// Sampled on the main thread before each Jolt frame; declared before the
 	// contact listener that reads it during Jolt callbacks.
@@ -881,6 +915,238 @@ namespace
 		{
 		}
 	};
+
+	static std::string JPhys_Uppercase( const std::string &value )
+	{
+		std::string result = value;
+		for( size_t i = 0; i < result.size(); ++i )
+			result[i] = static_cast<char>(
+				std::toupper( static_cast<unsigned char>( result[i] ) ) );
+		return result;
+	}
+
+	static void JPhys_AddSurfaceMaterialRule(
+		const std::string &texturePrefix,
+		const std::string &materialName,
+		float friction,
+		float elasticity )
+	{
+		if( !std::isfinite( friction ) || !std::isfinite( elasticity ) )
+			return;
+		friction = (std::max)( 0.0f, (std::min)( friction, 1.0f ) );
+		elasticity = (std::max)( 0.0f, (std::min)( elasticity, 1.0f ) );
+
+		const std::string prefix = texturePrefix == "*"
+			? std::string() : JPhys_Uppercase( texturePrefix );
+		if( prefix.size() >= XASH_COLLISION_TEXTURE_NAME_LENGTH )
+			return;
+
+		for( size_t i = 0; i < g_jphysSurfaceMaterialRules.size(); ++i )
+		{
+			if( g_jphysSurfaceMaterialRules[i].prefix != prefix )
+				continue;
+			NPCPhysicsSurfaceMaterial *material =
+				g_jphysSurfaceMaterialObjects[g_jphysSurfaceMaterialRules[i].materialIndex].GetPtr();
+			material->name = materialName;
+			material->friction = friction;
+			material->elasticity = elasticity;
+			return;
+		}
+
+		if( g_jphysSurfaceMaterialObjects.size() >= JPHYS_MAX_SURFACE_MATERIALS )
+		{
+			ALERT(
+				at_console,
+				"[Jolt physics] Surface material limit (%u) reached; ignoring texture prefix '%s'.\n",
+				JPHYS_MAX_SURFACE_MATERIALS, texturePrefix.c_str() );
+			return;
+		}
+
+		const uint8_t materialIndex =
+			static_cast<uint8_t>( g_jphysSurfaceMaterialObjects.size() );
+		Ref<NPCPhysicsSurfaceMaterial> material =
+			new NPCPhysicsSurfaceMaterial( materialName, friction, elasticity );
+		g_jphysSurfaceMaterialObjects.push_back( material );
+		g_jphysSurfaceMaterialList.push_back(
+			RefConst<PhysicsMaterial>(
+				static_cast<const PhysicsMaterial *>( material.GetPtr() ) ) );
+
+		NPCPhysicsSurfaceMaterialRule rule;
+		rule.prefix = prefix;
+		rule.materialIndex = materialIndex;
+		g_jphysSurfaceMaterialRules.push_back( rule );
+	}
+
+	static void JPhys_EnsureSurfaceMaterials()
+	{
+		if( g_jphysSurfaceMaterialsLoaded )
+			return;
+		g_jphysSurfaceMaterialsLoaded = true;
+
+		// GoldSrc BSPs retain the legacy texture first-character categories.
+		// These are conservative fallback coefficients, not a claim that
+		// HL1 contains Source's external surfacedata database. Mod authors
+		// can override or extend them through scripts/jphys_surfaceprops.txt.
+		JPhys_AddSurfaceMaterialRule( "*", "default", 0.90f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "C", "concrete", 0.90f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "M", "metal", 0.65f, 0.05f );
+		JPhys_AddSurfaceMaterialRule( "D", "dirt", 0.75f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "V", "vent", 0.60f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "G", "grate", 0.60f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "T", "tile", 0.80f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "S", "slosh", 0.35f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "W", "wood", 0.75f, 0.02f );
+		JPhys_AddSurfaceMaterialRule( "P", "computer", 0.65f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "Y", "glass", 0.45f, 0.02f );
+		JPhys_AddSurfaceMaterialRule( "F", "flesh", 0.45f, 0.00f );
+		JPhys_AddSurfaceMaterialRule( "N", "snow", 0.35f, 0.00f );
+
+		if( !g_engfuncs.pfnLoadFileForMe || !g_engfuncs.pfnFreeFile )
+		{
+			ALERT( at_console,
+				"[Jolt physics] Surface properties use built-in GoldSrc fallback values; VFS loading is unavailable.\n" );
+			return;
+		}
+
+		int fileLength = 0;
+		byte *fileBytes = LOAD_FILE_FOR_ME(
+			const_cast<char *>( "scripts/jphys_surfaceprops.txt" ), &fileLength );
+		if( !fileBytes )
+		{
+			ALERT( at_console,
+				"[Jolt physics] Surface properties: using built-in GoldSrc texture categories (no scripts/jphys_surfaceprops.txt found).\n" );
+			return;
+		}
+
+		if( fileLength <= 0 || fileLength > 65536 )
+		{
+			FREE_FILE( fileBytes );
+			ALERT( at_console,
+				"[Jolt physics] Surface properties file is empty or exceeds 64 KiB; using built-in values.\n" );
+			return;
+		}
+
+		std::istringstream input( std::string(
+			reinterpret_cast<const char *>( fileBytes ),
+			static_cast<size_t>( fileLength ) ) );
+		FREE_FILE( fileBytes );
+
+		std::string line;
+		int lineNumber = 0;
+		uint32_t loadedRules = 0;
+		while( std::getline( input, line ) )
+		{
+			++lineNumber;
+			const size_t comment = line.find( '#' );
+			if( comment != std::string::npos )
+				line.resize( comment );
+			std::istringstream fields( line );
+			std::string prefix;
+			std::string name;
+			float friction = 0.0f;
+			float elasticity = 0.0f;
+			if( !( fields >> prefix >> friction >> elasticity ) )
+				continue;
+			if( !( fields >> name ) )
+				name = prefix;
+
+			if( prefix.empty() || prefix.size() >= XASH_COLLISION_TEXTURE_NAME_LENGTH ||
+				!std::isfinite( friction ) || !std::isfinite( elasticity ) ||
+				friction < 0.0f || friction > 1.0f ||
+				elasticity < 0.0f || elasticity > 1.0f )
+			{
+				ALERT(
+					at_console,
+					"[Jolt physics] Ignoring invalid surface property at line %d.\n",
+					lineNumber );
+				continue;
+			}
+
+			JPhys_AddSurfaceMaterialRule( prefix, name, friction, elasticity );
+			++loadedRules;
+		}
+
+		ALERT(
+			at_console,
+			"[Jolt physics] Loaded surface properties: %u file rules, %u Jolt materials available.\n",
+			loadedRules,
+			static_cast<unsigned int>( g_jphysSurfaceMaterialObjects.size() ) );
+	}
+
+	static uint8_t JPhys_GetSurfaceMaterialIndex( const char *textureName )
+	{
+		JPhys_EnsureSurfaceMaterials();
+		const std::string texture = JPhys_Uppercase(
+			textureName ? textureName : "" );
+		size_t bestPrefixLength = 0;
+		uint8_t bestMaterialIndex = 0;
+		for( size_t i = 0; i < g_jphysSurfaceMaterialRules.size(); ++i )
+		{
+			const NPCPhysicsSurfaceMaterialRule &rule =
+				g_jphysSurfaceMaterialRules[i];
+			if( rule.prefix.size() > texture.size() ||
+				texture.compare( 0, rule.prefix.size(), rule.prefix ) != 0 )
+				continue;
+			if( rule.prefix.size() >= bestPrefixLength )
+			{
+				bestPrefixLength = rule.prefix.size();
+				bestMaterialIndex = rule.materialIndex;
+			}
+		}
+		return bestMaterialIndex;
+	}
+
+	static void JPhys_GetContactMaterialCoefficients(
+		const Body &body,
+		const SubShapeID &subShapeID,
+		float &friction,
+		float &elasticity )
+	{
+		friction = body.GetFriction();
+		elasticity = body.GetRestitution();
+		const Shape *shape = body.GetShape();
+		const PhysicsMaterial *material =
+			shape ? shape->GetMaterial( subShapeID ) : NULL;
+		if( !material )
+			return;
+
+		// The server target disables RTTI. Identify our materials by pointer
+		// membership in the immutable Jolt material table before casting.
+		for( size_t i = 0; i < g_jphysSurfaceMaterialObjects.size(); ++i )
+		{
+			const NPCPhysicsSurfaceMaterial *candidate =
+				g_jphysSurfaceMaterialObjects[i].GetPtr();
+			if( candidate != material )
+				continue;
+			friction = candidate->friction;
+			elasticity = candidate->elasticity;
+			return;
+		}
+	}
+
+	static void JPhys_ApplySourceMaterialCombination(
+		const Body &body1,
+		const Body &body2,
+		const ContactManifold &manifold,
+		ContactSettings &settings )
+	{
+		float friction1 = 0.0f, elasticity1 = 0.0f;
+		float friction2 = 0.0f, elasticity2 = 0.0f;
+		JPhys_GetContactMaterialCoefficients(
+			body1, manifold.mSubShapeID1, friction1, elasticity1 );
+		JPhys_GetContactMaterialCoefficients(
+			body2, manifold.mSubShapeID2, friction2, elasticity2 );
+
+		friction1 = (std::max)( 0.0f, (std::min)( friction1, 1.0f ) );
+		friction2 = (std::max)( 0.0f, (std::min)( friction2, 1.0f ) );
+		elasticity1 = (std::max)( 0.0f, (std::min)( elasticity1, 1.0f ) );
+		elasticity2 = (std::max)( 0.0f, (std::min)( elasticity2, 1.0f ) );
+
+		// IVP_Material_Manager multiplies the two surface coefficients.
+		// Override Jolt's geometric-mean friction and max restitution rules.
+		settings.mCombinedFriction = friction1 * friction2;
+		settings.mCombinedRestitution = elasticity1 * elasticity2;
+	}
 
 	class NPCPhysicsContactListener final : public ContactListener
 	{
@@ -1756,6 +2022,8 @@ namespace
 	static xash_jphys_module_api_t *g_jphysModule = NULL;
 	static xash_world_collision_mesh_api_s *g_worldCollisionMeshAPI = NULL;
 	static xash_brush_collision_mesh_api_s *g_brushCollisionMeshAPI = NULL;
+	static xash_world_collision_mesh_material_api_s *g_worldCollisionMeshMaterialAPI = NULL;
+	static xash_brush_collision_mesh_material_api_s *g_brushCollisionMeshMaterialAPI = NULL;
 	static std::vector<unsigned char> g_jphysSidecarData;
 	static bool g_jphysSidecarLoadAttempted = false;
 	static std::vector<NPCPhysicsBrushModelShape> g_brushModelShapes;
