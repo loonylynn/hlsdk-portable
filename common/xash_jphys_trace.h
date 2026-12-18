@@ -512,13 +512,26 @@ namespace XASHJPhysTrace
 		PieceInterval support;
 		float deepestDepth = 0.0f;
 		float supportDepth = 0.0f;
+		Vec3 tangentTouchNormal = Vec3::sZero();
 		for( size_t i = 0; i < model.pieces.size(); ++i )
 		{
 			PieceInterval interval;
 			if( !TracePiece( model.pieces[i], quaternion, origin,
 				originalCenter, halfExtents, movement, interval ) ||
-				!interval.startInside || interval.startDepth <= 0.001f )
+				!interval.startInside )
 				continue;
+
+			if( interval.startDepth <= 0.001f )
+			{
+				const Vec3 contactNormal(
+					interval.normal[0], interval.normal[1], interval.normal[2] );
+				// A zero-depth contact blocks movement into the surface, but
+				// should not snag a parallel or separating sweep at fraction 0.
+				if( Dot( contactNormal, movement ) >= -0.001f )
+					tangentTouchNormal += contactNormal;
+				continue;
+			}
+
 			if( !haveDeepest || interval.startDepth > deepestDepth )
 			{
 				deepest = interval;
@@ -588,6 +601,10 @@ namespace XASHJPhysTrace
 				Vec3( deepest.normal[0], deepest.normal[1], deepest.normal[2] ) *
 				( deepestDepth + 0.02f );
 		}
+
+		const Vec3 touchNormal = Normalize( tangentTouchNormal );
+		if( LengthSq( touchNormal ) > 0.5f )
+			castCenter = castCenter + touchNormal * 0.02f;
 
 		PieceInterval intervals[XASH_JPHYS_MAX_PIECES_PER_MODEL];
 		size_t intervalCount = 0;
