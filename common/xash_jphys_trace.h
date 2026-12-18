@@ -96,11 +96,13 @@ namespace XASHJPhysTrace
 		float startNormal[3];
 		float startPlaneDistance;
 		float startDepth;
+		float startAlignment;
 
 		SATState()
 			: enter( -FLT_MAX ), leave( FLT_MAX ), startInside( true ),
 			  endInside( true ), valid( true ), enterPlaneDistance( 0.0f ),
-			  startPlaneDistance( 0.0f ), startDepth( FLT_MAX )
+			  startPlaneDistance( 0.0f ), startDepth( FLT_MAX ),
+			  startAlignment( -FLT_MAX )
 		{
 			for( int axis = 0; axis < 3; ++axis )
 			{
@@ -325,23 +327,27 @@ namespace XASHJPhysTrace
 			const float overlapLow = startProjection - lower;
 			const float overlapHigh = upper - startProjection;
 			const float depth = (std::min)( overlapLow, overlapHigh );
-			if( depth < state.startDepth )
+			const bool chooseNegative =
+				overlapLow < overlapHigh ||
+				( std::fabs( overlapLow - overlapHigh ) <= epsilon &&
+					movementProjection < 0.0f );
+			const Vec3 candidateNormal = chooseNegative
+				? axis * -1.0f : axis;
+			const float candidatePlaneDistance = chooseNegative
+				? -polyMin : polyMax;
+			const float alignment = Dot( candidateNormal, movement );
+			const bool shallower = depth < state.startDepth - epsilon;
+			const bool tiedAndBetterAligned =
+				std::fabs( depth - state.startDepth ) <= epsilon &&
+				alignment > state.startAlignment + 0.000001f;
+			if( shallower || tiedAndBetterAligned )
 			{
 				state.startDepth = depth;
-				if( startProjection < ( lower + upper ) * 0.5f )
-				{
-					state.startNormal[0] = -axis.x;
-					state.startNormal[1] = -axis.y;
-					state.startNormal[2] = -axis.z;
-					state.startPlaneDistance = -polyMin;
-				}
-				else
-				{
-					state.startNormal[0] = axis.x;
-					state.startNormal[1] = axis.y;
-					state.startNormal[2] = axis.z;
-					state.startPlaneDistance = polyMax;
-				}
+				state.startAlignment = alignment;
+				state.startNormal[0] = candidateNormal.x;
+				state.startNormal[1] = candidateNormal.y;
+				state.startNormal[2] = candidateNormal.z;
+				state.startPlaneDistance = candidatePlaneDistance;
 			}
 		}
 
