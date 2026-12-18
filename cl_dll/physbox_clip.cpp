@@ -9,6 +9,7 @@
 #include "cl_dll.h"
 #include "pm_defs.h"
 #include "../common/xash_jphys.h"
+#include "../common/xash_jphys_builder.h"
 
 #include <algorithm>
 #include <cmath>
@@ -203,6 +204,34 @@ namespace
 		return true;
 	}
 
+	static bool HUD_TryLoadJphysFile(
+		const char *path,
+		uint32_t bspLength,
+		uint32_t bspCRC )
+	{
+		int sidecarLength = 0;
+		byte *sidecarBytes = gEngfuncs.COM_LoadFile( path, 5, &sidecarLength );
+		if( !sidecarBytes )
+			return false;
+		if( sidecarLength < static_cast<int>( XASH_JPHYS_HEADER_SIZE ) ||
+			static_cast<uint32_t>( sidecarLength ) > XASH_JPHYS_MAX_FILE_BYTES )
+		{
+			gEngfuncs.COM_FreeFile( sidecarBytes );
+			return false;
+		}
+
+		std::vector<unsigned char> candidate(
+			sidecarBytes, sidecarBytes + static_cast<size_t>( sidecarLength ) );
+		gEngfuncs.COM_FreeFile( sidecarBytes );
+		if( !XASH_Jphys_Validate(
+			candidate.data(), candidate.size(), bspLength, bspCRC ) )
+			return false;
+
+		g_jphysSidecarData.swap( candidate );
+		g_jphysAvailable = true;
+		return true;
+	}
+
 	static bool HUD_LoadJphysSidecar()
 	{
 		std::string levelName;
@@ -223,8 +252,10 @@ namespace
 
 		char bspPath[96];
 		char sidecarPath[96];
+		char cachePath[112];
 		snprintf( bspPath, sizeof( bspPath ), "maps/%s.bsp", levelName.c_str() );
 		snprintf( sidecarPath, sizeof( sidecarPath ), "maps/%s.jphys", levelName.c_str() );
+		snprintf( cachePath, sizeof( cachePath ), "cache/maps/%s.jphys", levelName.c_str() );
 
 		int bspLength = 0;
 		byte *bspBytes = gEngfuncs.COM_LoadFile( bspPath, 5, &bspLength );
@@ -235,34 +266,38 @@ namespace
 				gEngfuncs.COM_FreeFile( bspBytes );
 			return false;
 		}
+
+		const uint32_t bspByteSize = static_cast<uint32_t>( bspLength );
 		const uint32_t bspCRC = XASH_Jphys_CRC32(
 			bspBytes, static_cast<size_t>( bspLength ) );
-		gEngfuncs.COM_FreeFile( bspBytes );
 
-		int sidecarLength = 0;
-		byte *sidecarBytes = gEngfuncs.COM_LoadFile(
-			sidecarPath, 5, &sidecarLength );
-		if( !sidecarBytes ||
-			sidecarLength < static_cast<int>( XASH_JPHYS_HEADER_SIZE ) ||
-			static_cast<uint32_t>( sidecarLength ) > XASH_JPHYS_MAX_FILE_BYTES )
+		if( HUD_TryLoadJphysFile( sidecarPath, bspByteSize, bspCRC ) ||
+			HUD_TryLoadJphysFile( cachePath, bspByteSize, bspCRC ) )
 		{
-			if( sidecarBytes )
-				gEngfuncs.COM_FreeFile( sidecarBytes );
+			gEngfuncs.COM_FreeFile( bspBytes );
+			return true;
+		}
+
+		std::vector<unsigned char> generatedData;
+		std::string diagnostic;
+		const bool generated = XASH_Jphys_BuildFromBSP(
+			bspBytes, static_cast<size_t>( bspLength ), generatedData, diagnostic );
+		gEngfuncs.COM_FreeFile( bspBytes );
+		if( !generated ||
+			!XASH_Jphys_Validate(
+				generatedData.data(), generatedData.size(), bspByteSize, bspCRC ) )
+		{
+			if( gEngfuncs.Con_Printf )
+				gEngfuncs.Con_Printf(
+					"[Jolt physbox] Client BSP collision generation failed; using conservative prediction fallback.\n%s",
+					diagnostic.empty() ? "No builder diagnostic was returned.\n" : diagnostic.c_str()
+				);
 			return false;
 		}
 
-		g_jphysSidecarData.assign(
-			sidecarBytes, sidecarBytes + static_cast<size_t>( sidecarLength ) );
-		gEngfuncs.COM_FreeFile( sidecarBytes );
-		g_jphysAvailable = XASH_Jphys_Validate(
-			g_jphysSidecarData.data(),
-			g_jphysSidecarData.size(),
-			static_cast<uint32_t>( bspLength ),
-			bspCRC ) != 0;
-		if( !g_jphysAvailable )
-			g_jphysSidecarData.clear();
-
-		return g_jphysAvailable;
+		g_jphysSidecarData.swap( generatedData );
+		g_jphysAvailable = true;
+		return true;
 	}
 
 	static const HUDJPhysModel *HUD_GetJphysModel( int modelIndex )

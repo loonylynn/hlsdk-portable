@@ -17,6 +17,8 @@ public:
 
 	void KeyValue( KeyValueData *pkvd ) override;
 	void Spawn( void ) override;
+	int ObjectCaps( void ) override;
+	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value ) override;
 	void TraceAttack(
 		entvars_t *pevAttacker,
 		float flDamage,
@@ -45,6 +47,25 @@ private:
 };
 
 LINK_ENTITY_TO_CLASS( func_physbox, CPhysBox );
+
+int CPhysBox::ObjectCaps( void )
+{
+	return CBaseDelay::ObjectCaps() | FCAP_IMPULSE_USE;
+}
+
+void CPhysBox::Use(
+	CBaseEntity *pActivator,
+	CBaseEntity *,
+	USE_TYPE useType,
+	float value )
+{
+	if( useType == USE_OFF || value <= 0.0f ||
+		!pActivator || !pActivator->IsPlayer() )
+		return;
+
+	if( !NPCPhysics_ToggleGrabDynamicProp( ENT( pev ), ENT( pActivator->pev ) ) )
+		EMIT_SOUND( ENT( pev ), CHAN_ITEM, "common/wpn_denyselect.wav", 0.4, ATTN_NORM );
+}
 
 CPhysBox::CPhysBox()
 	: m_flMass( 0.0f ),

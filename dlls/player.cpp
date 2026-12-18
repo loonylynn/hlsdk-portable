@@ -37,6 +37,7 @@
 #include "game.h"
 #include "pm_shared.h"
 #include "hltv.h"
+#include "xash_physint.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1891,6 +1892,32 @@ static CBaseEntity *FindUseableTarget( CBasePlayer *pPlayer, float searchRadius,
 	const float flMinFacingDot = bInstructorApproach ?
 		PLAYER_INSTRUCTOR_HINT_APPROACH_DOT : PLAYER_USE_TARGET_DOT;
 
+	// Physics props are meant to be picked up by aiming at their visible
+	// collision surface. Try that exact crosshair ray before the radial search;
+	// SOLID_CUSTOM is traced by Xash through the physbox server-trace callback.
+	if( !bInstructorApproach )
+	{
+		TraceResult directTrace;
+		const Vector vecForward(
+			gpGlobals->v_forward[0],
+			gpGlobals->v_forward[1],
+			gpGlobals->v_forward[2] );
+		UTIL_TraceLine(
+			vecEye,
+			vecEye + vecForward * searchRadius,
+			dont_ignore_monsters,
+			pPlayer->edict(),
+			&directTrace );
+		if( directTrace.pHit && directTrace.pHit != pPlayer->edict() )
+		{
+			CBaseEntity *pDirectTarget = CBaseEntity::Instance( directTrace.pHit );
+			if( pDirectTarget &&
+				FClassnameIs( pDirectTarget->pev, "func_physbox" ) &&
+				( pDirectTarget->ObjectCaps() & FCAP_IMPULSE_USE ) )
+				return pDirectTarget;
+		}
+	}
+
 	CBaseEntity *pObject = NULL;
 	CBaseEntity *pClosest = NULL;
 	Vector vecClosestOrigin = g_vecZero;
@@ -1921,10 +1948,16 @@ static CBaseEntity *FindUseableTarget( CBasePlayer *pPlayer, float searchRadius,
 		const float flDistance = vecToTarget.Length();
 		const float flFacingDot = flDistance > 0.001f ?
 			flForwardDistance / flDistance : 1.0f;
+		const float flObjectFacingDot =
+			!bInstructorApproach &&
+			FClassnameIs( pObject->pev, "func_physbox" )
+				? 0.5f : flMinFacingDot;
 
-		// Source's radial FindUseEntity() pass rejects objects outside its
-		// forward cone. Keep approach guidance wider for off-axis arrows.
-		if( flForwardDistance <= 0.0f || flFacingDot < flMinFacingDot )
+		// Ordinary interactables retain the Source-compatible cone. A Jolt
+		// physbox gets a wider radial fallback because its usable surface can
+		// sit substantially below its BSP model origin; the direct crosshair
+		// trace above remains the preferred path.
+		if( flForwardDistance <= 0.0f || flFacingDot < flObjectFacingDot )
 			continue;
 
 		// Match Source's CalcDistanceToLine scoring: prefer the object closest
@@ -1964,6 +1997,11 @@ void CBasePlayer::PlayerUse( void )
 
 	// Was use pressed or released?
 	if( !( ( pev->button | m_afButtonPressed | m_afButtonReleased) & IN_USE ) )
+		return;
+
+	// A held Jolt prop is released by the next E press, even if the player
+	// is no longer aiming at it. This runs before ordinary train/entity use.
+	if( ( m_afButtonPressed & IN_USE ) && NPCPhysics_HandlePlayerUse( ENT( pev ) ) )
 		return;
 
 	// Hit Use on a train?
@@ -5451,6 +5489,13 @@ void CBasePlayer::ItemPostFrame()
 	// check if the player is using a tank
 	if( m_pTank != 0 )
 		return;
+
+#ifndef CLIENT_DLL
+	// A held Jolt prop owns mouse input: M1 throws, M2/E drops. Do this
+	// before weapon cooldown checks so carry controls remain responsive.
+	if( NPCPhysics_HandlePlayerGrabInput( ENT( pev ), m_afButtonPressed, pev->button ) )
+		return;
+#endif
 
 #if CLIENT_WEAPONS
 	if( m_flNextAttack > 0 )

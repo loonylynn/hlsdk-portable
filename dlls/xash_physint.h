@@ -20,6 +20,13 @@ typedef void (*xash_physics_callback_fn)( void );
 struct xash_trace_s;
 struct physent_s;
 struct pmtrace_s;
+struct playermove_s;
+
+typedef void (*xash_sv_update_player_base_velocity_fn)( edict_t *ent );
+typedef void (*xash_pm_player_touch_fn)(
+	struct playermove_s *pmove,
+	edict_t *client
+);
 
 typedef void (*xash_sv_clip_move_entity_fn)(
 	edict_t *ent,
@@ -45,7 +52,7 @@ struct xash_physics_interface_s
 	xash_sv_create_entity_fn SV_CreateEntity;
 	xash_sv_physics_entity_fn SV_PhysicsEntity;
 	xash_physics_callback_fn SV_LoadEntities;
-	xash_physics_callback_fn SV_UpdatePlayerBaseVelocity;
+	xash_sv_update_player_base_velocity_fn SV_UpdatePlayerBaseVelocity;
 	xash_physics_callback_fn SV_AllowSaveGame;
 	xash_physics_callback_fn SV_TriggerTouch;
 	xash_physics_callback_fn SV_CheckFeatures;
@@ -61,7 +68,7 @@ struct xash_physics_interface_s
 	xash_physics_callback_fn pfnMakeString;
 	xash_physics_callback_fn pfnGetString;
 	xash_physics_callback_fn pfnRestoreDecal;
-	xash_physics_callback_fn PM_PlayerTouch;
+	xash_pm_player_touch_fn PM_PlayerTouch;
 	xash_physics_callback_fn Mod_ProcessUserData;
 	xash_physics_callback_fn SV_HullForBsp;
 	xash_physics_callback_fn SV_PlayerThink;
@@ -75,6 +82,10 @@ struct xash_physics_interface_s
  */
 typedef void (*xash_server_api_reserved_fn)( void );
 typedef void *(*xash_get_native_object_fn)( const char *object );
+typedef int (*xash_server_check_lump_fn)( const char *filename, int lump, int *lumpSize );
+typedef int (*xash_server_read_lump_fn)( const char *filename, int lump, void **lumpData, int *lumpSize );
+typedef int (*xash_server_save_lump_fn)( const char *filename, int lump, void *lumpData, int lumpSize );
+typedef int (*xash_server_save_file_fn)( const char *filename, const void *data, int length );
 
 struct xash_trace_plane_s
 {
@@ -109,7 +120,15 @@ struct xash_server_physics_api_s
 	xash_server_api_reserved_fn reserved[21];
 	xash_trace_fn pfnTrace;
 	xash_trace_fn pfnTraceNoEnts;
-	xash_server_api_reserved_fn reservedTail[8];
+	/* Slots 23-24: pfnBoxInPVS and pfnWriteBytes. */
+	xash_server_api_reserved_fn reservedBeforeFileIO[2];
+	/* Slots 25-28 mirror server_physics_api_t in engine/physint.h. */
+	xash_server_check_lump_fn pfnCheckLump;
+	xash_server_read_lump_fn pfnReadLump;
+	xash_server_save_lump_fn pfnSaveLump;
+	xash_server_save_file_fn pfnSaveFile;
+	/* Slots 29-30: pfnLoadImagePixels and pfnGetModelName. */
+	xash_server_api_reserved_fn reservedAfterFileIO[2];
 	xash_get_native_object_fn pfnGetNativeObject;
 };
 
@@ -162,6 +181,10 @@ static_assert(
 	"Xash server physics API trace-no-entities callback offset mismatch"
 );
 static_assert(
+	offsetof( xash_server_physics_api_s, pfnSaveFile ) == sizeof(void *) * 28,
+	"Xash server physics API save-file callback offset mismatch"
+);
+static_assert(
 	offsetof( xash_server_physics_api_s, pfnGetNativeObject ) == sizeof(void *) * 31,
 	"Xash server physics API native-object callback offset mismatch"
 );
@@ -182,6 +205,13 @@ int NPCPhysics_ApplyImpulseToDynamicProp(
 	edict_t *targetEntity,
 	const float *impactPosition,
 	const float *impulse
+);
+int NPCPhysics_ToggleGrabDynamicProp( edict_t *targetEntity, edict_t *player );
+int NPCPhysics_HandlePlayerUse( edict_t *player );
+int NPCPhysics_HandlePlayerGrabInput(
+	edict_t *player,
+	int pressedButtons,
+	int currentButtons
 );
 int NPCPhysics_GetInterface( int version, void *serverAPI, void *callbacks );
 int NPCPhysics_HasRagdollDefinition( edict_t *ent );
