@@ -18,6 +18,7 @@
 #include "physics_jolt/player_controller.h"
 #include "physics_jolt/player_support.h"
 #include "physics_jolt/physics_environment.h"
+#include "physics_jolt/physics_constraint.h"
 #include "physics_jolt/module_api.h"
 #include "studio.h"
 #include "cbase.h"
@@ -1725,6 +1726,7 @@ namespace
 		float fixedAccumulator;
 		float nextActiveReportTime;
 		float nextSpeedsReportTime;
+		float nextConstraintReportTime;
 		bool initialized;
 
 		JoltPhysicsWorld()
@@ -1735,6 +1737,7 @@ namespace
 			  fixedAccumulator( 0.0f ),
 			  nextActiveReportTime( 0.0f ),
 			  nextSpeedsReportTime( 0.0f ),
+			  nextConstraintReportTime( 0.0f ),
 			  initialized( false )
 		{
 		}
@@ -1798,6 +1801,7 @@ namespace
 	static cvar_t g_svJPhysDebugContacts = { "sv_jphys_debug_contacts", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysDebugGrabs = { "sv_jphys_debug_grabs", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysDebugPlayers = { "sv_jphys_debug_players", "0", FCVAR_SERVER };
+	static cvar_t g_svJPhysDebugConstraints = { "sv_jphys_debug_constraints", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysShowActive = { "sv_jphys_show_active", "0", FCVAR_SERVER };
 	static cvar_t g_svJPhysSpeeds = { "sv_jphys_speeds", "0", FCVAR_SERVER };
 
@@ -2036,6 +2040,7 @@ namespace
 		g_jphysWorld.fixedAccumulator = 0.0f;
 		g_jphysWorld.nextActiveReportTime = 0.0f;
 		g_jphysWorld.nextSpeedsReportTime = 0.0f;
+		g_jphysWorld.nextConstraintReportTime = 0.0f;
 		g_jphysWorld.initialized = true;
 		return true;
 	}
@@ -8678,6 +8683,54 @@ namespace
 		g_jphysWorld.nextActiveReportTime = gpGlobals->time + 1.0f;
 	}
 
+	static void JPhys_ReportConstraints()
+	{
+		if( !gpGlobals || !g_jphysWorld.environment ||
+			JPhys_GetCvar( "sv_jphys_debug_constraints", 0.0f ) < 0.5f ||
+			gpGlobals->time < g_jphysWorld.nextConstraintReportTime )
+			return;
+
+		const std::size_t constraintCount =
+			g_jphysWorld.environment->GetConstraintCount();
+		if( constraintCount == 0 )
+		{
+			ALERT(
+				at_console,
+				"[Jolt constraints] No environment constraints are currently registered.\n"
+			);
+		}
+		else
+		{
+			for( std::size_t i = 0; i < constraintCount; ++i )
+			{
+				JoltPhysicsBackend::PhysicsConstraint *constraint =
+					g_jphysWorld.environment->GetConstraint( i );
+				if( !constraint || !constraint->IsAlive() )
+					continue;
+
+				JoltPhysicsBackend::PhysicsObject *first =
+					constraint->GetFirstObject();
+				JoltPhysicsBackend::PhysicsObject *second =
+					constraint->GetSecondObject();
+				const BodyID firstBody = first ? first->GetBodyID() : BodyID();
+				const BodyID secondBody = second ? second->GetBodyID() : BodyID();
+				ALERT(
+					at_console,
+					"[Jolt constraint] index=%u enabled=%s A{entity=%d serial=%d body=%u} B{entity=%d serial=%d body=%u}.\n",
+					static_cast<unsigned int>( i ),
+					constraint->IsEnabled() ? "yes" : "no",
+					first ? first->GetEntityIndex() : 0,
+					first ? first->GetEntitySerial() : 0,
+					firstBody.IsInvalid() ? 0 : firstBody.GetIndex(),
+					second ? second->GetEntityIndex() : 0,
+					second ? second->GetEntitySerial() : 0,
+					secondBody.IsInvalid() ? 0 : secondBody.GetIndex()
+				);
+			}
+		}
+		g_jphysWorld.nextConstraintReportTime = gpGlobals->time + 1.0f;
+	}
+
 	static void JPhys_EndFrame( void )
 	{
 		if( !g_jphysWorld.initialized || !gpGlobals )
@@ -8798,6 +8851,7 @@ namespace
 		if( steps > 0 )
 			JPhys_SynchronizePlayerControllers( bodyInterface );
 		JPhys_ReportActiveBodies( bodyInterface );
+		JPhys_ReportConstraints();
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
 		{
@@ -10182,6 +10236,7 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 	CVAR_REGISTER( &g_svJPhysDebugContacts );
 	CVAR_REGISTER( &g_svJPhysDebugGrabs );
 	CVAR_REGISTER( &g_svJPhysDebugPlayers );
+	CVAR_REGISTER( &g_svJPhysDebugConstraints );
 	CVAR_REGISTER( &g_svJPhysShowActive );
 	CVAR_REGISTER( &g_svJPhysSpeeds );
 
