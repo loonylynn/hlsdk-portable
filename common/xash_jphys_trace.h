@@ -379,7 +379,10 @@ namespace XASHJPhysTrace
 		const Vec3 &movement,
 		PieceInterval &interval )
 	{
-		if( piece.points.empty() || piece.points.size() > XASH_JPHYS_MAX_POINTS_PER_PIECE )
+		if( piece.points.size() < 4 ||
+			piece.points.size() > XASH_JPHYS_MAX_POINTS_PER_PIECE ||
+			piece.faces.size() < 4 ||
+			piece.faces.size() > XASH_JPHYS_MAX_FACES_PER_PIECE )
 			return false;
 		Vec3 worldPoints[XASH_JPHYS_MAX_POINTS_PER_PIECE];
 		const size_t worldPointCount = piece.points.size();
@@ -455,8 +458,9 @@ namespace XASHJPhysTrace
 		Result &result )
 	{
 		result = Result();
-		if( model.pieces.empty() || !quaternion || !entityOrigin ||
-			!start || !mins || !maxs || !end )
+		if( model.pieces.empty() ||
+			model.pieces.size() > XASH_JPHYS_MAX_PIECES_PER_MODEL ||
+			!quaternion || !entityOrigin || !start || !mins || !maxs || !end )
 			return false;
 
 		for( int axis = 0; axis < 3; ++axis )
@@ -567,8 +571,6 @@ namespace XASHJPhysTrace
 				( deepestDepth + 0.02f );
 		}
 
-		if( model.pieces.size() > XASH_JPHYS_MAX_PIECES_PER_MODEL )
-			return false;
 		PieceInterval intervals[XASH_JPHYS_MAX_PIECES_PER_MODEL];
 		size_t intervalCount = 0;
 		for( size_t i = 0; i < model.pieces.size(); ++i )
