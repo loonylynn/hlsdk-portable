@@ -10774,6 +10774,12 @@ void JPhys_ResetMap( void )
 	JPhys_DestroyActorColliders();
 	JPhys_DestroyBrushColliders();
 	JPhys_DestroyWorldCollider();
+	// All shapes that reference these materials have been destroyed. Rebuild
+	// the table on the next map so the active game's VFS rules are reloaded.
+	g_jphysSurfaceMaterialList.clear();
+	g_jphysSurfaceMaterialObjects.clear();
+	g_jphysSurfaceMaterialRules.clear();
+	g_jphysSurfaceMaterialsLoaded = false;
 	g_jphysWorld.contactListener.Clear();
 	g_jphysSidecarData.clear();
 	g_jphysSidecarLoadAttempted = false;
@@ -10801,6 +10807,10 @@ void JPhys_Shutdown( void )
 	JPhys_DestroyActorColliders();
 	JPhys_DestroyBrushColliders();
 	JPhys_DestroyWorldCollider();
+	g_jphysSurfaceMaterialList.clear();
+	g_jphysSurfaceMaterialObjects.clear();
+	g_jphysSurfaceMaterialRules.clear();
+	g_jphysSurfaceMaterialsLoaded = false;
 	g_traceHullShapes.clear();
 	g_jphysWorld.contactListener.SetFrictionSnapshotCache( NULL );
 	g_jphysWorld.environment.reset();
