@@ -12,6 +12,9 @@
 
 #define XASH_SERVER_PHYSICS_INTERFACE_VERSION 6
 #define XASH_WORLD_COLLISION_MESH_API_VERSION 1
+#define XASH_COLLISION_TEXTURE_NAME_LENGTH 16
+#define XASH_WORLD_COLLISION_MATERIAL_API_VERSION 2
+#define XASH_BRUSH_COLLISION_MATERIAL_API_VERSION 2
 
 typedef int (*xash_sv_create_entity_fn)( edict_t *ent, const char *classname );
 typedef int (*xash_sv_physics_entity_fn)( edict_t *ent );
@@ -168,6 +171,50 @@ struct xash_world_collision_mesh_api_s
 		uint32_t vertexCapacity,
 		uint32_t *indices,
 		uint32_t indexCapacity
+	);
+};
+
+/*
+ * Material-aware native collision bridge. The v1 structures remain intact
+ * for compatibility with older Xash engine builds.
+ */
+struct xash_world_collision_mesh_material_api_s
+{
+	int version;
+	int (*GetMeshInfo)(
+		uint32_t *vertexCount,
+		uint32_t *indexCount,
+		uint32_t *triangleCount
+	);
+	int (*GetMeshData)(
+		float *vertices,
+		uint32_t vertexCapacity,
+		uint32_t *indices,
+		uint32_t indexCapacity,
+		char *triangleTextureNames,
+		uint32_t triangleTextureCapacity
+	);
+};
+
+struct xash_brush_collision_mesh_material_api_s
+{
+	int version;
+	int (*GetEntityCount)( void );
+	int (*GetEntityInfo)( int ordinal, xash_brush_collision_entity_s *info );
+	int (*GetMeshInfo)(
+		int modelIndex,
+		uint32_t *vertexCount,
+		uint32_t *indexCount,
+		uint32_t *triangleCount
+	);
+	int (*GetMeshData)(
+		int modelIndex,
+		float *vertices,
+		uint32_t vertexCapacity,
+		uint32_t *indices,
+		uint32_t indexCapacity,
+		char *triangleTextureNames,
+		uint32_t triangleTextureCapacity
 	);
 };
 
