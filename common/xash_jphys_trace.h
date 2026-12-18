@@ -270,7 +270,8 @@ namespace XASHJPhysTrace
 
 	inline bool TestSATAxis(
 		const Vec3 &axisInput,
-		const std::vector<Vec3> &worldPoints,
+		const Vec3 *worldPoints,
+		size_t worldPointCount,
 		const Vec3 &boxCenterStart,
 		const Vec3 &boxHalfExtents,
 		const Vec3 &movement,
@@ -282,7 +283,7 @@ namespace XASHJPhysTrace
 
 		float polyMin = FLT_MAX;
 		float polyMax = -FLT_MAX;
-		for( size_t i = 0; i < worldPoints.size(); ++i )
+		for( size_t i = 0; i < worldPointCount; ++i )
 		{
 			const float projection = Dot( worldPoints[i], axis );
 			polyMin = (std::min)( polyMin, projection );
@@ -378,10 +379,12 @@ namespace XASHJPhysTrace
 		const Vec3 &movement,
 		PieceInterval &interval )
 	{
-		std::vector<Vec3> worldPoints;
-		worldPoints.reserve( piece.points.size() );
-		for( size_t i = 0; i < piece.points.size(); ++i )
-			worldPoints.push_back( entityOrigin + Rotate( quaternion, piece.points[i] ) );
+		if( piece.points.empty() || piece.points.size() > XASH_JPHYS_MAX_POINTS_PER_PIECE )
+			return false;
+		Vec3 worldPoints[XASH_JPHYS_MAX_POINTS_PER_PIECE];
+		const size_t worldPointCount = piece.points.size();
+		for( size_t i = 0; i < worldPointCount; ++i )
+			worldPoints[i] = entityOrigin + Rotate( quaternion, piece.points[i] );
 
 		SATState state;
 		const Vec3 worldAxes[3] = {
@@ -391,14 +394,14 @@ namespace XASHJPhysTrace
 		};
 
 		for( int axis = 0; axis < 3; ++axis )
-			if( !TestSATAxis( worldAxes[axis], worldPoints, boxCenterStart,
+			if( !TestSATAxis( worldAxes[axis], worldPoints, worldPointCount, boxCenterStart,
 				boxHalfExtents, movement, state ) )
 				return false;
 
 		for( size_t faceIndex = 0; faceIndex < piece.faces.size(); ++faceIndex )
 		{
 			const Vec3 normal = Rotate( quaternion, piece.faces[faceIndex].normal );
-			if( !TestSATAxis( normal, worldPoints, boxCenterStart,
+			if( !TestSATAxis( normal, worldPoints, worldPointCount, boxCenterStart,
 				boxHalfExtents, movement, state ) )
 				return false;
 
@@ -411,7 +414,7 @@ namespace XASHJPhysTrace
 				for( int boxAxis = 0; boxAxis < 3; ++boxAxis )
 				{
 					const Vec3 separatingAxis = Cross( edge, worldAxes[boxAxis] );
-					if( !TestSATAxis( separatingAxis, worldPoints, boxCenterStart,
+					if( !TestSATAxis( separatingAxis, worldPoints, worldPointCount, boxCenterStart,
 						boxHalfExtents, movement, state ) )
 						return false;
 				}
@@ -481,26 +484,18 @@ namespace XASHJPhysTrace
 			start[1] + centerOffset.y,
 			start[2] + centerOffset.z );
 
-		std::vector<PieceInterval> initialIntervals;
-		initialIntervals.reserve( model.pieces.size() );
-		for( size_t i = 0; i < model.pieces.size(); ++i )
-		{
-			PieceInterval interval;
-			if( TracePiece( model.pieces[i], quaternion, origin,
-				originalCenter, halfExtents, movement, interval ) )
-				initialIntervals.push_back( interval );
-		}
-
 		bool haveDeepest = false;
 		bool haveSupport = false;
 		PieceInterval deepest;
 		PieceInterval support;
 		float deepestDepth = 0.0f;
 		float supportDepth = 0.0f;
-		for( size_t i = 0; i < initialIntervals.size(); ++i )
+		for( size_t i = 0; i < model.pieces.size(); ++i )
 		{
-			const PieceInterval &interval = initialIntervals[i];
-			if( !interval.startInside || interval.startDepth <= 0.001f )
+			PieceInterval interval;
+			if( !TracePiece( model.pieces[i], quaternion, origin,
+				originalCenter, halfExtents, movement, interval ) ||
+				!interval.startInside || interval.startDepth <= 0.001f )
 				continue;
 			if( !haveDeepest || interval.startDepth > deepestDepth )
 			{
@@ -572,16 +567,18 @@ namespace XASHJPhysTrace
 				( deepestDepth + 0.02f );
 		}
 
-		std::vector<PieceInterval> intervals;
-		intervals.reserve( model.pieces.size() );
+		if( model.pieces.size() > XASH_JPHYS_MAX_PIECES_PER_MODEL )
+			return false;
+		PieceInterval intervals[XASH_JPHYS_MAX_PIECES_PER_MODEL];
+		size_t intervalCount = 0;
 		for( size_t i = 0; i < model.pieces.size(); ++i )
 		{
 			PieceInterval interval;
 			if( TracePiece( model.pieces[i], quaternion, origin,
 				castCenter, halfExtents, movement, interval ) )
-				intervals.push_back( interval );
+				intervals[intervalCount++] = interval;
 		}
-		if( intervals.empty() )
+		if( intervalCount == 0 )
 		{
 			result.endPosition = Vec3( end[0], end[1], end[2] );
 			return true;
@@ -590,7 +587,7 @@ namespace XASHJPhysTrace
 		bool startSolid = false;
 		bool hasNearestStart = false;
 		PieceInterval nearestStart;
-		for( size_t i = 0; i < intervals.size(); ++i )
+		for( size_t i = 0; i < intervalCount; ++i )
 		{
 			if( intervals[i].startInside )
 			{
@@ -606,13 +603,13 @@ namespace XASHJPhysTrace
 		if( startSolid )
 		{
 			std::sort(
-				intervals.begin(), intervals.end(),
+				intervals, intervals + intervalCount,
 				[]( const PieceInterval &a, const PieceInterval &b )
 				{
 					return a.enter < b.enter;
 				} );
 			float coveredUntil = 0.0f;
-			for( size_t i = 0; i < intervals.size(); ++i )
+			for( size_t i = 0; i < intervalCount; ++i )
 			{
 				if( intervals[i].enter > coveredUntil + 0.001f )
 					break;
@@ -637,7 +634,7 @@ namespace XASHJPhysTrace
 		}
 
 		const PieceInterval *firstHit = NULL;
-		for( size_t i = 0; i < intervals.size(); ++i )
+		for( size_t i = 0; i < intervalCount; ++i )
 			if( !firstHit || intervals[i].enter < firstHit->enter )
 				firstHit = &intervals[i];
 		if( firstHit && firstHit->enter >= 0.0f && firstHit->enter <= 1.0f )
