@@ -5141,12 +5141,31 @@ namespace
 		return loaded;
 	}
 
-	static Vec3 NPCPhysics_ClampVector( const Vec3 &value, float maxLength )
+	static Vec3 JPhys_ClampVector( const Vec3 &value, float maxLength )
 	{
-		const float length = value.Length();
-		if( length > maxLength && length > 0.0001f )
-			return value * ( maxLength / length );
-		return value;
+		if( !std::isfinite( value.GetX() ) ||
+			!std::isfinite( value.GetY() ) ||
+			!std::isfinite( value.GetZ() ) ||
+			!std::isfinite( maxLength ) || maxLength <= 0.0f )
+			return Vec3::sZero();
+
+		const float largestComponent = (std::max)(
+			std::fabs( value.GetX() ),
+			(std::max)( std::fabs( value.GetY() ), std::fabs( value.GetZ() ) ) );
+		if( largestComponent <= 0.0f )
+			return Vec3::sZero();
+
+		// Normalize only after scaling the components into [-1, 1]. This
+		// avoids overflowing LengthSq() for very large but finite impulses.
+		const Vec3 scaled = value / largestComponent;
+		const float scaledLength = scaled.Length();
+		if( !std::isfinite( scaledLength ) || scaledLength <= 0.0f )
+			return Vec3::sZero();
+
+		const float maximumComponent = maxLength / scaledLength;
+		if( largestComponent <= maximumComponent )
+			return value;
+		return scaled * maximumComponent;
 	}
 
 	static bool NPCPhysics_CreateRagdoll( edict_t *ent, bool restorePersistentState = false )
@@ -5677,8 +5696,8 @@ namespace
 					entityDeltaRotation.GetAngularVelocity( animationDeltaTime );
 			}
 
-			linearVelocity = NPCPhysics_ClampVector( linearVelocity, RAGDOLL_VELOCITY_LIMIT );
-			angularVelocity = NPCPhysics_ClampVector( angularVelocity, RAGDOLL_ANGULAR_VELOCITY_LIMIT );
+			linearVelocity = JPhys_ClampVector( linearVelocity, RAGDOLL_VELOCITY_LIMIT );
+			angularVelocity = JPhys_ClampVector( angularVelocity, RAGDOLL_ANGULAR_VELOCITY_LIMIT );
 			bodyInterface.SetLinearVelocity( bodyID, linearVelocity );
 			bodyInterface.SetAngularVelocity( bodyID, angularVelocity );
 		}
@@ -5693,8 +5712,8 @@ namespace
 					body * NPC_RAGDOLL_PERSIST_BODY_VELOCITY_STRIDE];
 				Vec3 linearVelocity( saved[0], saved[1], saved[2] );
 				Vec3 angularVelocity( saved[3], saved[4], saved[5] );
-				linearVelocity = NPCPhysics_ClampVector( linearVelocity, RAGDOLL_VELOCITY_LIMIT );
-				angularVelocity = NPCPhysics_ClampVector( angularVelocity, RAGDOLL_ANGULAR_VELOCITY_LIMIT );
+				linearVelocity = JPhys_ClampVector( linearVelocity, RAGDOLL_VELOCITY_LIMIT );
+				angularVelocity = JPhys_ClampVector( angularVelocity, RAGDOLL_ANGULAR_VELOCITY_LIMIT );
 				const BodyID bodyID = ragdoll.physicsRagdoll->GetBodyID( body );
 				bodyInterface.SetLinearVelocity( bodyID, linearVelocity );
 				bodyInterface.SetAngularVelocity( bodyID, angularVelocity );
@@ -6577,9 +6596,9 @@ namespace
 			}
 
 			const Vec3 safeLinear =
-				NPCPhysics_ClampVector( linear, RAGDOLL_VELOCITY_LIMIT );
+				JPhys_ClampVector( linear, RAGDOLL_VELOCITY_LIMIT );
 			const Vec3 safeAngular =
-				NPCPhysics_ClampVector( angular, RAGDOLL_ANGULAR_VELOCITY_LIMIT );
+				JPhys_ClampVector( angular, RAGDOLL_ANGULAR_VELOCITY_LIMIT );
 			float *saved = &bodyVelocitySnapshot[
 				body * NPC_RAGDOLL_PERSIST_BODY_VELOCITY_STRIDE];
 			saved[0] = safeLinear.GetX();
@@ -8521,9 +8540,9 @@ namespace
 					shapeOriginLinearVelocity, worldAngularVelocity ) )
 				continue;
 
-			shapeOriginLinearVelocity = NPCPhysics_ClampVector(
+			shapeOriginLinearVelocity = JPhys_ClampVector(
 				shapeOriginLinearVelocity, 1000.0f );
-			worldAngularVelocity = NPCPhysics_ClampVector(
+			worldAngularVelocity = JPhys_ClampVector(
 				worldAngularVelocity, angularVelocityBudget );
 			linearVelocity = shapeOriginLinearVelocity +
 				worldAngularVelocity.Cross( worldCenterOfMassOffset );
@@ -8955,9 +8974,10 @@ int NPCPhysics_ApplyBlastImpulse(
 	// 4 units/sec per damage point, capped at a 400 units/sec reference speed.
 	const float baseImpulse = (std::min)( blastDamage * 300.0f, 30000.0f );
 	const float randomScale = RANDOM_FLOAT( 0.85f, 1.15f );
+	const float safeBlastScale = (std::min)( blastScale, 4.0f );
 	const float impactForceScale = JPhys_GetImpactForceScale();
 	const float scaledImpulse =
-		baseImpulse * randomScale * blastScale * impactForceScale;
+		baseImpulse * randomScale * safeBlastScale * impactForceScale;
 	if( !std::isfinite( scaledImpulse ) || scaledImpulse <= 0.0f )
 		return 0;
 
@@ -9184,11 +9204,13 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 	const JPH::RVec3 impactPoint = ray.GetPointOnRay( hit.mFraction );
 	if( applyImpulse && impulseMagnitude > 0.0f )
 	{
+		const float baseImpactMagnitude =
+			(std::min)( impulseMagnitude, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 		const float scaledImpactMagnitude =
-			impulseMagnitude * JPhys_GetImpactForceScale();
+			baseImpactMagnitude * JPhys_GetImpactForceScale();
 		JPH::Vec3 impulse =
 			( rayDirection / rayLength ) * scaledImpactMagnitude;
-		impulse = NPCPhysics_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
+		impulse = JPhys_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 		JPH::BodyInterface &bodyInterface = g_jphysWorld.system->GetBodyInterface();
 		// Source's client ragdoll applies a localized force to the struck physics
 		// object. Explicit activation guarantees that a sleeping Jolt limb wakes.
@@ -9382,9 +9404,11 @@ int NPCPhysics_ApplyImpactImpulseToRagdoll(
 		return FALSE;
 	impulseDirection = impulseDirection * ( 1.0f / directionLength );
 
-	Vec3 impulse =
-		impulseDirection * ( impulseMagnitude * JPhys_GetImpactForceScale() );
-	impulse = NPCPhysics_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
+	const float baseImpactMagnitude =
+		(std::min)( impulseMagnitude, RAGDOLL_WEAPON_IMPULSE_LIMIT );
+	Vec3 impulse = impulseDirection *
+		( baseImpactMagnitude * JPhys_GetImpactForceScale() );
+	impulse = JPhys_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	if( impulse.Length() <= 1.0e-3f )
 		return FALSE;
 
@@ -9563,11 +9587,13 @@ int JPhys_ApplyImpulseToDynamicProp(
 		!std::isfinite( impulseVector.GetZ() ) )
 		return FALSE;
 
+	impulseVector = JPhys_ClampVector(
+		impulseVector, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	const float pushScale = JPhys_GetCvar( "sv_jphys_push_scale", 1.0f );
 	const float safePushScale = std::isfinite( pushScale )
 		? (std::max)( 0.0f, (std::min)( pushScale, 4.0f ) ) : 1.0f;
 	impulseVector *= safePushScale;
-	impulseVector = NPCPhysics_ClampVector(
+	impulseVector = JPhys_ClampVector(
 		impulseVector, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	if( impulseVector.LengthSq() <= 1.0e-6f )
 		return FALSE;
