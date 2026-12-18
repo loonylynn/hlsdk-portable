@@ -5155,9 +5155,15 @@ namespace
 		if( largestComponent <= 0.0f )
 			return Vec3::sZero();
 
+		// If even the diagonal of the largest-component cube fits inside the
+		// limit, no normalization is needed. This also avoids taking the
+		// reciprocal of extremely small subnormal vectors.
+		if( largestComponent <= maxLength * 0.57735026919f )
+			return value;
+
 		// Normalize only after scaling the components into [-1, 1]. This
 		// avoids overflowing LengthSq() for very large but finite impulses.
-		const Vec3 scaled = value / largestComponent;
+		const Vec3 scaled = value * ( 1.0f / largestComponent );
 		const float scaledLength = scaled.Length();
 		if( !std::isfinite( scaledLength ) || scaledLength <= 0.0f )
 			return Vec3::sZero();
