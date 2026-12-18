@@ -2979,7 +2979,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Sidecar contains no valid convex collision for inline model *%d.\\n",
+				"[Jolt physbox] Sidecar contains no valid convex collision for inline model *%d.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
@@ -3007,7 +3007,7 @@ namespace
 			{
 				ALERT(
 					at_console,
-					"[Jolt physbox] Jolt rejected baked convex %u/%u for model *%d.\\n",
+					"[Jolt physbox] Jolt rejected baked convex %u/%u for model *%d.\n",
 					static_cast<unsigned int>( pieceIndex + 1 ),
 					static_cast<unsigned int>( pieceCount ), modelIndex
 				);
@@ -3031,7 +3031,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Jolt could not create prebuilt compound for model *%d.\\n",
+				"[Jolt physbox] Jolt could not create prebuilt compound for model *%d.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
@@ -3052,7 +3052,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physbox] Baked COM mismatch for model *%d (Jolt %.2f %.2f %.2f; bake %.2f %.2f %.2f).\\n",
+				"[Jolt physbox] Baked COM mismatch for model *%d (Jolt %.2f %.2f %.2f; bake %.2f %.2f %.2f).\n",
 				modelIndex,
 				centerOfMass.GetX(), centerOfMass.GetY(), centerOfMass.GetZ(),
 				bakedCenterOfMass.GetX(), bakedCenterOfMass.GetY(), bakedCenterOfMass.GetZ()
@@ -3068,7 +3068,7 @@ namespace
 
 		ALERT(
 			at_console,
-			"[Jolt physbox] Loaded baked model *%d: %u convex pieces, volume %.2f, COM (%.2f %.2f %.2f).\\n",
+			"[Jolt physbox] Loaded baked model *%d: %u convex pieces, volume %.2f, COM (%.2f %.2f %.2f).\n",
 			modelIndex,
 			static_cast<unsigned int>( pieceCount ),
 			cachedShape.shape->GetVolume(),
