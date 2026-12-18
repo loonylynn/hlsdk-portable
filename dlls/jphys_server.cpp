@@ -7097,7 +7097,7 @@ namespace
 		}
 	}
 
-	static void NPCPhysics_SynchronizePlayerControllers( BodyInterface &bodyInterface )
+	static void JPhys_SynchronizePlayerControllers( BodyInterface &bodyInterface )
 	{
 		if( !gpGlobals || !g_engfuncs.pfnSetOrigin )
 			return;
@@ -8790,7 +8790,7 @@ namespace
 		JPhys_RemoveInvalidDynamicProps();
 		JPhys_UpdateDynamicProps();
 		if( steps > 0 )
-			NPCPhysics_SynchronizePlayerControllers( bodyInterface );
+			JPhys_SynchronizePlayerControllers( bodyInterface );
 		JPhys_ReportActiveBodies( bodyInterface );
 
 		for( size_t r = 0; r < g_ragdolls.size(); ++r )
