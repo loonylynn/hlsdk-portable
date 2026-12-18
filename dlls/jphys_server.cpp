@@ -9210,10 +9210,13 @@ static int NPCPhysics_TraceRagdollImpactInternal(
 	const JPH::RVec3 impactPoint = ray.GetPointOnRay( hit.mFraction );
 	if( applyImpulse && impulseMagnitude > 0.0f )
 	{
-		const float baseImpactMagnitude =
-			(std::min)( impulseMagnitude, RAGDOLL_WEAPON_IMPULSE_LIMIT );
-		const float scaledImpactMagnitude =
-			baseImpactMagnitude * JPhys_GetRagdollImpactScale();
+		const double scaledImpactMagnitudeDouble =
+			static_cast<double>( impulseMagnitude ) *
+			static_cast<double>( JPhys_GetRagdollImpactScale() );
+		const float scaledImpactMagnitude = static_cast<float>(
+			(std::min)(
+				scaledImpactMagnitudeDouble,
+				static_cast<double>( RAGDOLL_WEAPON_IMPULSE_LIMIT ) ) );
 		JPH::Vec3 impulse =
 			( rayDirection / rayLength ) * scaledImpactMagnitude;
 		impulse = JPhys_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
@@ -9410,10 +9413,14 @@ int NPCPhysics_ApplyImpactImpulseToRagdoll(
 		return FALSE;
 	impulseDirection = impulseDirection * ( 1.0f / directionLength );
 
-	const float baseImpactMagnitude =
-		(std::min)( impulseMagnitude, RAGDOLL_WEAPON_IMPULSE_LIMIT );
-	Vec3 impulse = impulseDirection *
-		( baseImpactMagnitude * JPhys_GetRagdollImpactScale() );
+	const double scaledImpactMagnitudeDouble =
+		static_cast<double>( impulseMagnitude ) *
+		static_cast<double>( JPhys_GetRagdollImpactScale() );
+	const float scaledImpactMagnitude = static_cast<float>(
+		(std::min)(
+			scaledImpactMagnitudeDouble,
+			static_cast<double>( RAGDOLL_WEAPON_IMPULSE_LIMIT ) ) );
+	Vec3 impulse = impulseDirection * scaledImpactMagnitude;
 	impulse = JPhys_ClampVector( impulse, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	if( impulse.Length() <= 1.0e-3f )
 		return FALSE;
@@ -9593,12 +9600,24 @@ int JPhys_ApplyImpulseToDynamicProp(
 		!std::isfinite( impulseVector.GetZ() ) )
 		return FALSE;
 
-	impulseVector = JPhys_ClampVector(
-		impulseVector, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	const float pushScale = JPhys_GetCvar( "sv_jphys_push_scale", 1.0f );
 	const float safePushScale = std::isfinite( pushScale )
 		? (std::max)( 0.0f, (std::min)( pushScale, 4.0f ) ) : 1.0f;
-	impulseVector *= safePushScale;
+	if( safePushScale > 0.0f )
+	{
+		// Clamp to the equivalent pre-scale length so scale-down values
+		// preserve their full effect without overflowing large inputs.
+		const double preScaleLimit =
+			static_cast<double>( RAGDOLL_WEAPON_IMPULSE_LIMIT ) /
+			static_cast<double>( safePushScale );
+		if( preScaleLimit <= static_cast<double>( FLT_MAX ) )
+			impulseVector = JPhys_ClampVector(
+				impulseVector, static_cast<float>( preScaleLimit ) );
+		impulseVector *= safePushScale;
+	}
+	else
+		impulseVector = Vec3::sZero();
+
 	impulseVector = JPhys_ClampVector(
 		impulseVector, RAGDOLL_WEAPON_IMPULSE_LIMIT );
 	if( impulseVector.LengthSq() <= 1.0e-6f )
