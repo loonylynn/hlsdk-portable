@@ -432,7 +432,7 @@ namespace
 		Vec3 targetVelocity;
 		Vec3 maximumSpeed;
 		Vec3 lastImpulse;
-		Vec3 preContactControllerImpulse;
+		Vec3 preContactShadowVelocity;
 		JoltPhysicsBackend::PlayerSupportAnchor groundAnchor;
 		float secondsToArrival;
 		float nextPushDebugTime;
@@ -458,7 +458,7 @@ namespace
 			  targetVelocity( 0.0f, 0.0f, 0.0f ),
 			  maximumSpeed( 0.0f, 0.0f, 0.0f ),
 			  lastImpulse( 0.0f, 0.0f, 0.0f ),
-			  preContactControllerImpulse( 0.0f, 0.0f, 0.0f ),
+			  preContactShadowVelocity( 0.0f, 0.0f, 0.0f ),
 			  secondsToArrival( 0.0f ),
 			  nextPushDebugTime( 0.0f ),
 			  wasMoving( false ),
@@ -4561,28 +4561,32 @@ namespace
 				}
 			}
 
-			// Contact planes limit Source's controller impulse, not the
-			// player's complete movement velocity. PMove already supplies the
-			// baseline walk/run/jump velocity; clamping nextWorldVelocity here
-			// would cap the player at the prop push-speed limit (or zero against
-			// immovable geometry), producing the sluggish movement regression.
-			// Project only the controller's added correction onto the feasible
-			// multi-plane contact region, then retain the full PMove velocity.
+			// Source evaluates contact push speed using the complete player
+			// shadow velocity after its controller update and support velocity
+			// have been applied. Project that same world-space velocity onto
+			// the feasible contact half-spaces. Unlike Source's unfinished
+			// normal-list clamp, JPhys solves the multi-plane projection as a
+			// bounded least-change problem, preserving feasible tangential motion.
+			//
+			// PMove remains authoritative for the next game movement update;
+			// this clamps only the Jolt shadow state for the current physics
+			// substep. The correction is also added to lastImpulse, matching
+			// Source's bookkeeping for stale controller updates.
 			Vec3 contactVelocityChange = Vec3::sZero();
 			if( controllerUpdated && !collider.contactPlanes.empty() )
 			{
-				const Vec3 correctedControllerImpulse =
+				const Vec3 clampedShadowVelocity =
 					JPhys_ClampPlayerVelocityToContactPlanes(
-						controllerAcceleration, collider.contactPlanes );
-				if( !std::isfinite( correctedControllerImpulse.GetX() ) ||
-					!std::isfinite( correctedControllerImpulse.GetY() ) ||
-					!std::isfinite( correctedControllerImpulse.GetZ() ) )
+						nextWorldVelocity, collider.contactPlanes );
+				if( !std::isfinite( clampedShadowVelocity.GetX() ) ||
+					!std::isfinite( clampedShadowVelocity.GetY() ) ||
+					!std::isfinite( clampedShadowVelocity.GetZ() ) )
 					continue;
 
 				contactVelocityChange =
-					correctedControllerImpulse - controllerAcceleration;
-				controllerAcceleration = correctedControllerImpulse;
-				nextWorldVelocity += contactVelocityChange;
+					clampedShadowVelocity - nextWorldVelocity;
+				nextWorldVelocity = clampedShadowVelocity;
+				controllerAcceleration += contactVelocityChange;
 			}
 
 			if( !std::isfinite( nextWorldVelocity.GetX() ) ||
@@ -4590,12 +4594,13 @@ namespace
 				!std::isfinite( nextWorldVelocity.GetZ() ) )
 				continue;
 
-			// Source's m_lastImpulse is the controller acceleration after its
-			// contact-plane clamp. OnContactSolved runs after Jolt's velocity
-			// solver, so keep this pre-solver impulse separate from body velocity
-			// and add the reported normal impulse exactly once in the callback.
-			collider.preContactControllerImpulse =
-				controllerUpdated ? controllerAcceleration : Vec3::sZero();
+			// Cache the full world-space shadow velocity before Jolt's contact
+			// solver. Source's friction snapshot uses this velocity plus the
+			// solved normal-force contribution; JPhys receives that contribution
+			// in OnContactSolved after PhysicsSystem::Update. Keeping the two
+			// terms separate avoids counting the contact impulse twice.
+			collider.preContactShadowVelocity =
+				controllerUpdated ? nextWorldVelocity : Vec3::sZero();
 
 			if( controllerUpdated || contactVelocityChange.LengthSq() > 1.0e-6f )
 				collider.lastImpulse = controllerAcceleration;
@@ -7069,14 +7074,13 @@ namespace
 
 				const float candidateLimit = getAllowedSpeed( candidate.otherBodyID );
 
-				// Match Source CPlayerController's friction-snapshot path.
-				// Source's GetNormalForce() returns the solved normal impulse
-				// multiplied by inverse timestep (normal pressure); the player
-				// controller then multiplies that value by inverse mass.
-				// Keep the pre-solver controller impulse separate because Jolt
-				// invokes OnContactSolved after the contact impulse is applied.
+				// Match Source CPlayerController's friction-snapshot path:
+				// push speed is the pre-solver full shadow velocity projected
+				// onto this contact normal. GetNormalForce() is the solved normal
+				// impulse multiplied by inverse timestep; multiplying by player
+				// inverse mass converts it to the contact-induced velocity change.
 				const float pushSpeed =
-					collider.preContactControllerImpulse.Dot( normal );
+					collider.preContactShadowVelocity.Dot( normal );
 				const float normalPressure =
 					candidate.normalImpulse / RAGDOLL_FIXED_STEP;
 				const float contactVelocity =
