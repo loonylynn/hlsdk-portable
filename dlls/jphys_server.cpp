@@ -2854,7 +2854,7 @@ namespace
 			g_worldCollisionMeshAPI->GetMeshData;
 		if( !g_jphysWorld.initialized || ( !hasMaterialAPI && !hasLegacyAPI ) )
 		{
-			ALERT( at_console, "[Jolt physics] Native Xash BSP collision mesh API is unavailable.\\n" );
+			ALERT( at_console, "[Jolt physics] Native Xash BSP collision mesh API is unavailable.\n" );
 			return false;
 		}
 
@@ -2869,7 +2869,7 @@ namespace
 			( indexCount % 3 ) != 0 ||
 			( hasMaterialAPI && triangleCount != indexCount / 3u ) )
 		{
-			ALERT( at_console, "[Jolt physics] Xash did not provide a valid solid BSP mesh.\\n" );
+			ALERT( at_console, "[Jolt physics] Xash did not provide a valid solid BSP mesh.\n" );
 			return false;
 		}
 
@@ -2879,7 +2879,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physics] BSP collision mesh is too large (%u vertices, %u indices).\\n",
+				"[Jolt physics] BSP collision mesh is too large (%u vertices, %u indices).\n",
 				vertexCount,
 				indexCount
 			);
@@ -2907,7 +2907,7 @@ namespace
 		}
 		if( !meshDataOK )
 		{
-			ALERT( at_console, "[Jolt physics] Failed to read native Xash BSP collision mesh.\\n" );
+			ALERT( at_console, "[Jolt physics] Failed to read native Xash BSP collision mesh.\n" );
 			return false;
 		}
 
@@ -2925,7 +2925,7 @@ namespace
 			const float z = sourceVertices[i * 3 + 2];
 			if( !std::isfinite( x ) || !std::isfinite( y ) || !std::isfinite( z ) )
 			{
-				ALERT( at_console, "[Jolt physics] BSP collision mesh contains a non-finite vertex.\\n" );
+				ALERT( at_console, "[Jolt physics] BSP collision mesh contains a non-finite vertex.\n" );
 				return false;
 			}
 			vertices.emplace_back( x, y, z );
@@ -2938,7 +2938,7 @@ namespace
 			const uint32_t i2 = sourceIndices[i + 2];
 			if( i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount )
 			{
-				ALERT( at_console, "[Jolt physics] BSP collision mesh contains an invalid triangle index.\\n" );
+				ALERT( at_console, "[Jolt physics] BSP collision mesh contains an invalid triangle index.\n" );
 				return false;
 			}
 
@@ -2964,7 +2964,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physics] Jolt could not build the native BSP mesh: %s\\n",
+				"[Jolt physics] Jolt could not build the native BSP mesh: %s\n",
 				"mesh shape creation failed"
 			);
 			return false;
@@ -2990,7 +2990,7 @@ namespace
 		);
 		if( worldBody.IsInvalid() )
 		{
-			ALERT( at_console, "[Jolt physics] Jolt could not create the native BSP body.\\n" );
+			ALERT( at_console, "[Jolt physics] Jolt could not create the native BSP body.\n" );
 			return false;
 		}
 
@@ -2999,7 +2999,7 @@ namespace
 		g_worldCollisionReady = true;
 		ALERT(
 			at_console,
-			"[Jolt physics] Native BSP collision loaded: %u vertices, %u triangles, %u surface materials (%s).\\n",
+			"[Jolt physics] Native BSP collision loaded: %u vertices, %u triangles, %u surface materials (%s).\n",
 			vertexCount,
 			indexCount / 3,
 			static_cast<unsigned int>( g_jphysSurfaceMaterialObjects.size() ),
@@ -3139,7 +3139,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physics] Jolt could not build inline brush model %d collision mesh.\\n",
+				"[Jolt physics] Jolt could not build inline brush model %d collision mesh.\n",
 				modelIndex
 			);
 			return Ref<Shape>();
@@ -3152,7 +3152,7 @@ namespace
 
 		ALERT(
 			at_console,
-			"[Jolt physics] Cached inline brush model %d: %u vertices, %u triangles (%s).\\n",
+			"[Jolt physics] Cached inline brush model %d: %u vertices, %u triangles (%s).\n",
 			modelIndex,
 			vertexCount,
 			indexCount / 3,
@@ -10677,7 +10677,7 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 			g_worldCollisionMeshMaterialAPI = NULL;
 		if( g_worldCollisionMeshMaterialAPI )
 			ALERT( at_console,
-				"[Jolt physics] World material mesh API v2 is available.\\n" );
+				"[Jolt physics] World material mesh API v2 is available.\n" );
 
 		void *brushObject = g_serverPhysicsAPI->pfnGetNativeObject( "xash_brush_collision_mesh_v1" );
 		g_brushCollisionMeshAPI = reinterpret_cast<xash_brush_collision_mesh_api_s *>( brushObject );
@@ -10725,11 +10725,11 @@ int JPhys_GetInterface( int version, void *serverAPI, void *callbacks )
 		}
 		if( g_brushCollisionMeshMaterialAPI )
 			ALERT( at_console,
-				"[Jolt physics] Brush material mesh API v2 is available.\\n" );
+				"[Jolt physics] Brush material mesh API v2 is available.\n" );
 
 		if( !g_worldCollisionMeshMaterialAPI || !g_brushCollisionMeshMaterialAPI )
 			ALERT( at_console,
-				"[Jolt physics] Some BSP collision meshes lack per-surface material metadata; those meshes use fallback friction.\\n" );
+				"[Jolt physics] Some BSP collision meshes lack per-surface material metadata; those meshes use fallback friction.\n" );
 
 	}
 	else
