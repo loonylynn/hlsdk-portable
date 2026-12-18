@@ -19,6 +19,7 @@
 //
 
 #include "hud.h"
+#include "env_weather.h"
 #include "cl_util.h"
 #include "netadr.h"
 #include "parsemsg.h"
@@ -353,6 +354,7 @@ Called by engine every frame that client .dll is loaded
 void DLLEXPORT HUD_Frame( double time )
 {
 	GetClientVoiceMgr()->Frame(time);
+	EnvWeather_Update( time );
 }
 
 /*

@@ -2520,6 +2520,61 @@
 ]
 
 // ============================================================================
+// Project extension: map-controlled rain and snow
+//
+// Renderer simulation is implemented in Xash3D FWGS. These point entities
+// configure that simulation through the EnvWeather user message.
+
+@PointClass color(80 160 220) size(-16 -16 -16, 16 16 16) = env_rain : "Map-wide rain or snow controller"
+[
+	m_iMode(choices) : "Weather type" : 0 =
+	[
+		0 : "Rain"
+		1 : "Snow"
+	]
+	m_iDripsPerSecond(integer) : "Particles per second" : 800
+	m_flDistance(integer) : "Horizontal effect radius" : 1000
+	m_flHeight(integer) : "Spawn height above camera" : 1024
+	m_flWindX(float) : "Wind X velocity" : 0
+	m_flWindY(float) : "Wind Y velocity" : 0
+	m_flRandX(float) : "Random drift X" : 12
+	m_flRandY(float) : "Random drift Y" : 12
+]
+
+@PointClass base(Targetname) color(80 160 220) size(-16 -16 -16, 16 16 16) = env_rainmodify : "Triggerable weather settings"
+[
+	m_iMode(choices) : "Weather type (-1 keeps current)" : -1 =
+	[
+		-1 : "Keep current"
+		0 : "Rain"
+		1 : "Snow"
+	]
+	m_iDripsPerSecond(integer) : "Particles per second" : 800
+	m_flDistance(integer) : "Horizontal effect radius (0 keeps current)" : 0
+	m_flHeight(integer) : "Spawn height (0 keeps current)" : 0
+	m_flWindX(float) : "Wind X velocity" : 0
+	m_flWindY(float) : "Wind Y velocity" : 0
+	m_flRandX(float) : "Random drift X" : 12
+	m_flRandY(float) : "Random drift Y" : 12
+	m_flTime(float) : "Transition time (seconds)" : 0
+	spawnflags(Flags) =
+	[
+		1 : "Constant (apply on map start)" : 0
+	]
+]
+
+// Project extension: 3D skybox camera.
+@PointClass base(Targetname, Angles) color(130 185 220) size(-16 -16 -16, 16 16 16) = env_sky : "3D skybox camera. Use one active camera per map."
+[
+	fov(integer) : "Field of View (0 uses the current view FOV)" : 0
+	scale(float) : "Skybox Scale" : 16
+	spawnflags(flags) =
+	[
+		1 : "Start Off" : 0
+	]
+]
+
+// ============================================================================
 // Project extension: Featureful advanced map scripting and logic
 
 // Advanced map logic entities integrated from Half-Life Featureful SDK.

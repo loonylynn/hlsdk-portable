@@ -41,6 +41,11 @@
 #include "pm_shared.h"
 #include "xash_physint.h"
 #include "env_fog.h"
+#include "env_weather.h"
+#include <string.h>
+
+#define ENV_SKY_PVS_BYTES 16384 // Xash3D MAX_MAP_LEAFS is 131072.
+static unsigned char g_EnvSkyMergedPVS[ENV_SKY_PVS_BYTES];
 
 extern DLL_GLOBAL ULONG		g_ulModelIndexPlayer;
 extern DLL_GLOBAL BOOL		g_fGameOver;
@@ -201,6 +206,7 @@ void ClientPutInServer( edict_t *pEntity )
 	// Allocate a CBasePlayer for pev, and call spawn
 	pPlayer->Spawn();
 	EnvFog_SendToClient( pEntity );
+	EnvWeather_SendToClient( pEntity );
 
 	// Reset interpolation during first frame
 	pPlayer->pev->effects |= EF_NOINTERP;
@@ -761,6 +767,7 @@ void ServerActivate( edict_t *pEdictList, int edictCount, int clientMax )
 	// Link user messages here to make sure first client can get them...
 	LinkUserMessages();
 	EnvFog_Init();
+	EnvWeather_Init();
 }
 
 /*
@@ -1138,7 +1145,49 @@ void SetupVisibility( edict_t *pViewEntity, edict_t *pClient, unsigned char **pv
 		}
 	}
 
-	*pvs = ENGINE_SET_PVS( org );
+	unsigned char *viewPVS = ENGINE_SET_PVS( org );
+	*pvs = viewPVS;
+
+	// A 3D sky camera needs both the player's leaves and the remote camera's
+	// leaves. Copy the first PVS before requesting the second one because the
+	// engine reuses its internal buffer for ENGINE_SET_PVS().
+	if( viewPVS )
+	{
+		CBaseEntity *pSkyCamera = NULL;
+		CBaseEntity *pSearch = NULL;
+		while( ( pSearch = UTIL_FindEntityByClassname( pSearch, "env_sky" ) ) != NULL )
+		{
+			if( FBitSet( pSearch->pev->effects, EF_SKYCAMERA ) )
+			{
+				pSkyCamera = pSearch;
+				break;
+			}
+		}
+
+		if( pSkyCamera )
+		{
+			memcpy( g_EnvSkyMergedPVS, viewPVS, sizeof( g_EnvSkyMergedPVS ) );
+
+			Vector extraOrigin;
+			if( pView == pSkyCamera->edict() )
+			{
+				extraOrigin = pClient->v.origin + pClient->v.view_ofs;
+				if( pClient->v.flags & FL_DUCKING )
+					extraOrigin = extraOrigin + ( VEC_HULL_MIN - VEC_DUCK_HULL_MIN );
+			}
+			else
+				extraOrigin = pSkyCamera->pev->origin;
+
+			unsigned char *extraPVS = ENGINE_SET_PVS( extraOrigin );
+			if( extraPVS )
+			{
+				for( unsigned int i = 0; i < sizeof( g_EnvSkyMergedPVS ); ++i )
+					g_EnvSkyMergedPVS[i] |= extraPVS[i];
+				*pvs = g_EnvSkyMergedPVS;
+			}
+		}
+	}
+
 	*pas = ENGINE_SET_PAS( org );
 }
 
