@@ -5,6 +5,7 @@ on:
     branches:
       - feature/jolt-physbox-core
       - feature/jphys-runtime-auto-cache
+      - fix/jphys-shared-pmove-trace
   pull_request:
     branches:
       - master
