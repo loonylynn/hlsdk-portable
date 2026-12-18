@@ -3043,26 +3043,58 @@ namespace
 			if( g_brushModelShapes[i].modelIndex == modelIndex )
 				return g_brushModelShapes[i].shape;
 
-		if( !g_brushCollisionMeshAPI || !g_brushCollisionMeshAPI->GetMeshInfo ||
-			!g_brushCollisionMeshAPI->GetMeshData )
+		const bool hasMaterialAPI =
+			g_brushCollisionMeshMaterialAPI &&
+			g_brushCollisionMeshMaterialAPI->version == XASH_BRUSH_COLLISION_MATERIAL_API_VERSION &&
+			g_brushCollisionMeshMaterialAPI->GetMeshInfo &&
+			g_brushCollisionMeshMaterialAPI->GetMeshData;
+		const bool hasLegacyAPI =
+			g_brushCollisionMeshAPI &&
+			g_brushCollisionMeshAPI->version == XASH_BRUSH_COLLISION_MESH_API_VERSION &&
+			g_brushCollisionMeshAPI->GetMeshInfo &&
+			g_brushCollisionMeshAPI->GetMeshData;
+		if( !hasMaterialAPI && !hasLegacyAPI )
 			return Ref<Shape>();
 
 		uint32_t vertexCount = 0;
 		uint32_t indexCount = 0;
-		if( !g_brushCollisionMeshAPI->GetMeshInfo( modelIndex, &vertexCount, &indexCount ) ||
-			vertexCount < 3 || indexCount < 3 || ( indexCount % 3 ) != 0 ||
+		uint32_t triangleCount = 0;
+		const bool meshInfoOK = hasMaterialAPI
+			? g_brushCollisionMeshMaterialAPI->GetMeshInfo(
+				modelIndex, &vertexCount, &indexCount, &triangleCount )
+			: g_brushCollisionMeshAPI->GetMeshInfo(
+				modelIndex, &vertexCount, &indexCount );
+		if( !meshInfoOK || vertexCount < 3 || indexCount < 3 ||
+			( indexCount % 3 ) != 0 ||
+			( hasMaterialAPI && triangleCount != indexCount / 3u ) ||
 			vertexCount > 500000u || indexCount > 3000000u )
 			return Ref<Shape>();
 
 		std::vector<float> sourceVertices( static_cast<size_t>( vertexCount ) * 3 );
 		std::vector<uint32_t> sourceIndices( indexCount );
-		if( !g_brushCollisionMeshAPI->GetMeshData(
-			modelIndex,
-			sourceVertices.data(),
-			vertexCount,
-			sourceIndices.data(),
-			indexCount ) )
+		std::vector<char> sourceTextureNames;
+		bool meshDataOK = false;
+		if( hasMaterialAPI )
+		{
+			sourceTextureNames.resize(
+				static_cast<size_t>( triangleCount ) * XASH_COLLISION_TEXTURE_NAME_LENGTH, 0 );
+			meshDataOK = g_brushCollisionMeshMaterialAPI->GetMeshData(
+				modelIndex,
+				sourceVertices.data(), vertexCount,
+				sourceIndices.data(), indexCount,
+				sourceTextureNames.data(), triangleCount );
+		}
+		else
+		{
+			meshDataOK = g_brushCollisionMeshAPI->GetMeshData(
+				modelIndex,
+				sourceVertices.data(), vertexCount,
+				sourceIndices.data(), indexCount );
+		}
+		if( !meshDataOK )
 			return Ref<Shape>();
+
+		JPhys_EnsureSurfaceMaterials();
 
 		VertexList vertices;
 		IndexedTriangleList triangles;
@@ -3086,10 +3118,19 @@ namespace
 			const uint32_t i2 = sourceIndices[i + 2];
 			if( i0 >= vertexCount || i1 >= vertexCount || i2 >= vertexCount )
 				return Ref<Shape>();
-			triangles.emplace_back( i0, i1, i2, 0 );
+
+			uint8_t materialIndex = 0;
+			if( hasMaterialAPI )
+			{
+				const char *textureName = sourceTextureNames.data() +
+					static_cast<size_t>( i / 3u ) * XASH_COLLISION_TEXTURE_NAME_LENGTH;
+				materialIndex = JPhys_GetSurfaceMaterialIndex( textureName );
+			}
+			triangles.emplace_back( i0, i1, i2, materialIndex );
 		}
 
 		MeshShapeSettings meshSettings( std::move( vertices ), std::move( triangles ) );
+		meshSettings.mMaterials = g_jphysSurfaceMaterialList;
 		meshSettings.mMaxTrianglesPerLeaf = 8;
 		meshSettings.mBuildQuality = MeshShapeSettings::EBuildQuality::FavorRuntimePerformance;
 
@@ -3098,7 +3139,7 @@ namespace
 		{
 			ALERT(
 				at_console,
-				"[Jolt physics] Jolt could not build inline brush model %d collision mesh.\n",
+				"[Jolt physics] Jolt could not build inline brush model %d collision mesh.\\n",
 				modelIndex
 			);
 			return Ref<Shape>();
@@ -3111,10 +3152,11 @@ namespace
 
 		ALERT(
 			at_console,
-			"[Jolt physics] Cached inline brush model %d: %u vertices, %u triangles.\n",
+			"[Jolt physics] Cached inline brush model %d: %u vertices, %u triangles (%s).\\n",
 			modelIndex,
 			vertexCount,
-			indexCount / 3
+			indexCount / 3,
+			hasMaterialAPI ? "per-face materials" : "legacy fallback materials"
 		);
 		return cachedShape.shape;
 	}
