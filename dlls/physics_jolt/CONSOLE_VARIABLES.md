@@ -19,7 +19,7 @@ The controls below are registered by the server game DLL. They apply to the Jolt
 | Variable | Default | Description |
 |---|---:|---|
 | `sv_jphys_push_scale` | `1.0` | Source `phys_pushscale` analogue: multiplies damage/weapon impulse applied to Jolt-owned `func_physbox` props. Clamped to 0–4; `0` suppresses those impulses. It does not change player-controller push limits. |
-| `sv_jphys_impact_force_scale` | `1.0` | Source `phys_impactforcescale` analogue: global multiplier on ragdoll weapon, trace, and blast impulses. Clamped to 0–4 and multiplied by the weapon-specific or blast-specific scale. |
+| `sv_jphys_ragdoll_impact_scale` | `1.0` | Global multiplier on externally applied ragdoll weapon, trace, direct-hit, and blast impulses. Clamped to 0–4 and multiplied by the weapon-specific or blast-specific scale. |
 | `sv_jphys_player_push_mass` | `350` | Maximum dynamic-body mass eligible for the player-controller push response. |
 | `sv_jphys_player_push_speed` | `50` | Base speed threshold/limit used by the player-controller push response. |
 | `sv_jphys_player_throw_force` | `1000` | Force applied when a player throws a held prop. |
