@@ -22,6 +22,10 @@
 // Event was invoked with stated angles
 #define FEVENT_ANGLES	( 1<<1 )
 
+// Reserved marker: client-predicted firing events use their supplied independent aim angles.
+// Keep this positive and within a signed 16-bit event parameter.
+#define EVENT_IPARAM2_EXPLICIT_ANGLES	0x4A31
+
 typedef struct event_args_s
 {
 	int		flags;
