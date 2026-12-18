@@ -12,6 +12,7 @@
 #include "xash_physint.h"
 #include "xash_jphys.h"
 #include "xash_jphys_builder.h"
+#include "xash_jphys_trace.h"
 #include "physics_jolt/shadow_controller.h"
 #include "physics_jolt/contact_snapshot.h"
 #include "physics_jolt/friction_snapshot.h"
@@ -479,6 +480,7 @@ namespace
 		int entityIndex;
 		int serialNumber;
 		int modelIndex;
+		XASHJPhysTrace::Model traceModel;
 		JoltPhysicsBackend::PhysicsObject *physicsObject;
 		float nextPlayerPushDebugTime;
 
@@ -3508,6 +3510,7 @@ namespace
 		if( !g_jphysWorld.initialized || !g_jphysWorld.system ||
 			!prop.IsAlive() || prop.GetBodyID().IsInvalid() ||
 			!prop.physicsObject || !prop.physicsObject->IsCollisionEnabled() ||
+			prop.traceModel.pieces.empty() ||
 			!start || !mins || !maxs || !end )
 			return false;
 
@@ -3515,205 +3518,42 @@ namespace
 		if( !bodyInterface.IsAdded( prop.GetBodyID() ) )
 			return false;
 
-		float center[3];
-		for( int axis = 0; axis < 3; ++axis )
-		{
-			if( !std::isfinite( start[axis] ) ||
-				!std::isfinite( end[axis] ) ||
-				!std::isfinite( mins[axis] ) ||
-				!std::isfinite( maxs[axis] ) ||
-				maxs[axis] < mins[axis] )
-				return false;
-
-			center[axis] = ( mins[axis] + maxs[axis] ) * 0.5f;
-		}
-		const Vec3 halfExtents(
-			( maxs[0] - mins[0] ) * 0.5f,
-			( maxs[1] - mins[1] ) * 0.5f,
-			( maxs[2] - mins[2] ) * 0.5f
-		);
-
-		Ref<Shape> movingShape = JPhys_GetTraceHullShape( halfExtents );
-		if( !movingShape.GetPtr() )
+		RVec3 bodyPosition;
+		Quat bodyRotation;
+		if( !prop.physicsObject->GetPositionAndRotation(
+			bodyInterface, bodyPosition, bodyRotation ) )
 			return false;
 
-		const Vec3 displacement(
-			end[0] - start[0], end[1] - start[1], end[2] - start[2] );
-		const RVec3 startCenter(
-			start[0] + center[0], start[1] + center[1], start[2] + center[2] );
-		const RVec3 endCenter(
-			end[0] + center[0], end[1] + center[1], end[2] + center[2] );
-		const RMat44 startTransform =
-			RMat44::sRotationTranslation( Quat::sIdentity(), startCenter );
-		const RMat44 endTransform =
-			RMat44::sRotationTranslation( Quat::sIdentity(), endCenter );
-		const NPCPhysicsSingleBodyFilter bodyFilter( prop.GetBodyID() );
-		const NarrowPhaseQuery &query = g_jphysWorld.system->GetNarrowPhaseQuery();
+		const float entityOrigin[3] = {
+			static_cast<float>( bodyPosition.GetX() ),
+			static_cast<float>( bodyPosition.GetY() ),
+			static_cast<float>( bodyPosition.GetZ() )
+		};
+		const float quaternion[4] = {
+			bodyRotation.GetX(), bodyRotation.GetY(),
+			bodyRotation.GetZ(), bodyRotation.GetW()
+		};
 
-		// GoldSrc PMove deliberately traces the player hull down to stay
-		// grounded. Its next horizontal move (and stationary endpoint re-test)
-		// can start a few units inside a Jolt physbox. Treat a shallow upward
-		// support overlap as ground, not as a startsolid/allsolid player trap.
-		CollideShapeSettings overlapSettings;
-		overlapSettings.mBackFaceMode = EBackFaceMode::CollideWithBackFaces;
-		AllHitCollisionCollector<CollideShapeCollector> startOverlap;
-		const RVec3 startBaseOffset = startTransform.GetTranslation();
-		query.CollideShape(
-			movingShape.GetPtr(), Vec3::sReplicate( 1.0f ),
-			startTransform, overlapSettings, startBaseOffset,
-			startOverlap, BroadPhaseLayerFilter(), ObjectLayerFilter(), bodyFilter
-		);
+		XASHJPhysTrace::Result sharedResult;
+		if( !XASHJPhysTrace::Trace(
+			prop.traceModel, quaternion, entityOrigin,
+			start, mins, maxs, end, sharedResult ) )
+			return false;
 
-		RVec3 castStartCenter = startCenter;
-		const CollideShapeResult *deepestOverlap = NULL;
-		const CollideShapeResult *supportOverlap = NULL;
-		float deepestDepth = 0.0f;
-		float supportDepth = 0.0f;
-		Vec3 supportNormal = Vec3::sZero();
-		for( size_t i = 0; i < startOverlap.mHits.size(); ++i )
-		{
-			const CollideShapeResult &hit = startOverlap.mHits[i];
-			if( hit.mPenetrationDepth <= 0.001f )
-				continue;
-			if( hit.mPenetrationDepth > deepestDepth )
-			{
-				deepestDepth = hit.mPenetrationDepth;
-				deepestOverlap = &hit;
-			}
-			const Vec3 normal = JPhys_TraceContactNormal(
-				hit.mPenetrationAxis, displacement );
-			if( normal.GetZ() > 0.70f && hit.mPenetrationDepth > supportDepth )
-			{
-				supportDepth = hit.mPenetrationDepth;
-				supportOverlap = &hit;
-				supportNormal = normal;
-			}
-		}
-
-		const bool shallowSupport = supportOverlap && supportDepth <= 4.0f &&
-			( !deepestOverlap || deepestDepth <= supportDepth + 0.001f );
-		if( shallowSupport )
-		{
-			const Vec3 contactPoint(
-				float( startBaseOffset.GetX() ) + supportOverlap->mContactPointOn2.GetX(),
-				float( startBaseOffset.GetY() ) + supportOverlap->mContactPointOn2.GetY(),
-				float( startBaseOffset.GetZ() ) + supportOverlap->mContactPointOn2.GetZ() );
-			if( displacement.GetZ() < -0.001f )
-			{
-				// A downward support probe should hit the top at fraction zero,
-				// but must not report the player as trapped in an allsolid volume.
-				trace.hit = true;
-				trace.startSolid = true;
-				trace.allSolid = false;
-				trace.fraction = 0.0f;
-				trace.endPosition = Vec3( start[0], start[1], start[2] );
-				trace.planeNormal = supportNormal;
-				trace.planeDistance = supportNormal.Dot( contactPoint );
-				trace.contactPoint = contactPoint;
-				return true;
-			}
-			// For horizontal, upward and stationary re-tests, move only the
-			// temporary sweep origin beyond the support plane. Keep the trace
-			// end position measured from the original GoldSrc start.
-			const float correction = supportDepth + 0.02f;
-			castStartCenter = RVec3(
-				startCenter.GetX() + supportNormal.GetX() * correction,
-				startCenter.GetY() + supportNormal.GetY() * correction,
-				startCenter.GetZ() + supportNormal.GetZ() * correction
-			);
-		}
-		else if( deepestOverlap )
-		{
-			const Vec3 normal = JPhys_TraceContactNormal(
-				deepestOverlap->mPenetrationAxis, displacement );
-			const Vec3 contactPoint(
-				float( startBaseOffset.GetX() ) + deepestOverlap->mContactPointOn2.GetX(),
-				float( startBaseOffset.GetY() ) + deepestOverlap->mContactPointOn2.GetY(),
-				float( startBaseOffset.GetZ() ) + deepestOverlap->mContactPointOn2.GetZ() );
-			if( deepestDepth > 1.0f )
-			{
-				trace.startSolid = true;
-				trace.fraction = 1.0f;
-				trace.endPosition = Vec3( end[0], end[1], end[2] );
-				trace.planeNormal = normal;
-				trace.planeDistance = normal.Dot( contactPoint );
-				trace.contactPoint = contactPoint;
-
-				AnyHitCollisionCollector<CollideShapeCollector> endOverlap;
-				const RVec3 endBaseOffset = endTransform.GetTranslation();
-				query.CollideShape(
-					movingShape.GetPtr(), Vec3::sReplicate( 1.0f ),
-					endTransform, overlapSettings, endBaseOffset,
-					endOverlap, BroadPhaseLayerFilter(), ObjectLayerFilter(), bodyFilter
-				);
-				trace.allSolid = endOverlap.HadHit() &&
-					endOverlap.mHit.mPenetrationDepth > 0.001f;
-				trace.hit = trace.allSolid;
-				if( trace.allSolid )
-				{
-					trace.fraction = 0.0f;
-					trace.endPosition = Vec3( start[0], start[1], start[2] );
-				}
-				return true;
-			}
-			const float correction = deepestDepth + 0.02f;
-			castStartCenter = RVec3(
-				startCenter.GetX() + normal.GetX() * correction,
-				startCenter.GetY() + normal.GetY() * correction,
-				startCenter.GetZ() + normal.GetZ() * correction
-			);
-		}
-
-		const RMat44 castStartTransform =
-			RMat44::sRotationTranslation( Quat::sIdentity(), castStartCenter );
-		const RVec3 castStartBaseOffset = castStartTransform.GetTranslation();
-
-		// Match VPhysics-Jolt's Source-compatible sweep defaults. A moving
-		// player hull should stop at the first front-face contact; back-face
-		// and deepest-point hits can snag the hull around convex prop edges.
-		ShapeCastSettings castSettings;
-		castSettings.SetBackFaceMode( EBackFaceMode::IgnoreBackFaces );
-		castSettings.mUseShrunkenShapeAndConvexRadius = false;
-		castSettings.mReturnDeepestPoint = false;
-		const RShapeCast shapeCast(
-			movingShape.GetPtr(),
-			Vec3::sReplicate( 1.0f ),
-			castStartTransform,
-			displacement
-		);
-		ClosestHitCollisionCollector<CastShapeCollector> collector;
-		query.CastShape(
-			shapeCast,
-			castSettings,
-			castStartBaseOffset,
-			collector,
-			BroadPhaseLayerFilter(),
-			ObjectLayerFilter(),
-			bodyFilter
-		);
-
-		if( !collector.HadHit() )
-			return true;
-
-		const ShapeCastResult &hit = collector.mHit;
-		if( !std::isfinite( hit.mFraction ) )
-			return true;
-
-		trace.hit = true;
-		trace.fraction = (std::max)( 0.0f, (std::min)( hit.mFraction, 1.0f ) );
+		trace.hit = sharedResult.hit;
+		trace.startSolid = sharedResult.startSolid;
+		trace.allSolid = sharedResult.allSolid;
+		trace.fraction = sharedResult.fraction;
 		trace.endPosition = Vec3(
-			start[0] + displacement.GetX() * trace.fraction,
-			start[1] + displacement.GetY() * trace.fraction,
-			start[2] + displacement.GetZ() * trace.fraction );
-		trace.planeNormal = JPhys_TraceContactNormal(
-			hit.mPenetrationAxis, displacement );
-
-		const Vec3 contactPoint(
-			float( castStartBaseOffset.GetX() ) + hit.mContactPointOn2.GetX(),
-			float( castStartBaseOffset.GetY() ) + hit.mContactPointOn2.GetY(),
-			float( castStartBaseOffset.GetZ() ) + hit.mContactPointOn2.GetZ() );
-		trace.planeDistance = trace.planeNormal.Dot( contactPoint );
-		trace.contactPoint = contactPoint;
+			sharedResult.endPosition.x,
+			sharedResult.endPosition.y,
+			sharedResult.endPosition.z );
+		trace.planeNormal = Vec3(
+			sharedResult.normal.x,
+			sharedResult.normal.y,
+			sharedResult.normal.z );
+		trace.planeDistance = sharedResult.planeDistance;
+		trace.contactPoint = Vec3::sZero();
 		return true;
 	}
 
@@ -10110,6 +9950,25 @@ int JPhys_CreateDynamicProp(
 		return FALSE;
 	}
 
+	/*
+	 * Keep the exact baked convex pieces alongside the Jolt body. PMove
+	 * clipping uses the same piece data and sweep implementation on both
+	 * client and server; Jolt still owns the body and rigid-body solver.
+	 */
+	NPCPhysicsDynamicProp prop;
+	if( g_jphysSidecarData.empty() ||
+		!XASHJPhysTrace::LoadModel(
+			g_jphysSidecarData.data(), g_jphysSidecarData.size(),
+			static_cast<uint32_t>( bspModelIndex ), prop.traceModel ) )
+	{
+		ALERT(
+			at_console,
+			"[Jolt physbox] Refusing entity %d: shared PMove trace data is unavailable for model *%d.\\n",
+			ENTINDEX( ent ), static_cast<int>( bspModelIndex )
+		);
+		return FALSE;
+	}
+
 	if( !std::isfinite( density ) || density <= 0.0f )
 		density = 100.0f;
 	if( !std::isfinite( friction ) )
@@ -10200,7 +10059,6 @@ int JPhys_CreateDynamicProp(
 		return FALSE;
 	}
 
-	NPCPhysicsDynamicProp prop;
 	prop.entity = ent;
 	prop.entityIndex = ENTINDEX( ent );
 	prop.serialNumber = ent->serialnumber;
