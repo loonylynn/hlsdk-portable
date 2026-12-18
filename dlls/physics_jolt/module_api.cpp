@@ -22,6 +22,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <utility>
 
 namespace
 {
@@ -39,6 +40,21 @@ namespace
 	};
 
 	Runtime *g_activeRuntime = nullptr;
+
+	// Jolt classes override operator new and intentionally do not provide
+	// a std::nothrow overload. Allocate through Jolt's allocator, then use
+	// the class-provided placement-new overload so delete still pairs with
+	// JPH::Free. This preserves explicit allocation-failure checks without
+	// bypassing Jolt's allocator.
+	template<typename T, typename... Args>
+	static T *JPhys_NewJoltObject( Args &&...args )
+	{
+		void *memory = JPH::Allocate( sizeof( T ) );
+		if( !memory )
+			return nullptr;
+
+		return new ( memory ) T( std::forward<Args>( args )... );
+	}
 
 	static void JPhys_UnregisterRuntimeTypes()
 	{
@@ -64,7 +80,7 @@ namespace
 			return 0;
 
 		RegisterDefaultAllocator();
-		Factory::sInstance = new ( std::nothrow ) Factory();
+		Factory::sInstance = JPhys_NewJoltObject<Factory>();
 		if( !Factory::sInstance )
 			return 0;
 
@@ -79,8 +95,8 @@ namespace
 
 		runtime->jobs.Init( 2048 );
 		runtime->tempAllocator.reset(
-			new ( std::nothrow ) TempAllocatorImpl( 16 * 1024 * 1024 ) );
-		runtime->system.reset( new ( std::nothrow ) PhysicsSystem() );
+			JPhys_NewJoltObject<TempAllocatorImpl>( 16 * 1024 * 1024 ) );
+		runtime->system.reset( JPhys_NewJoltObject<PhysicsSystem>() );
 
 		if( !runtime->tempAllocator || !runtime->system )
 		{
