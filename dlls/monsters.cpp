@@ -611,6 +611,19 @@ void CBaseMonster::MonsterThink( void )
 			ALERT( at_error, "Schedule stalled!!\n" );
 	}
 #endif
+
+	// Apply the Project low-violence option to ordinary GoldSrc corpses too.
+	// Wait for the death sequence to finish and the body to land so the fade
+	// does not cut off the death animation or freeze a falling NPC mid-air.
+	if( m_MonsterState == MONSTERSTATE_DEAD &&
+		m_fSequenceFinished &&
+		( pev->flags & FL_ONGROUND ) &&
+		CVAR_GET_FLOAT( "sv_npc_vphysics_low_violence" ) >= 0.5f &&
+		!NPCPhysics_IsRagdollEntity( edict() ) )
+	{
+		FadeMonster();
+		return;
+	}
 }
 
 //=========================================================

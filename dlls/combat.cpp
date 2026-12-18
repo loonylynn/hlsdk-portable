@@ -540,6 +540,11 @@ void CBaseMonster::CallGibMonster( void )
 			fade = TRUE;
 	}
 
+	// The Project low-violence option suppresses all NPC gibs, including
+	// damage-triggered overkill gibs that would otherwise bypass ragdoll fading.
+	if( CVAR_GET_FLOAT( "sv_npc_vphysics_low_violence" ) >= 0.5f )
+		fade = TRUE;
+
 	pev->takedamage = DAMAGE_NO;
 	pev->solid = SOLID_NOT;// do something with the body. while monster blows up
 
@@ -605,6 +610,8 @@ void CBaseMonster::Killed( entvars_t *pevAttacker, int iGib )
 	const BOOL shouldGib = ShouldGibMonster( iGib );
 	const BOOL hasJoltRagdoll = ( pev->flags & FL_MONSTER ) &&
 		iGib != GIB_ALWAYS && NPCPhysics_HasRagdollDefinition( ENT( pev ) );
+	const BOOL lowViolence =
+		CVAR_GET_FLOAT( "sv_npc_vphysics_low_violence" ) >= 0.5f;
 	BOOL violenceAllowsGibs = TRUE;
 	if( HasHumanGibs() )
 		violenceAllowsGibs = CVAR_GET_FLOAT( "violence_hgibs" ) != 0.0f;
@@ -632,10 +639,12 @@ void CBaseMonster::Killed( entvars_t *pevAttacker, int iGib )
 		);
 	}
 
-	// Do not let a Jolt rig bypass GoldSrc low-violence gib suppression.
-	// CallGibMonster() already selects the stock corpse-fade path when the
-	// relevant human/alien gib cvar is disabled.
-	if( shouldGib && ( !hasJoltRagdoll || !violenceAllowsGibs ) )
+	// In Project low-violence mode a rigged NPC still gets its articulated
+	// death pose, then fades while Jolt keeps simulating it. Without a rig
+	// (or if ragdolls are disabled by the stock violence settings), use the
+	// normal GoldSrc/Blue Shift FadeMonster path instead.
+	if( shouldGib && ( !hasJoltRagdoll ||
+		( !violenceAllowsGibs && !lowViolence ) ) )
 	{
 		CallGibMonster();
 		return;

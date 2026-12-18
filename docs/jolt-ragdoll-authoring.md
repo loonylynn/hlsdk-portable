@@ -316,26 +316,43 @@ This render-only fade is updated server-side and the carrier is removed when
 the fade completes. The transferable ragdoll snapshot is cleared at retirement
 so a fading corpse cannot be restored after a level transition.
 
-Source-style global low-violence retirement is available through:
+## Low-violence NPC corpse fading
+
+The Project features setting is backed by the archived server cvar:
 
 ```text
 sv_npc_vphysics_low_violence 0
 ```
 
-Set it to `1` to force both ordinary and important ragdoll limits to zero.
-Existing and newly created Jolt corpses are then released from physics and
-fade using the retirement settings below. This is a server-wide setting, not
-a per-client visual preference.
+Set it to `1` to suppress NPC gibs and fade all NPC corpses. This is a
+server-wide gameplay setting, not a per-client rendering preference.
 
-The standard GoldSrc violence cvars are also respected by the Jolt handoff:
-`violence_hblood` and `violence_ablood` suppress attached impact marks for
-the corresponding blood type. If `violence_hgibs` or `violence_agibs` is
-disabled, a death that would otherwise cross the overkill-gib threshold uses
-GoldSrc's existing no-gibs corpse fade path instead of creating a Jolt
-ragdoll. Ordinary lethal deaths still become physical ragdolls unless the
-global `sv_npc_vphysics_low_violence` mode is enabled.
+Rigged NPCs still enter the Jolt ragdoll path. The server sends the first
+articulated pose before starting the alpha fade; Jolt simulation and pose
+snapshots continue throughout the fade. The body is removed and its physics
+resources are released only after the fade reaches zero. This deliberately
+does not force the ragdoll pool limits to zero, which previously retired a
+new rig before its first pose could be delivered.
 
-Fade behavior is configurable:
+NPCs without a usable `.jrag` definition follow the normal GoldSrc death
+path. Their death animation and fall are allowed to finish; once the sequence
+has ended and the body is on the ground, the server uses
+`CBaseMonster::FadeMonster()` and GoldSrc's `SUB_StartFadeOut` /
+`SUB_FadeOut` think sequence, matching the classic Blue Shift corpse-fade
+approach. Overkill deaths that would normally spawn gibs also use this
+no-gibs fade path while low-violence mode is enabled.
+
+The `sv_npc_vphysics_fade_time` cvar controls the duration of the active
+Jolt-ragdoll fade (default two seconds). The separate
+`sv_npc_vphysics_fade_on_retire` option continues to control the render-only
+fade used when an ordinary LRU pool limit retires a ragdoll. If a low-violence
+ragdoll is retired by the pool while already fading, its current alpha and
+remaining fade time are preserved.
+
+The standard GoldSrc violence cvars remain supported. When
+`violence_hgibs` or `violence_agibs` is disabled without Project
+low-violence mode, an overkill death follows the stock no-gibs corpse fade
+path instead of creating a Jolt ragdoll.
 
 ```text
 sv_npc_vphysics_fade_on_retire 1
