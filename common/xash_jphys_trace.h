@@ -591,7 +591,7 @@ namespace XASHJPhysTrace
 		PieceInterval nearestStart;
 		for( size_t i = 0; i < intervalCount; ++i )
 		{
-			if( intervals[i].startInside )
+			if( intervals[i].startInside && intervals[i].startDepth > 0.001f )
 			{
 				startSolid = true;
 				if( !hasNearestStart || intervals[i].startDepth < nearestStart.startDepth )
