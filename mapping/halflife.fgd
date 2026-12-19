@@ -2494,6 +2494,51 @@
 @PointClass base(Targetname, RenderFields, Angles) size(-90 -90 0, 90 90 220 ) studio("models/fungus(large).mdl") = xen_spore_large : "Xen Spore (large)" []
 
 // ============================================================================
+// Project extension: Source-compatible env_fire
+//
+// Gameplay keys and spawnflag values mirror Source SDK env_fire. The current
+// GoldSrc renderer uses a single animated CSprite (sprites/fire.spr); smoke,
+// glow overlays, and the Source plasma particle effect are not part of this
+// sprite-only implementation.
+
+@PointClass base(Targetname, Angles) size(-8 -8 0, 8 8 8) color(255 128 32) = env_fire : "Animated fire that damages nearby entities and transfers heat to other env_fire entities."
+[
+	health(integer) : "Duration / fuel (seconds; 0 = infinite)" : 30
+	firesize(integer) : "Fire size / height" : 64
+	fireattack(integer) : "Time to grow to full strength (seconds)" : 4
+	firetype(choices) : "Fire type" : 0 =
+	[
+		0 : "Natural"
+		1 : "Plasma (energy damage; same sprite)"
+	]
+	ignitionpoint(float) : "Ignition point / initial heat absorption" : 32
+	damagescale(float) : "Burn damage multiplier" : 1.0
+	StartDisabled(choices) : "Start disabled" : 0 =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
+	input StartFire(void) : "Start the fire"
+	input Extinguish(float) : "Extinguish the fire over the specified number of seconds"
+	input ExtinguishTemporary(float) : "Temporarily extinguish the fire over the specified number of seconds"
+	input Enable(void) : "Enable the fire entity"
+	input Disable(void) : "Disable and extinguish the fire"
+	output OnIgnited(void) : "Fired when the fire ignites"
+	output OnExtinguished(void) : "Fired when the fire goes out"
+	spawnflags(flags) =
+	[
+		1 : "Infinite duration" : 0
+		2 : "Smokeless (no separate smoke layer in sprite mode)" : 0
+		4 : "Start on" : 0
+		8 : "Start full" : 0
+		16 : "Don't drop to floor" : 0
+		32 : "No glow (no separate glow layer in sprite mode)" : 0
+		128 : "Delete when out" : 0
+		256 : "Visible from above (not used by sprite mode)" : 0
+	]
+]
+
+// ============================================================================
 // Project extension: env_fog
 
 @PointClass base(Targetname) color(128 160 192) = env_fog : "Map-wide atmospheric fog controller. Only one env_fog controller is active at a time. Inputs accept USE_ON, USE_OFF and USE_TOGGLE activations."

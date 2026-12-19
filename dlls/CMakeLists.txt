@@ -68,6 +68,7 @@ set (SVDLL_SOURCES
 	doors.cpp
 	effects.cpp
 	env_fog.cpp
+	env_fire.cpp
 	egon.cpp
 	explode.cpp
 	flyingmonster.cpp
