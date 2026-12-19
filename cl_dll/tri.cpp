@@ -16,6 +16,7 @@
 #include "entity_state.h"
 #include "cl_entity.h"
 #include "triangleapi.h"
+#include "env_fire_smoke.h"
 
 extern "C"
 {
@@ -110,6 +111,7 @@ Render any triangles with transparent rendermode needs here
 */
 void DLLEXPORT HUD_DrawTransparentTriangles( void )
 {
+	EnvFireSmoke_Draw();
 #if TEST_IT
 //	Draw_Triangles();
 #endif

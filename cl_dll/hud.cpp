@@ -29,6 +29,7 @@
 #include "vgui_TeamFortressViewport.h"
 #include "ragdoll.h"
 #include "env_fog.h"
+#include "env_fire_smoke.h"
 
 #include "demo.h"
 #include "demo_api.h"
@@ -403,6 +404,7 @@ int __MsgFunc_AllowSpec( const char *pszName, int iSize, void *pbuf )
 void CHud::Init( void )
 {
 	gEngfuncs.pfnHookUserMsg( "EnvFog", EnvFog_MsgFunc );
+	gEngfuncs.pfnHookUserMsg( "EnvFire", EnvFireSmoke_MsgFunc );
 	EnvFog_RegisterCommands();
 	HOOK_MESSAGE( Logo );
 	HOOK_MESSAGE( ResetHUD );
