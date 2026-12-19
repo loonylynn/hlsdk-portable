@@ -220,6 +220,14 @@ public:
 		if( !parent || ambiguous )
 			return;
 
+		CaptureParentOffset( parent );
+	}
+
+	void CaptureParentOffset( CBaseEntity *parent )
+	{
+		if( m_bHasParentOffset || !parent || !parent->pev )
+			return;
+
 		UTIL_MakeVectors( parent->pev->angles );
 		const Vector forward( gpGlobals->v_forward[0], gpGlobals->v_forward[1], gpGlobals->v_forward[2] );
 		const Vector right( gpGlobals->v_right[0], gpGlobals->v_right[1], gpGlobals->v_right[2] );
@@ -538,6 +546,9 @@ private:
 				return false;
 			}
 			out->entity = ENT( parentMatch->pev );
+			// If the parent appeared later in the map entity list, capture the
+			// anchor offset now that both entities are available.
+			anchor->CaptureParentOffset( parentMatch );
 			if( anchor->HasParentOffset() )
 			{
 				UTIL_MakeVectors( parentMatch->pev->angles );
