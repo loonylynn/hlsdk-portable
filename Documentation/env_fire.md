@@ -6,7 +6,7 @@
 
 The default sprite path is **`sprites/fire.spr`**. The entity uses the native `CSprite` class, sets its animation rate to 10 frames per second, and scales the sprite with the fire's heat. Supply an animated sprite at that exact path in the game directory to replace the default appearance.
 
-The current renderer is intentionally sprite-only. The `Smokeless`, `No glow`, and `Visible from above` flags are accepted to preserve Source map compatibility, but there are no separate smoke or glow layers in this implementation. `firetype=1` uses energy-beam damage while retaining the same flame sprite; it does not create Source's plasma particle effect.
+The flame remains a native animated `CSprite` using `sprites/fire.spr`. Natural fires also drive a client-side 3-D smoke simulation; the smoke renderer loads `sprites/steam1.spr` and falls back to `sprites/steam.spr`. `firetype=1` uses energy-beam damage and a cooler smoke tint, but still uses the same flame sprite rather than Source's plasma particle effect. The `No glow` and `Visible from above` flags are accepted for map compatibility; a separate glow overlay and Source's special above-view flame treatment are not implemented.
 
 ## Keyvalues
 
@@ -44,3 +44,16 @@ GoldSrc provides a generic `Use` callback rather than Source's named input syste
 | `USE_SET` with value = 0 | Enable and start the fire. |
 
 `OnIgnited` and `OnExtinguished` use Source-style newline-separated output records (`targetname,input,parameter,delay,maxfires`). For `env_fire` targets, the bridge dispatches `StartFire`, `Enable`, `Disable`, `Extinguish`, and `ExtinguishTemporary` directly with their Source meanings. The first three record fields are interpreted; delay and fire-count fields are retained in the map data but are not scheduled/enforced by this GoldSrc output bridge.
+
+
+## Smoke simulation
+
+Smoke emission is controlled by the server-side fire state, but the simulation itself runs on each client. This follows Source's separation between the fire entity's smoke/scale flags and the client-owned visual effect, without importing Source's particle system.
+
+The client uses a compact 3-D grid (12 x 12 x 20 cells) per active emitter, with a fixed 0.05-second step. Velocity follows the Stable Fluids sequence from Jos Stam's 1999 SIGGRAPH paper: apply external forces, semi-Lagrangian backtrace advection, implicit diffusion, and pressure projection. Smoke density is then advected through the projected velocity field, diffused, and gradually dissipated. Buoyancy and weak changing ambient forcing provide upward motion and drift. The solver does not use the later 2001 vorticity-confinement extension.
+
+The server sends emitter position, fire size, intensity, and fire type when ignition starts and at a low-frequency heartbeat. It sends a separate stop-emission message when the fire goes out. The client retains its remaining density field and lets it advect and dissipate; extinguishing therefore does not instantly erase smoke already in the air. Late-joining clients receive current emitter states.
+
+Natural fire respects the `Smokeless` spawnflag. Source's plasma path enables smoke regardless of that flag, so this port follows that behaviour. The client currently limits simulation to six concurrent emitters and renders at most 26 density samples per emitter.
+
+The smoke grid uses closed side walls and a floor, with density outflow at the top. It does not collide with world geometry, cast shadows, or modify lighting. Rendering samples the density field and draws sorted camera-facing translucent quads through the GoldSrc client Triangle API; there is no compute-shader or renderer-specific dependency. The client looks for `sprites/steam1.spr` first and `sprites/steam.spr` second; the simulation still runs, but cannot be seen, if neither asset exists.
