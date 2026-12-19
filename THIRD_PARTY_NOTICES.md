@@ -26,3 +26,11 @@ Upstream source references:
 `mapping/halflife.fgd` includes the standard Half-Life 3.0.0.1 game definitions mirrored at https://github.com/valvhammer/hl-fgds. The original base-file header and version comments are retained.
 
 The unified FGD also includes this project's `env_fog` definition and the Featureful advanced map-logic definitions described above. It is the only FGD in `mapping/` and should be loaded as the editor's Half-Life game definition.
+
+
+## Source SDK env_fire behavioural reference — Valve Corporation
+
+Repository: https://github.com/ValveSoftware/source-sdk-2013
+Reference files: `src/game/server/fire.cpp`, `src/game/server/fire.h`, and `src/game/server/fire_smoke.h`.
+
+The GoldSrc `env_fire` implementation uses the Source SDK entity's documented key names, spawnflag values, and gameplay behaviour as a compatibility reference. The implementation is written against GoldSrc/Xash3D entity, trace, save/restore, and `CSprite` APIs; it does not link Source SDK runtime classes or the Source particle system. The original Source SDK repository and its license remain Valve's property.
