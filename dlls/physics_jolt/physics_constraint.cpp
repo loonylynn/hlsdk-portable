@@ -1,5 +1,6 @@
 #include "physics_constraint.h"
 
+#include "physics_environment.h"
 #include "physics_object.h"
 
 namespace JoltPhysicsBackend
@@ -33,6 +34,8 @@ bool PhysicsConstraint::Activate()
 	if( !IsAlive() )
 		return false;
 	m_constraint->SetEnabled( true );
+	if( m_environment )
+		m_environment->WakeConstraintBodies( this );
 	return true;
 }
 

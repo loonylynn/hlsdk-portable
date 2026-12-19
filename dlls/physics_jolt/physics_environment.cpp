@@ -143,33 +143,55 @@ PhysicsConstraint *PhysicsEnvironment::CreateFixedConstraint(
 	PhysicsObject *secondObject,
 	bool autoDetectPoint )
 {
-	if( m_inSimulation || !m_system ||
-		!OwnsObject( firstObject ) || !OwnsObject( secondObject ) ||
-		firstObject == secondObject ||
-		!firstObject->IsAlive() || !secondObject->IsAlive() )
+	// A null first object represents Jolt's immutable world body. The second
+	// object must always be a registered game-owned body.
+	if( m_inSimulation || !m_system || !secondObject ||
+		!OwnsObject( secondObject ) || !secondObject->IsAlive() ||
+		( firstObject &&
+			( !OwnsObject( firstObject ) || firstObject == secondObject ||
+			  !firstObject->IsAlive() ) ) )
 		return nullptr;
 
-	const JPH::BodyID firstBodyID = firstObject->GetBodyID();
 	const JPH::BodyID secondBodyID = secondObject->GetBodyID();
-	if( firstBodyID.IsInvalid() || secondBodyID.IsInvalid() )
+	if( secondBodyID.IsInvalid() )
 		return nullptr;
 
 	const JPH::BodyLockInterfaceNoLock &lockInterface =
 		m_system->GetBodyLockInterfaceNoLock();
-	// FixedConstraintSettings::Create requires mutable Body references.
-	// These write locks are safe here because constraint creation is rejected
-	// while the physics environment is simulating.
-	JPH::BodyLockWrite firstLock( lockInterface, firstBodyID );
-	JPH::BodyLockWrite secondLock( lockInterface, secondBodyID );
-	if( !firstLock.Succeeded() || !secondLock.Succeeded() )
-		return nullptr;
 
 	JPH::FixedConstraintSettings settings;
 	settings.mSpace = JPH::EConstraintSpace::WorldSpace;
 	settings.mAutoDetectPoint = autoDetectPoint;
 
-	JPH::Ref<JPH::Constraint> nativeConstraint =
-		settings.Create( firstLock.GetBody(), secondLock.GetBody() );
+	JPH::Ref<JPH::Constraint> nativeConstraint;
+	if( firstObject )
+	{
+		const JPH::BodyID firstBodyID = firstObject->GetBodyID();
+		if( firstBodyID.IsInvalid() )
+			return nullptr;
+
+		// FixedConstraintSettings::Create requires mutable Body references.
+		// Creation is rejected while the physics environment is simulating.
+		JPH::BodyLockWrite firstLock( lockInterface, firstBodyID );
+		JPH::BodyLockWrite secondLock( lockInterface, secondBodyID );
+		if( !firstLock.Succeeded() || !secondLock.Succeeded() ||
+			( firstLock.GetBody().IsStatic() && secondLock.GetBody().IsStatic() ) )
+			return nullptr;
+
+		nativeConstraint = settings.Create(
+			firstLock.GetBody(), secondLock.GetBody() );
+	}
+	else
+	{
+		JPH::BodyLockWrite secondLock( lockInterface, secondBodyID );
+		if( !secondLock.Succeeded() || secondLock.GetBody().IsStatic() )
+			return nullptr;
+
+		// Keep world in slot zero, matching Source's reference/attached order.
+		nativeConstraint = settings.Create(
+			JPH::Body::sFixedToWorld, secondLock.GetBody() );
+	}
+
 	if( !nativeConstraint.GetPtr() )
 		return nullptr;
 
@@ -182,7 +204,21 @@ PhysicsConstraint *PhysicsEnvironment::CreateFixedConstraint(
 	PhysicsConstraint *result = constraint.get();
 	m_constraints.push_back( std::move( constraint ) );
 	m_system->AddConstraint( nativeConstraint.GetPtr() );
+	WakeConstraintBodies( result );
 	return result;
+}
+
+void PhysicsEnvironment::WakeConstraintBodies( PhysicsConstraint *constraint )
+{
+	if( m_inSimulation || !m_system || !constraint ||
+		!OwnsConstraint( constraint ) || !constraint->IsAlive() )
+		return;
+
+	JPH::BodyInterface &bodyInterface = m_system->GetBodyInterface();
+	if( constraint->m_firstObject )
+		constraint->m_firstObject->Wake( bodyInterface );
+	if( constraint->m_secondObject )
+		constraint->m_secondObject->Wake( bodyInterface );
 }
 
 bool PhysicsEnvironment::DestroyConstraint( PhysicsConstraint *constraint )

@@ -153,6 +153,7 @@ set (SVDLL_SOURCES
 	jphys_server.cpp
 	../common/xash_jphys_builder.cpp
 	func_physbox.cpp
+	phys_constraint.cpp
 	../game_shared/voice_gamemgr.cpp
 	../pm_shared/pm_debug.c
 	../pm_shared/pm_math.c

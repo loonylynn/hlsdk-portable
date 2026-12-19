@@ -78,6 +78,9 @@ public:
 	PhysicsObject *GetObject( std::size_t index ) const;
 
 private:
+	friend class PhysicsConstraint;
+
+	void WakeConstraintBodies( PhysicsConstraint *constraint );
 	void DestroyImmediately( PhysicsObject *object );
 	void DestroyConstraintImmediately( PhysicsConstraint *constraint );
 	void FlushDeleteQueue();

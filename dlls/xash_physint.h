@@ -201,6 +201,12 @@ int JPhys_CreateDynamicProp(
 	float linearDamping,
 	float angularDamping
 );
+int JPhys_CreateFixedConstraint(
+	edict_t *constraintEntity,
+	edict_t *firstEntity,
+	edict_t *secondEntity );
+int JPhys_SetFixedConstraintEnabled( edict_t *constraintEntity, int enabled );
+void JPhys_DestroyFixedConstraint( edict_t *constraintEntity );
 int JPhys_ApplyImpulseToDynamicProp(
 	edict_t *targetEntity,
 	const float *impactPosition,

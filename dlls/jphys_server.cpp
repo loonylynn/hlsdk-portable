@@ -521,6 +521,24 @@ namespace
 
 	};
 
+	struct NPCPhysicsFixedConstraint
+	{
+		int entityIndex;
+		int serialNumber;
+		JoltPhysicsBackend::PhysicsObject *firstObject;
+		JoltPhysicsBackend::PhysicsObject *secondObject;
+		JoltPhysicsBackend::PhysicsConstraint *constraint;
+
+		NPCPhysicsFixedConstraint()
+			: entityIndex( -1 ),
+			  serialNumber( 0 ),
+			  firstObject( NULL ),
+			  secondObject( NULL ),
+			  constraint( NULL )
+		{
+		}
+	};
+
 	struct NPCPhysicsPlayerGrab
 	{
 		int playerEntityIndex;
@@ -1754,6 +1772,7 @@ namespace
 	static std::vector<NPCPhysicsBrushCollider> g_brushColliders;
 	static std::vector<NPCPhysicsActorCollider> g_actorColliders;
 	static std::vector<NPCPhysicsDynamicProp> g_dynamicProps;
+	static std::vector<NPCPhysicsFixedConstraint> g_fixedConstraints;
 	static std::vector<NPCPhysicsPlayerGrab> g_playerGrabs;
 	static std::vector<NPCPhysicsPlayerGrabInputBlock> g_playerGrabInputBlocks;
 	static bool g_brushCollisionUnavailableLogged = false;
@@ -3309,10 +3328,76 @@ namespace
 		g_actorColliders.clear();
 	}
 
+	static int JPhys_FindFixedConstraintIndex( edict_t *entity )
+	{
+		if( !entity || entity->free )
+			return -1;
+		const int entityIndex = ENTINDEX( entity );
+		for( size_t i = 0; i < g_fixedConstraints.size(); ++i )
+		{
+			const NPCPhysicsFixedConstraint &entry = g_fixedConstraints[i];
+			if( entry.entityIndex == entityIndex &&
+				entry.serialNumber == entity->serialnumber )
+				return static_cast<int>( i );
+		}
+		return -1;
+	}
+
+	static void JPhys_RemoveFixedConstraintsForObject(
+		JoltPhysicsBackend::PhysicsObject *object )
+	{
+		if( !object )
+			return;
+		for( size_t i = g_fixedConstraints.size(); i > 0; --i )
+		{
+			NPCPhysicsFixedConstraint &entry = g_fixedConstraints[i - 1];
+			if( entry.firstObject != object && entry.secondObject != object )
+				continue;
+			if( g_jphysWorld.environment && entry.constraint )
+				g_jphysWorld.environment->DestroyConstraint( entry.constraint );
+			g_fixedConstraints.erase( g_fixedConstraints.begin() + ( i - 1 ) );
+		}
+	}
+
+	static void JPhys_RemoveInvalidFixedConstraints()
+	{
+		for( size_t i = g_fixedConstraints.size(); i > 0; --i )
+		{
+			const NPCPhysicsFixedConstraint &entry = g_fixedConstraints[i - 1];
+			if( entry.entityIndex > 0 && gpGlobals &&
+				entry.entityIndex < gpGlobals->maxEntities )
+			{
+				edict_t *entity = INDEXENT( entry.entityIndex );
+				if( entity && !entity->free &&
+					entity->serialnumber == entry.serialNumber &&
+					!( entity->v.flags & FL_KILLME ) )
+					continue;
+			}
+			if( g_jphysWorld.environment && entry.constraint )
+				g_jphysWorld.environment->DestroyConstraint( entry.constraint );
+			g_fixedConstraints.erase( g_fixedConstraints.begin() + ( i - 1 ) );
+		}
+	}
+
+	static void JPhys_DestroyAllFixedConstraints()
+	{
+		if( g_jphysWorld.environment )
+		{
+			for( size_t i = 0; i < g_fixedConstraints.size(); ++i )
+				if( g_fixedConstraints[i].constraint )
+					g_jphysWorld.environment->DestroyConstraint(
+						g_fixedConstraints[i].constraint );
+		}
+		g_fixedConstraints.clear();
+	}
+
 	static void JPhys_DestroyDynamicProp( NPCPhysicsDynamicProp &prop )
 	{
 		if( !prop.physicsObject )
 			return;
+
+		// Remove connected constraints while their body handles remain valid.
+		JPhys_RemoveFixedConstraintsForObject( prop.physicsObject );
 
 		if( g_jphysWorld.environment )
 		{
@@ -8537,6 +8622,7 @@ namespace
 		NPCPhysics_RemoveGibbedRagdolls();
 		NPCPhysics_EnforceRagdollLimits();
 		JPhys_RemoveInvalidDynamicProps();
+		JPhys_RemoveInvalidFixedConstraints();
 		if( g_ragdolls.empty() && g_dynamicProps.empty() )
 		{
 			g_jphysWorld.contactListener.Clear();
@@ -9842,6 +9928,95 @@ int JPhys_HandlePlayerGrabInput(
 
 	return FALSE;
 }
+int JPhys_CreateFixedConstraint(
+	edict_t *constraintEntity,
+	edict_t *firstEntity,
+	edict_t *secondEntity )
+{
+	if( !constraintEntity || constraintEntity->free ||
+		( !firstEntity && !secondEntity ) || !JPhys_Initialize() ||
+		!g_jphysWorld.environment )
+		return FALSE;
+
+	const int existingIndex = JPhys_FindFixedConstraintIndex( constraintEntity );
+	if( existingIndex >= 0 )
+	{
+		const NPCPhysicsFixedConstraint &existing = g_fixedConstraints[existingIndex];
+		return existing.constraint && existing.constraint->IsAlive() ? TRUE : FALSE;
+	}
+
+	if( ( firstEntity && ( firstEntity->free || ( firstEntity->v.flags & FL_KILLME ) ) ) ||
+		( secondEntity && ( secondEntity->free || ( secondEntity->v.flags & FL_KILLME ) ) ) ||
+		( firstEntity && secondEntity && firstEntity == secondEntity ) )
+		return FALSE;
+
+	JoltPhysicsBackend::PhysicsObject *firstObject = NULL;
+	JoltPhysicsBackend::PhysicsObject *secondObject = NULL;
+	if( firstEntity )
+		firstObject = g_jphysWorld.environment->FindObjectByEntity(
+			ENTINDEX( firstEntity ), firstEntity->serialnumber );
+	if( secondEntity )
+		secondObject = g_jphysWorld.environment->FindObjectByEntity(
+			ENTINDEX( secondEntity ), secondEntity->serialnumber );
+
+	if( ( firstEntity && !firstObject ) || ( secondEntity && !secondObject ) )
+		return FALSE;
+
+	// A blank attach2 means attach1 is fixed to world. Keep world in slot zero.
+	if( !secondObject )
+	{
+		secondObject = firstObject;
+		firstObject = NULL;
+	}
+	if( !secondObject || firstObject == secondObject )
+		return FALSE;
+
+	JoltPhysicsBackend::PhysicsConstraint *constraint =
+		g_jphysWorld.environment->CreateFixedConstraint( firstObject, secondObject, true );
+	if( !constraint )
+		return FALSE;
+
+	NPCPhysicsFixedConstraint entry;
+	entry.entityIndex = ENTINDEX( constraintEntity );
+	entry.serialNumber = constraintEntity->serialnumber;
+	entry.firstObject = firstObject;
+	entry.secondObject = secondObject;
+	entry.constraint = constraint;
+	g_fixedConstraints.push_back( entry );
+
+	if( firstObject )
+		ALERT( at_console,
+			"[Jolt constraint] Created phys_constraint entity %d between entities %d and %d.\n",
+			entry.entityIndex, firstObject->GetEntityIndex(), secondObject->GetEntityIndex() );
+	else
+		ALERT( at_console,
+			"[Jolt constraint] Created world-fixed phys_constraint entity %d for entity %d.\n",
+			entry.entityIndex, secondObject->GetEntityIndex() );
+	return TRUE;
+}
+
+int JPhys_SetFixedConstraintEnabled( edict_t *constraintEntity, int enabled )
+{
+	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
+	if( index < 0 )
+		return FALSE;
+	JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
+	if( !constraint || !constraint->IsAlive() )
+		return FALSE;
+	return ( enabled ? constraint->Activate() : constraint->Deactivate() ) ? TRUE : FALSE;
+}
+
+void JPhys_DestroyFixedConstraint( edict_t *constraintEntity )
+{
+	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
+	if( index < 0 )
+		return;
+	JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
+	if( g_jphysWorld.environment && constraint )
+		g_jphysWorld.environment->DestroyConstraint( constraint );
+	g_fixedConstraints.erase( g_fixedConstraints.begin() + index );
+}
+
 int JPhys_CreateDynamicProp(
 	edict_t *ent,
 	float mass,
@@ -10156,6 +10331,7 @@ void JPhys_ResetMap( void )
 	g_retiringCorpses.clear();
 	g_projectileSweeps.clear();
 	NPCPhysics_DestroyAllRagdolls();
+	JPhys_DestroyAllFixedConstraints();
 	JPhys_DestroyDynamicProps();
 	JPhys_DestroyActorColliders();
 	JPhys_DestroyBrushColliders();
