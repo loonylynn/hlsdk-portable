@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <stdio.h>
+#include "env_fire.h"
 
 #define ENV_FIRE_SPRITE "sprites/fire.spr"
 
@@ -88,6 +89,16 @@ static BOOL EnvFire_BoxesIntersect(
 }
 
 static void EnvFire_FireOutput( string_t targetSpec, CBaseEntity *pActivator, CBaseEntity *pCaller );
+static int gmsgEnvFire = 0;
+void EnvFire_Init( void )
+{
+	if( gmsgEnvFire <= 0 )
+	{
+		gmsgEnvFire = REG_USER_MSG( "EnvFire", -1 );
+		if( gmsgEnvFire <= 0 )
+			ALERT( at_console, "env_fire: failed to register EnvFire user message\\n" );
+	}
+}
 
 class CEnvFire : public CPointEntity
 {
@@ -101,6 +112,8 @@ public:
 	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 	void UpdateOnRemove( void );
 	void FireInput( const char *inputName, const char *parameter );
+	void SendSmokeState( int destination, edict_t *pClient, float emissionScale );
+	void SendSmokeStateToClient( edict_t *pClient );
 
 	void EXPORT FireThink( void );
 
@@ -125,6 +138,9 @@ private:
 	BOOL GetFireDimensions( Vector *pFireMins, Vector *pFireMaxs );
 	void UpdateFireBounds( void );
 	void SetToOutSize( void );
+	void StartSmoke( void );
+	void UpdateSmokeState( float emissionScale );
+	void StopSmoke( void );
 
 	float m_flFuel;
 	float m_flFireSize;
@@ -137,6 +153,7 @@ private:
 	float m_flMaxHeat;
 	float m_flDamageTime;
 	float m_flLastThinkTime;
+	float m_flNextSmokeUpdate;
 
 	float m_flExtinguishStartTime;
 	float m_flExtinguishEndTime;
@@ -147,6 +164,7 @@ private:
 	int m_iEnabled;
 	int m_iStartDisabled;
 	int m_iExtinguishing;
+	int m_iSmokeActive;
 
 	string_t m_iszOnIgnited;
 	string_t m_iszOnExtinguished;
@@ -168,6 +186,7 @@ TYPEDESCRIPTION CEnvFire::m_SaveData[] =
 	DEFINE_FIELD( CEnvFire, m_flMaxHeat, FIELD_FLOAT ),
 	DEFINE_FIELD( CEnvFire, m_flDamageTime, FIELD_TIME ),
 	DEFINE_FIELD( CEnvFire, m_flLastThinkTime, FIELD_TIME ),
+	DEFINE_FIELD( CEnvFire, m_flNextSmokeUpdate, FIELD_TIME ),
 	DEFINE_FIELD( CEnvFire, m_flExtinguishStartTime, FIELD_TIME ),
 	DEFINE_FIELD( CEnvFire, m_flExtinguishEndTime, FIELD_TIME ),
 	DEFINE_FIELD( CEnvFire, m_flVisualScale, FIELD_FLOAT ),
@@ -176,6 +195,7 @@ TYPEDESCRIPTION CEnvFire::m_SaveData[] =
 	DEFINE_FIELD( CEnvFire, m_iEnabled, FIELD_INTEGER ),
 	DEFINE_FIELD( CEnvFire, m_iStartDisabled, FIELD_INTEGER ),
 	DEFINE_FIELD( CEnvFire, m_iExtinguishing, FIELD_INTEGER ),
+	DEFINE_FIELD( CEnvFire, m_iSmokeActive, FIELD_INTEGER ),
 	DEFINE_FIELD( CEnvFire, m_iszOnIgnited, FIELD_STRING ),
 	DEFINE_FIELD( CEnvFire, m_iszOnExtinguished, FIELD_STRING ),
 	DEFINE_FIELD( CEnvFire, m_pFlameSprite, FIELD_CLASSPTR ),
@@ -196,6 +216,7 @@ CEnvFire::CEnvFire()
 	m_flMaxHeat = FIRE_MAX_HEAT_LEVEL * ( m_flFireSize / FIRE_HEIGHT );
 	m_flDamageTime = 0.0f;
 	m_flLastThinkTime = 0.0f;
+	m_flNextSmokeUpdate = 0.0f;
 
 	m_flExtinguishStartTime = 0.0f;
 	m_flExtinguishEndTime = 0.0f;
@@ -206,10 +227,87 @@ CEnvFire::CEnvFire()
 	m_iEnabled = TRUE;
 	m_iStartDisabled = FALSE;
 	m_iExtinguishing = FALSE;
+	m_iSmokeActive = FALSE;
 
 	m_iszOnIgnited = 0;
 	m_iszOnExtinguished = 0;
 	m_pFlameSprite = NULL;
+}
+
+
+void CEnvFire::SendSmokeState( int destination, edict_t *pClient, float emissionScale )
+{
+	if( gmsgEnvFire <= 0 || !m_iSmokeActive || !pev )
+		return;
+	float strength = EnvFire_Clamp( m_flHeatLevel / m_flMaxHeat, 0.0f, 1.0f );
+	strength *= EnvFire_Clamp( emissionScale, 0.0f, 1.0f );
+	if( strength < 0.06f ) strength = 0.06f;
+	MESSAGE_BEGIN( destination, gmsgEnvFire, NULL, pClient );
+		WRITE_BYTE( 0 );
+		WRITE_SHORT( (short)ENTINDEX( edict() ) );
+		WRITE_COORD( pev->origin.x );
+		WRITE_COORD( pev->origin.y );
+		WRITE_COORD( pev->origin.z );
+		WRITE_COORD( m_flFireSize );
+		WRITE_BYTE( (int)( strength * 255.0f + 0.5f ) );
+		WRITE_BYTE( m_iFireType );
+	MESSAGE_END();
+}
+
+void CEnvFire::SendSmokeStateToClient( edict_t *pClient )
+{
+	if( !m_iSmokeActive || !m_pFlameSprite || !pClient ) return;
+	float fade = 1.0f;
+	if( m_iExtinguishing )
+	{
+		const float duration = m_flExtinguishEndTime - m_flExtinguishStartTime;
+		if( duration > 0.0f )
+			fade = 1.0f - EnvFire_Clamp(
+				( gpGlobals->time - m_flExtinguishStartTime ) / duration, 0.0f, 1.0f );
+	}
+	SendSmokeState( MSG_ONE, pClient, fade );
+}
+
+void CEnvFire::StartSmoke( void )
+{
+	if( !m_pFlameSprite ) return;
+	// Source natural fires respect Smokeless; its plasma path enables smoke
+	// regardless of that flag.
+	const BOOL enabled = ( m_iFireType == FIRE_PLASMA ) ||
+		!( pev->spawnflags & SF_FIRE_SMOKELESS );
+	if( !enabled ) return;
+	m_iSmokeActive = TRUE;
+	m_flNextSmokeUpdate = gpGlobals->time + 0.5f;
+	SendSmokeState( MSG_ALL, NULL, 1.0f );
+}
+
+void CEnvFire::UpdateSmokeState( float emissionScale )
+{
+	if( !m_iSmokeActive || !m_pFlameSprite || gpGlobals->time < m_flNextSmokeUpdate )
+		return;
+	SendSmokeState( MSG_ALL, NULL, emissionScale );
+	m_flNextSmokeUpdate = gpGlobals->time + 0.5f;
+}
+
+void CEnvFire::StopSmoke( void )
+{
+	if( !m_iSmokeActive ) return;
+	if( gmsgEnvFire > 0 )
+	{
+		MESSAGE_BEGIN( MSG_ALL, gmsgEnvFire, NULL );
+			WRITE_BYTE( 1 );
+			WRITE_SHORT( (short)ENTINDEX( edict() ) );
+		MESSAGE_END();
+	}
+	m_iSmokeActive = FALSE;
+}
+
+void EnvFire_SendSmokeStatesToClient( edict_t *pClient )
+{
+	if( !pClient || gmsgEnvFire <= 0 ) return;
+	CBaseEntity *pEntity = NULL;
+	while( ( pEntity = UTIL_FindEntityByClassname( pEntity, "env_fire" ) ) != NULL )
+		((CEnvFire *)pEntity)->SendSmokeStateToClient( pClient );
 }
 
 void CEnvFire::Precache( void )
@@ -313,6 +411,8 @@ void CEnvFire::Spawn( void )
 	m_flTargetVisualScale = 0.0f;
 	m_flDamageTime = 0.0f;
 	m_flLastThinkTime = gpGlobals->time;
+	m_flNextSmokeUpdate = gpGlobals->time;
+	m_iSmokeActive = FALSE;
 
 	SetToOutSize();
 	SetThink( NULL );
@@ -412,6 +512,7 @@ void CEnvFire::StartFire( void )
 	m_iExtinguishing = FALSE;
 
 	EnvFire_FireOutput( m_iszOnIgnited, this, this );
+	StartSmoke();
 
 	SetThink( &CEnvFire::FireThink );
 	pev->nextthink = gpGlobals->time + FIRE_THINK_INTERVAL;
@@ -527,6 +628,7 @@ void CEnvFire::GoOut( void )
 {
 	const BOOL wasBurning = ( m_pFlameSprite != NULL || m_flHeatLevel > 0.0f );
 
+	StopSmoke();
 	DestroyEffect();
 	SetToOutSize();
 	m_flHeatLevel = 0.0f;
@@ -577,6 +679,7 @@ void CEnvFire::FireThink( void )
 
 		const float fade = 1.0f - fraction;
 		UpdateEffectScale( simTime, fade );
+		UpdateSmokeState( fade );
 		if( now >= m_flExtinguishEndTime )
 			GoOut();
 		return;
@@ -678,6 +781,7 @@ void CEnvFire::FireThink( void )
 	AddHeat( addedHeat * simTime * FIRE_GROWTH_RATE, TRUE );
 
 	UpdateEffectScale( simTime );
+	UpdateSmokeState( 1.0f );
 }
 
 void CEnvFire::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
@@ -821,6 +925,7 @@ static void EnvFire_FireOutput( string_t targetSpec, CBaseEntity *pActivator, CB
 
 void CEnvFire::UpdateOnRemove( void )
 {
+	StopSmoke();
 	DestroyEffect();
 	CPointEntity::UpdateOnRemove();
 }
