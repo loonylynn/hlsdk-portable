@@ -58,6 +58,7 @@ public:
 	bool DestroyConstraint( PhysicsConstraint *constraint );
 	std::size_t GetConstraintCount() const;
 	PhysicsConstraint *GetConstraint( std::size_t index ) const;
+	bool IsConstraintRegistered( const PhysicsConstraint *constraint ) const;
 	void DestroyConstraintsForBody( const JPH::BodyID &bodyID );
 
 	void BeginContactStep();

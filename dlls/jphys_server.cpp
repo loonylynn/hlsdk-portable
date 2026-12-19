@@ -10074,7 +10074,13 @@ int JPhys_CreateConstraint(
 	if( existingIndex >= 0 )
 	{
 		const NPCPhysicsFixedConstraint &existing = g_fixedConstraints[existingIndex];
-		return existing.constraint && existing.constraint->IsAlive() ? TRUE : FALSE;
+		if( g_jphysWorld.environment &&
+			g_jphysWorld.environment->IsConstraintRegistered( existing.constraint ) )
+			return existing.constraint->IsAlive() ? TRUE : FALSE;
+
+		// The physics environment may have removed a constraint together with
+		// one of its bodies. Never dereference the now-stale SDK-side handle.
+		g_fixedConstraints.erase( g_fixedConstraints.begin() + existingIndex );
 	}
 
 	if( firstEntity && secondEntity && firstEntity == secondEntity )
@@ -10212,10 +10218,11 @@ int JPhys_CreateConstraint(
 int JPhys_SetConstraintEnabled( edict_t *constraintEntity, int enabled )
 {
 	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
-	if( index < 0 )
+	if( index < 0 || !g_jphysWorld.environment )
 		return FALSE;
 	JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
-	if( !constraint || !constraint->IsAlive() )
+	if( !g_jphysWorld.environment->IsConstraintRegistered( constraint ) ||
+		!constraint->IsAlive() )
 		return FALSE;
 	return ( enabled ? constraint->Activate() : constraint->Deactivate() ) ? TRUE : FALSE;
 }
@@ -10225,8 +10232,14 @@ int JPhys_IsConstraintAlive( edict_t *constraintEntity )
 	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
 	if( index < 0 )
 		return FALSE;
-	const JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
-	return constraint && constraint->IsAlive() ? TRUE : FALSE;
+	NPCPhysicsFixedConstraint &entry = g_fixedConstraints[index];
+	if( !g_jphysWorld.environment ||
+		!g_jphysWorld.environment->IsConstraintRegistered( entry.constraint ) )
+	{
+		g_fixedConstraints.erase( g_fixedConstraints.begin() + index );
+		return FALSE;
+	}
+	return entry.constraint->IsAlive() ? TRUE : FALSE;
 }
 
 int JPhys_IsConstraintBroken( edict_t *constraintEntity )
@@ -10234,8 +10247,14 @@ int JPhys_IsConstraintBroken( edict_t *constraintEntity )
 	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
 	if( index < 0 )
 		return FALSE;
-	const JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
-	return constraint && constraint->IsAlive() && constraint->IsBroken() ? TRUE : FALSE;
+	NPCPhysicsFixedConstraint &entry = g_fixedConstraints[index];
+	if( !g_jphysWorld.environment ||
+		!g_jphysWorld.environment->IsConstraintRegistered( entry.constraint ) )
+	{
+		g_fixedConstraints.erase( g_fixedConstraints.begin() + index );
+		return FALSE;
+	}
+	return entry.constraint->IsAlive() && entry.constraint->IsBroken() ? TRUE : FALSE;
 }
 
 void JPhys_DestroyConstraint( edict_t *constraintEntity )

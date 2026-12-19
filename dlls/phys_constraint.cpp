@@ -150,7 +150,8 @@ class CInfoConstraintAnchor : public CPointEntity
 public:
 	CInfoConstraintAnchor()
 		: m_iszParentName( iStringNull ), m_iszBoneName( iStringNull ),
-		  m_iParentAttachment( 0 ), m_flMassScale( 1.0f )
+		  m_iParentAttachment( 0 ), m_flMassScale( 1.0f ),
+		  m_vecLocalOffset( 0.0f, 0.0f, 0.0f ), m_bHasParentOffset( false )
 	{
 	}
 
@@ -192,18 +193,58 @@ public:
 		pev->movetype = MOVETYPE_NONE;
 		pev->solid = SOLID_NOT;
 		pev->effects |= EF_NODRAW;
+
+		if( fabs( m_flMassScale - 1.0f ) > 0.0001f )
+			ALERT( at_console,
+				"[Jolt constraint] info_constraint_anchor '%s' massscale is not supported; using 1.0.\n",
+				STRING( pev->targetname ) );
+
+		const char *parentName = STRING( m_iszParentName );
+		if( !parentName || !parentName[0] )
+			return;
+
+		CBaseEntity *parent = NULL;
+		bool ambiguous = false;
+		for( CBaseEntity *candidate = UTIL_FindEntityByTargetname( NULL, parentName );
+			candidate; candidate = UTIL_FindEntityByTargetname( candidate, parentName ) )
+		{
+			if( !candidate->pev || candidate == this )
+				continue;
+			if( parent )
+			{
+				ambiguous = true;
+				break;
+			}
+			parent = candidate;
+		}
+		if( !parent || ambiguous )
+			return;
+
+		UTIL_MakeVectors( parent->pev->angles );
+		const Vector forward( gpGlobals->v_forward[0], gpGlobals->v_forward[1], gpGlobals->v_forward[2] );
+		const Vector right( gpGlobals->v_right[0], gpGlobals->v_right[1], gpGlobals->v_right[2] );
+		const Vector up( gpGlobals->v_up[0], gpGlobals->v_up[1], gpGlobals->v_up[2] );
+		const Vector offset = pev->origin - parent->pev->origin;
+		m_vecLocalOffset = Vector(
+			DotProduct( offset, forward ),
+			DotProduct( offset, right ),
+			DotProduct( offset, up ) );
+		m_bHasParentOffset = true;
 	}
 
 	const char *GetParentName() const { return STRING( m_iszParentName ); }
 	const char *GetBoneName() const { return STRING( m_iszBoneName ); }
 	int GetParentAttachment() const { return m_iParentAttachment; }
-	float GetMassScale() const { return m_flMassScale; }
+	bool HasParentOffset() const { return m_bHasParentOffset; }
+	const Vector &GetLocalOffset() const { return m_vecLocalOffset; }
 
 private:
 	string_t m_iszParentName;
 	string_t m_iszBoneName;
 	int m_iParentAttachment;
 	float m_flMassScale;
+	Vector m_vecLocalOffset;
+	bool m_bHasParentOffset;
 };
 
 class CPhysConstraintEntity : public CBaseDelay
@@ -227,6 +268,12 @@ public:
 		  m_iAdditionalIterations( 0 ),
 		  m_bCreated( false ), m_bEnabled( true ), m_bBroken( false )
 	{
+	}
+
+	~CPhysConstraintEntity()
+	{
+		if( pev )
+			JPhys_DestroyConstraint( ENT( pev ) );
 	}
 
 	void KeyValue( KeyValueData *pkvd ) override
@@ -292,6 +339,7 @@ public:
 
 	void Spawn( void ) override
 	{
+		CBaseDelay::Spawn();
 		pev->movetype = MOVETYPE_NONE;
 		pev->solid = SOLID_NOT;
 		pev->takedamage = DAMAGE_NO;
@@ -414,10 +462,9 @@ private:
 		const char *boneName;
 		int parentAttachment;
 		Vector worldPoint;
-		float massScale;
 		Attachment()
 			: entity( NULL ), boneName( NULL ), parentAttachment( 0 ),
-			  worldPoint( 0.0f, 0.0f, 0.0f ), massScale( 1.0f )
+			  worldPoint( 0.0f, 0.0f, 0.0f )
 		{
 		}
 	};
@@ -463,7 +510,6 @@ private:
 			out->worldPoint = anchor->pev->origin;
 			out->boneName = anchor->GetBoneName();
 			out->parentAttachment = anchor->GetParentAttachment();
-			out->massScale = anchor->GetMassScale();
 			const char *parentName = anchor->GetParentName();
 			if( !parentName || !parentName[0] )
 				return true;
@@ -492,6 +538,16 @@ private:
 				return false;
 			}
 			out->entity = ENT( parentMatch->pev );
+			if( anchor->HasParentOffset() )
+			{
+				UTIL_MakeVectors( parentMatch->pev->angles );
+				const Vector forward( gpGlobals->v_forward[0], gpGlobals->v_forward[1], gpGlobals->v_forward[2] );
+				const Vector right( gpGlobals->v_right[0], gpGlobals->v_right[1], gpGlobals->v_right[2] );
+				const Vector up( gpGlobals->v_up[0], gpGlobals->v_up[1], gpGlobals->v_up[2] );
+				const Vector &local = anchor->GetLocalOffset();
+				out->worldPoint = parentMatch->pev->origin +
+					forward * local.x + right * local.y + up * local.z;
+			}
 			if( out->boneName && out->boneName[0] &&
 				!NPCPhysics_IsRagdollEntity( out->entity ) )
 			{

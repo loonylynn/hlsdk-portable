@@ -150,6 +150,14 @@ bool PhysicsEnvironment::OwnsConstraint(
 	return false;
 }
 
+bool PhysicsEnvironment::IsConstraintRegistered(
+	const PhysicsConstraint *constraint ) const
+{
+	// Compare opaque addresses only. The caller may be holding a stale handle,
+	// so this function must not dereference it.
+	return OwnsConstraint( constraint );
+}
+
 PhysicsConstraint *PhysicsEnvironment::CreateFixedConstraint(
 	PhysicsObject *firstObject,
 	PhysicsObject *secondObject,
