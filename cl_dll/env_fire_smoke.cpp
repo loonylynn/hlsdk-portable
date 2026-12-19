@@ -320,12 +320,18 @@ int EnvFireSmoke_MsgFunc( const char *pszName, int iSize, void *pbuf )
 		}
 		return 1;
 	}
-	if( action!=0 || iSize<13 ) return 0;
+	if( (action!=0 && action!=2) || iSize<13 ) return 0;
 	const float x=READ_COORD(), y=READ_COORD(), z=READ_COORD(), size=READ_COORD();
 	const float emission=(float)READ_BYTE()/255.0f;
 	const int flags=READ_BYTE();
 	e=EFS_Allocate(id);
 	if( !e ) return 1;
+	if( action==2 )
+	{
+		memset(e,0,sizeof(*e));
+		e->used=1;
+		e->entityIndex=id;
+	}
 	e->origin[0]=x; e->origin[1]=y; e->origin[2]=z;
 	e->fireSize=EFS_Clamp(size,8.0f,4096.0f);
 	e->cellSize=EFS_Clamp(e->fireSize*0.12f,4.0f,48.0f);

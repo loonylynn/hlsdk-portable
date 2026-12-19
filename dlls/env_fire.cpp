@@ -96,7 +96,7 @@ void EnvFire_Init( void )
 	{
 		gmsgEnvFire = REG_USER_MSG( "EnvFire", -1 );
 		if( gmsgEnvFire <= 0 )
-			ALERT( at_console, "env_fire: failed to register EnvFire user message\\n" );
+			ALERT( at_console, "env_fire: failed to register EnvFire user message\n" );
 	}
 }
 
@@ -112,7 +112,7 @@ public:
 	void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 	void UpdateOnRemove( void );
 	void FireInput( const char *inputName, const char *parameter );
-	void SendSmokeState( int destination, edict_t *pClient, float emissionScale );
+	void SendSmokeState( int action, int destination, edict_t *pClient, float emissionScale );
 	void SendSmokeStateToClient( edict_t *pClient );
 
 	void EXPORT FireThink( void );
@@ -235,7 +235,7 @@ CEnvFire::CEnvFire()
 }
 
 
-void CEnvFire::SendSmokeState( int destination, edict_t *pClient, float emissionScale )
+void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, float emissionScale )
 {
 	if( gmsgEnvFire <= 0 || !m_iSmokeActive || !pev )
 		return;
@@ -243,7 +243,7 @@ void CEnvFire::SendSmokeState( int destination, edict_t *pClient, float emission
 	strength *= EnvFire_Clamp( emissionScale, 0.0f, 1.0f );
 	if( strength < 0.06f ) strength = 0.06f;
 	MESSAGE_BEGIN( destination, gmsgEnvFire, NULL, pClient );
-		WRITE_BYTE( 0 );
+		WRITE_BYTE( action );
 		WRITE_SHORT( (short)ENTINDEX( edict() ) );
 		WRITE_COORD( pev->origin.x );
 		WRITE_COORD( pev->origin.y );
@@ -265,7 +265,7 @@ void CEnvFire::SendSmokeStateToClient( edict_t *pClient )
 			fade = 1.0f - EnvFire_Clamp(
 				( gpGlobals->time - m_flExtinguishStartTime ) / duration, 0.0f, 1.0f );
 	}
-	SendSmokeState( MSG_ONE, pClient, fade );
+	SendSmokeState( 2, MSG_ONE, pClient, fade );
 }
 
 void CEnvFire::StartSmoke( void )
@@ -278,14 +278,14 @@ void CEnvFire::StartSmoke( void )
 	if( !enabled ) return;
 	m_iSmokeActive = TRUE;
 	m_flNextSmokeUpdate = gpGlobals->time + 0.5f;
-	SendSmokeState( MSG_ALL, NULL, 1.0f );
+	SendSmokeState( 2, MSG_ALL, NULL, 1.0f );
 }
 
 void CEnvFire::UpdateSmokeState( float emissionScale )
 {
 	if( !m_iSmokeActive || !m_pFlameSprite || gpGlobals->time < m_flNextSmokeUpdate )
 		return;
-	SendSmokeState( MSG_ALL, NULL, emissionScale );
+	SendSmokeState( 0, MSG_ALL, NULL, emissionScale );
 	m_flNextSmokeUpdate = gpGlobals->time + 0.5f;
 }
 
