@@ -306,6 +306,7 @@ namespace
 	{
 		int studioBoneIndex;
 		int parentElementIndex;
+		std::string boneName;
 		Vec3 localShapeCenter;
 		// Joint anchor expressed in the parent's center-of-mass frame. Source
 		// uses this relationship to detect and repair separated ragdoll links.
@@ -527,6 +528,8 @@ namespace
 		int serialNumber;
 		JoltPhysicsBackend::PhysicsObject *firstObject;
 		JoltPhysicsBackend::PhysicsObject *secondObject;
+		BodyID firstBodyID;
+		BodyID secondBodyID;
 		JoltPhysicsBackend::PhysicsConstraint *constraint;
 
 		NPCPhysicsFixedConstraint()
@@ -534,6 +537,8 @@ namespace
 			  serialNumber( 0 ),
 			  firstObject( NULL ),
 			  secondObject( NULL ),
+			  firstBodyID(),
+			  secondBodyID(),
 			  constraint( NULL )
 		{
 		}
@@ -2259,6 +2264,24 @@ namespace
 	{
 		if( ragdoll.physicsRagdoll.GetPtr() )
 		{
+			// Map constraints may reference individual ragdoll bodies. Remove
+			// those constraints before Ragdoll::RemoveFromPhysicsSystem invalidates
+			// the BodyIDs; the registry also owns the corresponding map entities.
+			if( ragdoll.addedToPhysicsSystem && g_jphysWorld.environment )
+			{
+				for( int body = 0; body < ragdoll.bodyCount; ++body )
+				{
+					const BodyID bodyID = ragdoll.physicsRagdoll->GetBodyID( body );
+					g_jphysWorld.environment->DestroyConstraintsForBody( bodyID );
+					for( size_t i = g_fixedConstraints.size(); i > 0; --i )
+					{
+						const NPCPhysicsFixedConstraint &entry = g_fixedConstraints[i - 1];
+						if( entry.firstBodyID != bodyID && entry.secondBodyID != bodyID )
+							continue;
+						g_fixedConstraints.erase( g_fixedConstraints.begin() + ( i - 1 ) );
+					}
+				}
+			}
 			if( ragdoll.addedToPhysicsSystem && g_jphysWorld.initialized )
 				ragdoll.physicsRagdoll->RemoveFromPhysicsSystem();
 			ragdoll.addedToPhysicsSystem = false;
@@ -3351,7 +3374,9 @@ namespace
 		for( size_t i = g_fixedConstraints.size(); i > 0; --i )
 		{
 			NPCPhysicsFixedConstraint &entry = g_fixedConstraints[i - 1];
-			if( entry.firstObject != object && entry.secondObject != object )
+			const BodyID objectBodyID = object->GetBodyID();
+			if( entry.firstObject != object && entry.secondObject != object &&
+				entry.firstBodyID != objectBodyID && entry.secondBodyID != objectBodyID )
 				continue;
 			if( g_jphysWorld.environment && entry.constraint )
 				g_jphysWorld.environment->DestroyConstraint( entry.constraint );
@@ -5228,6 +5253,7 @@ namespace
 			RagdollBone bone;
 			bone.studioBoneIndex = rigStudioBones[body];
 			bone.parentElementIndex = bodyDefinition.parentBody;
+			bone.boneName = bodyDefinition.boneName;
 			bone.localShapeCenter = Vec3(
 				bodyDefinition.localShapeCenter.x,
 				bodyDefinition.localShapeCenter.y,
@@ -8698,7 +8724,7 @@ namespace
 				solverMilliseconds += std::chrono::duration<double, std::milli>(
 					std::chrono::steady_clock::now() - solverStart ).count();
 			if( g_jphysWorld.environment )
-				g_jphysWorld.environment->EndSimulation();
+				g_jphysWorld.environment->EndSimulation( RAGDOLL_FIXED_STEP );
 			g_jphysWorld.contactListener.PublishGrabContactStep();
 
 			JPhys_ProcessPlayerControllerContacts( bodyInterface );
@@ -9928,14 +9954,120 @@ int JPhys_HandlePlayerGrabInput(
 
 	return FALSE;
 }
-int JPhys_CreateFixedConstraint(
+static bool JPhys_FindRagdollConstraintBody(
+	edict_t *entity, const char *boneName, int attachmentIndex, BodyID *bodyID )
+{
+	if( !entity || entity->free || !bodyID )
+		return false;
+
+	for( size_t ragdollIndex = 0; ragdollIndex < g_ragdolls.size(); ++ragdollIndex )
+	{
+		NPCPhysicsRagdoll &ragdoll = g_ragdolls[ragdollIndex];
+		if( ragdoll.entity != entity ||
+			ragdoll.serialNumber != entity->serialnumber ||
+			!ragdoll.physicsRagdoll.GetPtr() ||
+			!ragdoll.addedToPhysicsSystem )
+			continue;
+
+		int requestedStudioBone = -1;
+		if( attachmentIndex > 0 )
+		{
+			studiohdr_t *header = NULL;
+			if( !NPCPhysics_GetStudioHeader( entity, &header ) ||
+				attachmentIndex > header->numattachments ||
+				header->numattachments > MAXSTUDIOATTACHMENTS )
+				return false;
+
+			const size_t attachmentOffset = static_cast<size_t>( header->attachmentindex );
+			const size_t attachmentBytes =
+				static_cast<size_t>( header->numattachments ) * sizeof( mstudioattachment_t );
+			const size_t headerLength = static_cast<size_t>( header->length );
+			if( attachmentOffset < sizeof( studiohdr_t ) ||
+				attachmentOffset > headerLength ||
+				attachmentBytes > headerLength - attachmentOffset )
+				return false;
+
+			mstudioattachment_t *attachments =
+				reinterpret_cast<mstudioattachment_t *>(
+					reinterpret_cast<byte *>( header ) + header->attachmentindex );
+			requestedStudioBone = attachments[attachmentIndex - 1].bone;
+			if( requestedStudioBone < 0 || requestedStudioBone >= header->numbones )
+				return false;
+		}
+
+		int selectedBody = ragdoll.rootElement;
+		if( requestedStudioBone >= 0 || ( boneName && boneName[0] ) )
+		{
+			selectedBody = -1;
+			for( int body = 0; body < ragdoll.bodyCount; ++body )
+			{
+				const bool boneMatches = requestedStudioBone >= 0
+					? ragdoll.bones[body].studioBoneIndex == requestedStudioBone
+					: NPCPhysics_NameEquals( ragdoll.bones[body].boneName.c_str(), boneName );
+				if( boneMatches )
+				{
+					if( selectedBody >= 0 )
+						return false;
+					selectedBody = body;
+				}
+			}
+		}
+		if( selectedBody < 0 || selectedBody >= ragdoll.bodyCount )
+			return false;
+
+		*bodyID = ragdoll.physicsRagdoll->GetBodyID( selectedBody );
+		return !bodyID->IsInvalid();
+	}
+	return false;
+}
+
+static bool JPhys_ResolveConstraintBody(
+	edict_t *entity,
+	const char *boneName,
+	int attachmentIndex,
+	JoltPhysicsBackend::PhysicsObject **objectOut,
+	BodyID *bodyIDOut )
+{
+	if( !objectOut || !bodyIDOut )
+		return false;
+	*objectOut = NULL;
+	*bodyIDOut = BodyID();
+	if( !entity )
+		return true;
+
+	if( entity->free || ( entity->v.flags & FL_KILLME ) )
+		return false;
+
+	if( ( boneName && boneName[0] ) || attachmentIndex > 0 )
+		return JPhys_FindRagdollConstraintBody( entity, boneName, attachmentIndex, bodyIDOut );
+
+	if( g_jphysWorld.environment )
+		*objectOut = g_jphysWorld.environment->FindObjectByEntity(
+			ENTINDEX( entity ), entity->serialnumber );
+	if( *objectOut )
+	{
+		*bodyIDOut = ( *objectOut )->GetBodyID();
+		return !bodyIDOut->IsInvalid();
+	}
+
+	return JPhys_FindRagdollConstraintBody( entity, NULL, 0, bodyIDOut );
+}
+
+int JPhys_CreateConstraint(
 	edict_t *constraintEntity,
 	edict_t *firstEntity,
-	edict_t *secondEntity )
+	edict_t *secondEntity,
+	const xash_jphys_constraint_params_t *params,
+	int firstAttachment,
+	int secondAttachment,
+	const char *firstBoneName,
+	const char *secondBoneName )
 {
 	if( !constraintEntity || constraintEntity->free ||
-		( !firstEntity && !secondEntity ) || !JPhys_Initialize() ||
-		!g_jphysWorld.environment )
+		( !firstEntity && !secondEntity ) || !params ||
+		params->kind < XASH_JPHYS_CONSTRAINT_FIXED ||
+		params->kind > XASH_JPHYS_CONSTRAINT_SIXDOF ||
+		!JPhys_Initialize() || !g_jphysWorld.environment )
 		return FALSE;
 
 	const int existingIndex = JPhys_FindFixedConstraintIndex( constraintEntity );
@@ -9945,34 +10077,117 @@ int JPhys_CreateFixedConstraint(
 		return existing.constraint && existing.constraint->IsAlive() ? TRUE : FALSE;
 	}
 
-	if( ( firstEntity && ( firstEntity->free || ( firstEntity->v.flags & FL_KILLME ) ) ) ||
-		( secondEntity && ( secondEntity->free || ( secondEntity->v.flags & FL_KILLME ) ) ) ||
-		( firstEntity && secondEntity && firstEntity == secondEntity ) )
-		return FALSE;
+	if( firstEntity && secondEntity && firstEntity == secondEntity )
+	{
+		const bool sameBone = NPCPhysics_NameEquals(
+			firstBoneName ? firstBoneName : "",
+			secondBoneName ? secondBoneName : "" );
+		if( firstAttachment == secondAttachment && sameBone )
+			return FALSE;
+	}
 
 	JoltPhysicsBackend::PhysicsObject *firstObject = NULL;
 	JoltPhysicsBackend::PhysicsObject *secondObject = NULL;
-	if( firstEntity )
-		firstObject = g_jphysWorld.environment->FindObjectByEntity(
-			ENTINDEX( firstEntity ), firstEntity->serialnumber );
-	if( secondEntity )
-		secondObject = g_jphysWorld.environment->FindObjectByEntity(
-			ENTINDEX( secondEntity ), secondEntity->serialnumber );
-
-	if( ( firstEntity && !firstObject ) || ( secondEntity && !secondObject ) )
+	BodyID firstBodyID;
+	BodyID secondBodyID;
+	if( !JPhys_ResolveConstraintBody(
+			firstEntity, firstBoneName, firstAttachment, &firstObject, &firstBodyID ) ||
+		!JPhys_ResolveConstraintBody(
+			secondEntity, secondBoneName, secondAttachment, &secondObject, &secondBodyID ) )
 		return FALSE;
 
-	// A blank attach2 means attach1 is fixed to world. Keep world in slot zero.
-	if( !secondObject )
+	// Source consistently places the world in reference/body slot zero.
+	// Preserve the map-authored attachment frames when attach1 is the only body.
+	xash_jphys_constraint_params_t normalizedParams = *params;
+	const xash_jphys_constraint_params_t *constraintParams = &normalizedParams;
+	if( secondBodyID.IsInvalid() )
 	{
+		secondBodyID = firstBodyID;
 		secondObject = firstObject;
+		firstBodyID = BodyID();
 		firstObject = NULL;
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			std::swap( normalizedParams.point1[axis], normalizedParams.point2[axis] );
+			std::swap( normalizedParams.fixedPoint1[axis], normalizedParams.fixedPoint2[axis] );
+			std::swap( normalizedParams.axisX1[axis], normalizedParams.axisX2[axis] );
+			std::swap( normalizedParams.axisY1[axis], normalizedParams.axisY2[axis] );
+			const float oldMin = normalizedParams.rotationMin[axis];
+			normalizedParams.rotationMin[axis] = -normalizedParams.rotationMax[axis];
+			normalizedParams.rotationMax[axis] = -oldMin;
+		}
+		if( normalizedParams.kind != XASH_JPHYS_CONSTRAINT_SLIDER )
+		{
+			const float oldLimitMin = normalizedParams.limitMin;
+			normalizedParams.limitMin = -normalizedParams.limitMax;
+			normalizedParams.limitMax = -oldLimitMin;
+		}
 	}
-	if( !secondObject || firstObject == secondObject )
+	if( secondBodyID.IsInvalid() ||
+		( !firstBodyID.IsInvalid() && firstBodyID == secondBodyID ) )
 		return FALSE;
+
+	JoltPhysicsBackend::PhysicsConstraintSettings settings;
+	settings.kind = static_cast<JoltPhysicsBackend::ConstraintKind>( constraintParams->kind );
+	settings.point1 = RVec3( constraintParams->point1[0], constraintParams->point1[1], constraintParams->point1[2] );
+	settings.point2 = RVec3( constraintParams->point2[0], constraintParams->point2[1], constraintParams->point2[2] );
+	settings.fixedPoint1 = RVec3( constraintParams->fixedPoint1[0], constraintParams->fixedPoint1[1], constraintParams->fixedPoint1[2] );
+	settings.fixedPoint2 = RVec3( constraintParams->fixedPoint2[0], constraintParams->fixedPoint2[1], constraintParams->fixedPoint2[2] );
+	settings.axisX1 = Vec3( constraintParams->axisX1[0], constraintParams->axisX1[1], constraintParams->axisX1[2] );
+	settings.axisY1 = Vec3( constraintParams->axisY1[0], constraintParams->axisY1[1], constraintParams->axisY1[2] );
+	settings.axisX2 = Vec3( constraintParams->axisX2[0], constraintParams->axisX2[1], constraintParams->axisX2[2] );
+	settings.axisY2 = Vec3( constraintParams->axisY2[0], constraintParams->axisY2[1], constraintParams->axisY2[2] );
+	settings.rotationMin = Vec3( constraintParams->rotationMin[0], constraintParams->rotationMin[1], constraintParams->rotationMin[2] );
+	settings.rotationMax = Vec3( constraintParams->rotationMax[0], constraintParams->rotationMax[1], constraintParams->rotationMax[2] );
+	settings.rotationFriction = Vec3( constraintParams->rotationFriction[0], constraintParams->rotationFriction[1], constraintParams->rotationFriction[2] );
+	settings.limitMin = constraintParams->limitMin;
+	settings.limitMax = constraintParams->limitMax;
+	if( constraintParams->kind == XASH_JPHYS_CONSTRAINT_SLIDER &&
+		g_jphysWorld.system && !secondBodyID.IsInvalid() )
+	{
+		// Jolt's auto-detected slider frame is zeroed at the current body
+		// position. Source stores the endpoint positions as absolute world
+		// projections, so subtract the attached body's initial projection.
+		const RVec3 bodyPosition =
+			g_jphysWorld.system->GetBodyInterface().GetPosition( secondBodyID );
+		const float currentProjection =
+			static_cast<float>( bodyPosition.GetX() ) * settings.axisX1.GetX() +
+			static_cast<float>( bodyPosition.GetY() ) * settings.axisX1.GetY() +
+			static_cast<float>( bodyPosition.GetZ() ) * settings.axisX1.GetZ();
+		settings.limitMin -= currentProjection;
+		settings.limitMax -= currentProjection;
+	}
+	settings.minDistance = constraintParams->minDistance;
+	settings.maxDistance = constraintParams->maxDistance;
+	settings.friction = constraintParams->friction;
+	settings.ratio = constraintParams->ratio;
+	settings.autoDetectPoint = ( constraintParams->flags & XASH_JPHYS_CONSTRAINT_AUTODETECT_POINT ) != 0;
+	settings.disableCollision = ( constraintParams->flags & XASH_JPHYS_CONSTRAINT_DISABLE_COLLISION ) != 0;
+	settings.enabled = ( constraintParams->flags & XASH_JPHYS_CONSTRAINT_ENABLED ) != 0;
+	settings.freeTranslation = ( constraintParams->flags & XASH_JPHYS_CONSTRAINT_FREE_TRANSLATION ) != 0;
+	settings.rigid = ( constraintParams->flags & XASH_JPHYS_CONSTRAINT_RIGID ) != 0;
+
+	const int additionalIterations = (std::max)( 0, (std::min)( 32, constraintParams->velocitySteps ) );
+	const int baseVelocitySteps = (std::max)( 1, (std::min)( 64,
+		static_cast<int>( JPhys_GetCvar( "sv_jphys_velocity_steps", 10.0f ) ) ) );
+	const int basePositionSteps = (std::max)( 1, (std::min)( 64,
+		static_cast<int>( JPhys_GetCvar( "sv_jphys_position_steps", 8.0f ) ) ) );
+	settings.velocitySteps = static_cast<uint8_t>(
+		(std::min)( 255, baseVelocitySteps + additionalIterations ) );
+	settings.positionSteps = static_cast<uint8_t>(
+		(std::min)( 255, basePositionSteps + additionalIterations ) );
+
+	// The game DLL uses GoldSrc inches and kilograms. Convert Source-style
+	// pound-force thresholds into kg*inch/s^2, the units used by Jolt here.
+	const float poundForceToJolt = 0.45359237f * 386.08858f;
+	settings.breakForce = constraintParams->breakForce > 0.0f
+		? constraintParams->breakForce * poundForceToJolt : 0.0f;
+	settings.breakTorque = constraintParams->breakTorque > 0.0f
+		? constraintParams->breakTorque * poundForceToJolt : 0.0f;
 
 	JoltPhysicsBackend::PhysicsConstraint *constraint =
-		g_jphysWorld.environment->CreateFixedConstraint( firstObject, secondObject, true );
+		g_jphysWorld.environment->CreateConstraint(
+			firstBodyID, secondBodyID, firstObject, secondObject, settings );
 	if( !constraint )
 		return FALSE;
 
@@ -9981,21 +10196,20 @@ int JPhys_CreateFixedConstraint(
 	entry.serialNumber = constraintEntity->serialnumber;
 	entry.firstObject = firstObject;
 	entry.secondObject = secondObject;
+	entry.firstBodyID = firstBodyID;
+	entry.secondBodyID = secondBodyID;
 	entry.constraint = constraint;
 	g_fixedConstraints.push_back( entry );
 
-	if( firstObject )
-		ALERT( at_console,
-			"[Jolt constraint] Created phys_constraint entity %d between entities %d and %d.\n",
-			entry.entityIndex, firstObject->GetEntityIndex(), secondObject->GetEntityIndex() );
-	else
-		ALERT( at_console,
-			"[Jolt constraint] Created world-fixed phys_constraint entity %d for entity %d.\n",
-			entry.entityIndex, secondObject->GetEntityIndex() );
+	ALERT( at_console,
+		"[Jolt constraint] Created type %d map constraint entity %d (body IDs %u, %u).\n",
+		constraintParams->kind, entry.entityIndex,
+		firstBodyID.IsInvalid() ? 0u : firstBodyID.GetIndex(),
+		secondBodyID.GetIndex() );
 	return TRUE;
 }
 
-int JPhys_SetFixedConstraintEnabled( edict_t *constraintEntity, int enabled )
+int JPhys_SetConstraintEnabled( edict_t *constraintEntity, int enabled )
 {
 	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
 	if( index < 0 )
@@ -10006,7 +10220,25 @@ int JPhys_SetFixedConstraintEnabled( edict_t *constraintEntity, int enabled )
 	return ( enabled ? constraint->Activate() : constraint->Deactivate() ) ? TRUE : FALSE;
 }
 
-void JPhys_DestroyFixedConstraint( edict_t *constraintEntity )
+int JPhys_IsConstraintAlive( edict_t *constraintEntity )
+{
+	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
+	if( index < 0 )
+		return FALSE;
+	const JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
+	return constraint && constraint->IsAlive() ? TRUE : FALSE;
+}
+
+int JPhys_IsConstraintBroken( edict_t *constraintEntity )
+{
+	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
+	if( index < 0 )
+		return FALSE;
+	const JoltPhysicsBackend::PhysicsConstraint *constraint = g_fixedConstraints[index].constraint;
+	return constraint && constraint->IsAlive() && constraint->IsBroken() ? TRUE : FALSE;
+}
+
+void JPhys_DestroyConstraint( edict_t *constraintEntity )
 {
 	const int index = JPhys_FindFixedConstraintIndex( constraintEntity );
 	if( index < 0 )
@@ -10015,6 +10247,31 @@ void JPhys_DestroyFixedConstraint( edict_t *constraintEntity )
 	if( g_jphysWorld.environment && constraint )
 		g_jphysWorld.environment->DestroyConstraint( constraint );
 	g_fixedConstraints.erase( g_fixedConstraints.begin() + index );
+}
+
+int JPhys_CreateFixedConstraint(
+	edict_t *constraintEntity,
+	edict_t *firstEntity,
+	edict_t *secondEntity )
+{
+	xash_jphys_constraint_params_t params;
+	memset( &params, 0, sizeof( params ) );
+	params.kind = XASH_JPHYS_CONSTRAINT_FIXED;
+	params.flags = XASH_JPHYS_CONSTRAINT_AUTODETECT_POINT |
+		XASH_JPHYS_CONSTRAINT_ENABLED;
+	params.ratio = 1.0f;
+	return JPhys_CreateConstraint(
+		constraintEntity, firstEntity, secondEntity, &params, 0, 0, NULL, NULL );
+}
+
+int JPhys_SetFixedConstraintEnabled( edict_t *constraintEntity, int enabled )
+{
+	return JPhys_SetConstraintEnabled( constraintEntity, enabled );
+}
+
+void JPhys_DestroyFixedConstraint( edict_t *constraintEntity )
+{
+	JPhys_DestroyConstraint( constraintEntity );
 }
 
 int JPhys_CreateDynamicProp(
@@ -10359,6 +10616,7 @@ void JPhys_Shutdown( void )
 		g_jphysModule->SetContactListener( g_jphysWorld.runtime, NULL );
 	g_jphysWorld.contactListener.Clear();
 	NPCPhysics_DestroyAllRagdolls();
+	JPhys_DestroyAllFixedConstraints();
 	JPhys_DestroyDynamicProps();
 	JPhys_DestroyActorColliders();
 	JPhys_DestroyBrushColliders();

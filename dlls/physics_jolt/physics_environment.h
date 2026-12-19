@@ -1,20 +1,21 @@
 /*
  * Per-world object registry and lifetime manager for the Xash Jolt backend.
  *
- * It mirrors the ownership responsibilities of Source's IPhysicsEnvironment:
- * body wrappers are registered centrally, entity lookups are serial-safe,
- * and destruction requested during a simulation step is deferred until the
- * solver has returned.
+ * Bodies, constraints and deferred destruction are coordinated here so a
+ * solver step never observes a body or constraint being freed underneath it.
  */
 
 #pragma once
 
 #include "module_api.h"
-
 #include "physics_object.h"
 #include "friction_snapshot.h"
+#include "physics_constraint_types.h"
 
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Collision/CollisionGroup.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
 
 #include <cstddef>
 #include <memory>
@@ -44,6 +45,12 @@ public:
 	PhysicsObject *FindObject( const JPH::BodyID &bodyID ) const;
 	PhysicsObject *FindObjectByEntity( int entityIndex, int entitySerial ) const;
 
+	PhysicsConstraint *CreateConstraint(
+		const JPH::BodyID &firstBodyID,
+		const JPH::BodyID &secondBodyID,
+		PhysicsObject *firstObject,
+		PhysicsObject *secondObject,
+		const PhysicsConstraintSettings &settings );
 	PhysicsConstraint *CreateFixedConstraint(
 		PhysicsObject *firstObject,
 		PhysicsObject *secondObject,
@@ -51,6 +58,7 @@ public:
 	bool DestroyConstraint( PhysicsConstraint *constraint );
 	std::size_t GetConstraintCount() const;
 	PhysicsConstraint *GetConstraint( std::size_t index ) const;
+	void DestroyConstraintsForBody( const JPH::BodyID &bodyID );
 
 	void BeginContactStep();
 	void PublishContactStep();
@@ -71,7 +79,7 @@ public:
 	void DestroyAll();
 
 	void BeginSimulation();
-	void EndSimulation();
+	void EndSimulation( float deltaTime );
 	bool IsInSimulation() const;
 
 	std::size_t GetObjectCount() const;
@@ -80,7 +88,14 @@ public:
 private:
 	friend class PhysicsConstraint;
 
+	struct CollisionGroupBackup
+	{
+		JPH::BodyID bodyID;
+		JPH::CollisionGroup group;
+	};
+
 	void WakeConstraintBodies( PhysicsConstraint *constraint );
+	void RebuildDisabledCollisionGroups();
 	void DestroyImmediately( PhysicsObject *object );
 	void DestroyConstraintImmediately( PhysicsConstraint *constraint );
 	void FlushDeleteQueue();
@@ -94,6 +109,9 @@ private:
 	std::vector<std::unique_ptr<PhysicsConstraint>> m_constraints;
 	std::vector<PhysicsObject *> m_deleteQueue;
 	std::vector<PhysicsConstraint *> m_constraintDeleteQueue;
+	std::vector<CollisionGroupBackup> m_collisionGroupBackups;
+	std::vector<JPH::Ref<JPH::GroupFilterTable>> m_collisionFilters;
+	JPH::CollisionGroup::GroupID m_nextCollisionGroupID;
 	bool m_inSimulation;
 };
 }

@@ -8,9 +8,11 @@
 #pragma once
 
 #include "module_api.h"
+#include "physics_constraint_types.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Constraints/Constraint.h>
+#include <Jolt/Physics/Body/BodyID.h>
 
 namespace JoltPhysicsBackend
 {
@@ -24,7 +26,12 @@ public:
 	bool IsEnabled() const;
 	bool Activate();
 	bool Deactivate();
+	bool CheckBreak( float deltaTime );
+	bool IsBroken() const;
+	bool DisablesCollision() const;
 
+	const JPH::BodyID &GetFirstBodyID() const;
+	const JPH::BodyID &GetSecondBodyID() const;
 	PhysicsObject *GetFirstObject() const;
 	PhysicsObject *GetSecondObject() const;
 	JPH::Constraint *GetNativeConstraint() const;
@@ -36,6 +43,9 @@ private:
 		PhysicsEnvironment *environment,
 		PhysicsObject *firstObject,
 		PhysicsObject *secondObject,
+		const JPH::BodyID &firstBodyID,
+		const JPH::BodyID &secondBodyID,
+		const PhysicsConstraintSettings &settings,
 		JPH::Ref<JPH::Constraint> constraint );
 
 	void MarkForDeletion();
@@ -44,8 +54,12 @@ private:
 	PhysicsEnvironment *m_environment;
 	PhysicsObject *m_firstObject;
 	PhysicsObject *m_secondObject;
+	JPH::BodyID m_firstBodyID;
+	JPH::BodyID m_secondBodyID;
+	PhysicsConstraintSettings m_settings;
 	JPH::Ref<JPH::Constraint> m_constraint;
 	bool m_alive;
 	bool m_deleteQueued;
+	bool m_broken;
 };
 }

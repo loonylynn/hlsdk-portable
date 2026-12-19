@@ -201,6 +201,70 @@ int JPhys_CreateDynamicProp(
 	float linearDamping,
 	float angularDamping
 );
+/* Map-authored constraint description passed from hl.so to the Jolt module.
+ * The numeric kind values intentionally match ConstraintKind in the module.
+ */
+enum
+{
+	XASH_JPHYS_CONSTRAINT_FIXED = 0,
+	XASH_JPHYS_CONSTRAINT_POINT = 1,
+	XASH_JPHYS_CONSTRAINT_HINGE = 2,
+	XASH_JPHYS_CONSTRAINT_SLIDER = 3,
+	XASH_JPHYS_CONSTRAINT_DISTANCE = 4,
+	XASH_JPHYS_CONSTRAINT_PULLEY = 5,
+	XASH_JPHYS_CONSTRAINT_SIXDOF = 6
+};
+
+enum
+{
+	XASH_JPHYS_CONSTRAINT_AUTODETECT_POINT = 1,
+	XASH_JPHYS_CONSTRAINT_DISABLE_COLLISION = 2,
+	XASH_JPHYS_CONSTRAINT_ENABLED = 4,
+	XASH_JPHYS_CONSTRAINT_FREE_TRANSLATION = 8,
+	XASH_JPHYS_CONSTRAINT_RIGID = 16
+};
+
+typedef struct xash_jphys_constraint_params_s
+{
+	int kind;
+	unsigned int flags;
+	float point1[3];
+	float point2[3];
+	float fixedPoint1[3];
+	float fixedPoint2[3];
+	float axisX1[3];
+	float axisY1[3];
+	float axisX2[3];
+	float axisY2[3];
+	float rotationMin[3];
+	float rotationMax[3];
+	float rotationFriction[3];
+	float limitMin;
+	float limitMax;
+	float minDistance;
+	float maxDistance;
+	float friction;
+	float ratio;
+	float breakForce;
+	float breakTorque;
+	int velocitySteps;
+	int positionSteps;
+} xash_jphys_constraint_params_t;
+
+int JPhys_CreateConstraint(
+	edict_t *constraintEntity,
+	edict_t *firstEntity,
+	edict_t *secondEntity,
+	const xash_jphys_constraint_params_t *params,
+	int firstAttachment,
+	int secondAttachment,
+	const char *firstBoneName,
+	const char *secondBoneName );
+int JPhys_SetConstraintEnabled( edict_t *constraintEntity, int enabled );
+int JPhys_IsConstraintAlive( edict_t *constraintEntity );
+int JPhys_IsConstraintBroken( edict_t *constraintEntity );
+void JPhys_DestroyConstraint( edict_t *constraintEntity );
+
 int JPhys_CreateFixedConstraint(
 	edict_t *constraintEntity,
 	edict_t *firstEntity,
