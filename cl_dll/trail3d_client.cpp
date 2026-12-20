@@ -418,7 +418,7 @@ static TRAIL3D *Trail3D_CreateMeleeSweep( void )
 
 	if( lifetime < 0.08f ) lifetime = 0.08f;
 	if( lifetime > 0.65f ) lifetime = 0.65f;
-	if( minimumSection < 0.05f ) minimumSection = 0.05f;
+	if( minimumSection < 0.01f ) minimumSection = 0.01f;
 	if( minimumSection > 4.0f ) minimumSection = 4.0f;
 
 	memset( &params, 0, sizeof( params ) );
@@ -727,7 +727,7 @@ void Trail3D_ClientInit( void )
 	CVAR_CREATE( "cl_trail3d_bullet_trail_life", "0.14", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_light_radius", "48", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_lifetime", "0.30", 0 );
-	CVAR_CREATE( "cl_trail3d_melee_min_section", "0.35", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_min_section", "0.05", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_base_attachment", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_tip_attachment", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_bone", "0", 0 );

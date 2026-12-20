@@ -106,4 +106,4 @@ The viewmodel can supply two Studio attachments for the blade base and tip. Atta
 - `cl_trail3d_melee_bone` (zero-based)
 - `cl_trail3d_melee_base_x/y/z`, `cl_trail3d_melee_tip_x/y/z`
 
-The fallback defaults are bone 0, base (0, 0, 0), tip (32, 0, 0). The renderer prints a diagnostic when it uses that fallback. These values are generic starting points rather than verified coordinates for every custom viewmodel. Trail shape/lifetime are controlled by `cl_trail3d_melee_min_section` and `cl_trail3d_melee_lifetime`. The first phase captures only the local first-person viewmodel; third-person players and NPC melee are intentionally not sampled by this hook yet.
+The fallback defaults are bone 0, base (0, 0, 0), tip (32, 0, 0). The renderer prints a diagnostic when it uses that fallback. These values are generic starting points rather than verified coordinates for every custom viewmodel. Trail shape/lifetime are controlled by `cl_trail3d_melee_min_section` (default `0.05`) and `cl_trail3d_melee_lifetime`. The first phase captures only the local first-person viewmodel; third-person players and NPC melee are intentionally not sampled by this hook yet.
