@@ -700,7 +700,7 @@ int EnvFireSmoke_MsgFunc( const char *pszName, int iSize, void *pbuf )
 		}
 		return 1;
 	}
-	if( ( action != 0 && action != 2 ) || iSize < 17 )
+	if( ( action != 0 && action != 2 ) || iSize < 25 )
 		return 0;
 
 	const float x = READ_COORD(), y = READ_COORD(), z = READ_COORD(), size = READ_COORD();
