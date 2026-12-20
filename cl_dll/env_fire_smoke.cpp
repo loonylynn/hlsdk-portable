@@ -234,7 +234,7 @@ static int EFS_ReclaimOldestTail( void )
 	efs_emitter_t *candidate = NULL;
 	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
 	{
-		if( e->emitting || e->lastStopTime <= 0.0f )
+		if( e->emitting )
 			continue;
 		if( !candidate || e->lastStopTime < candidate->lastStopTime )
 			candidate = e;
@@ -886,7 +886,13 @@ void EnvFireSmoke_Draw( void )
 		e = next;
 	}
 	if( emitterCount > 0 )
-		g_iRenderStart = (start + 1) % emitterCount;
+	{
+		// Above the global puff cap, render successive batches rather than
+		// advancing a single slot and starving emitters far down the list.
+		const int advance = emitterCount > EFS_MAX_RENDER_PUFFS ?
+			EFS_MAX_RENDER_PUFFS : 1;
+		g_iRenderStart = (start + advance) % emitterCount;
+	}
 
 	// Alpha blending is order-dependent; render far samples first.
 	for( int i = 1; i < count; ++i )
