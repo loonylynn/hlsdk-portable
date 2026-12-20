@@ -268,6 +268,7 @@ static efs_emitter_t *EFS_Allocate( int id, int generation )
 			!EFS_AllocateState( e, 4, 4, 8 ) )
 		{
 			free( e );
+			e = NULL;
 			while( EFS_ReclaimOldestTail() )
 			{
 				e = (efs_emitter_t *)calloc( 1, sizeof(*e) );
@@ -486,7 +487,7 @@ static void EFS_Project( efs_emitter_t *e )
 			}
 	EFS_Boundary(e,0,div);
 
-	// Jacobi relaxation with a zero-normal-gradient pressure boundary at BSP solids.
+	// Gauss-Seidel relaxation with a zero-normal-gradient pressure boundary at BSP solids.
 	for( int it = 0; it < 12; ++it )
 	{
 		for( int z = 1; z < e->nz - 1; ++z )
