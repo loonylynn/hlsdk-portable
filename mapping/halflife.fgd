@@ -2496,10 +2496,9 @@
 // ============================================================================
 // Project extension: Source-compatible env_fire
 //
-// Gameplay keys and spawnflag values mirror Source SDK env_fire. The current
-// GoldSrc renderer uses a single animated CSprite (sprites/fire.spr); smoke,
-// glow overlays, and the Source plasma particle effect are not part of this
-// sprite-only implementation.
+// Gameplay keys and spawnflag values mirror Source SDK env_fire. GoldSrc keeps
+// the animated CSprite (sprites/fire.spr) as the primary flame, with a restrained
+// dynamic light and an optional above-view sprite layer.
 
 @PointClass base(Targetname, Angles) size(-8 -8 0, 8 8 8) color(255 128 32) = env_fire : "Animated fire that damages nearby entities and transfers heat to other env_fire entities."
 [
@@ -2532,9 +2531,9 @@
 		4 : "Start on" : 0
 		8 : "Start full" : 0
 		16 : "Don't drop to floor" : 0
-		32 : "No glow (no separate glow layer in sprite mode)" : 0
+		32 : "No glow (disable dynamic fire light)" : 0
 		128 : "Delete when out" : 0
-		256 : "Visible from above (not used by sprite mode)" : 0
+		256 : "Visible from above (add overhead flame sprite)" : 0
 	]
 ]
 
