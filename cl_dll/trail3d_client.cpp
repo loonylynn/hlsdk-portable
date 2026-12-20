@@ -728,8 +728,8 @@ void Trail3D_ClientInit( void )
 	CVAR_CREATE( "cl_trail3d_bullet_light_radius", "48", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_lifetime", "0.30", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_min_section", "0.35", 0 );
-	CVAR_CREATE( "cl_trail3d_melee_base_attachment", "1", 0 );
-	CVAR_CREATE( "cl_trail3d_melee_tip_attachment", "2", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_base_attachment", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_tip_attachment", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_bone", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_base_x", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee_base_y", "0", 0 );

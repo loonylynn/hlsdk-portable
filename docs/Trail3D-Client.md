@@ -100,7 +100,7 @@ When `cl_trail3d_melee 1` is enabled, the local crowbar attack event arms pose c
 
 The trail retains the existing `sprites/xbeam1.spr` material path. Its geometry is procedural; the sprite is still used as the strip texture. OpenGL and software renderers support the paired-pose path. Mild turns use Catmull-Rom interpolation, while turns above the corner threshold retain their sampled pose corners. Per-sample alpha decays by age and the trail continues to expire after pose capture stops.
 
-The viewmodel can supply two Studio attachments for the blade base and tip. The defaults use attachment indices 1 and 2 (one-based). When the selected pair is unavailable, configurable bone-local points are used instead:
+The viewmodel can supply two Studio attachments for the blade base and tip. Attachment indices are one-based; both default to `0`, which disables attachment selection until the model's metadata has been inspected. If a configured pair is valid, it is used; otherwise the renderer falls back to configurable bone-local points. On the first fallback for a model, the console lists the viewmodel's bone and attachment names/indices so the correct points can be configured:
 
 - `cl_trail3d_melee_base_attachment`, `cl_trail3d_melee_tip_attachment`
 - `cl_trail3d_melee_bone` (zero-based)

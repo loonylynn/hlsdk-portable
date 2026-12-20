@@ -1793,9 +1793,30 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 			{
 				s_lastFallbackModel = m_pRenderModel;
 				gEngfuncs.Con_Printf(
-					"[Trail3D] %s has no usable pair of selected blade attachments (%d total); using bone %d local endpoints. Tune cl_trail3d_melee_base_*/tip_* or attachment indices.\\n",
+					"[Trail3D] %s has no usable selected blade-attachment pair (%d total); using bone %d local endpoints.\\n",
 					m_pRenderModel ? m_pRenderModel->name : "viewmodel",
 					m_pStudioHeader->numattachments, bone );
+
+				if( m_pStudioHeader->boneindex > 0 &&
+					m_pStudioHeader->numbones > 0 &&
+					m_pStudioHeader->numbones <= MAXSTUDIOBONES )
+				{
+					mstudiobone_t *bones = (mstudiobone_t *)
+						( (byte *)m_pStudioHeader + m_pStudioHeader->boneindex );
+					for( int i = 0; i < m_pStudioHeader->numbones; ++i )
+						gEngfuncs.Con_Printf( "[Trail3D]   bone %d: %s\\n", i, bones[i].name );
+				}
+
+				if( m_pStudioHeader->attachmentindex > 0 &&
+					m_pStudioHeader->numattachments > 0 &&
+					m_pStudioHeader->numattachments <= MAXSTUDIOATTACHMENTS )
+				{
+					mstudioattachment_t *attachments = (mstudioattachment_t *)
+						( (byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex );
+					for( int i = 0; i < m_pStudioHeader->numattachments; ++i )
+						gEngfuncs.Con_Printf( "[Trail3D]   attachment %d: %s (bone %d)\\n",
+							i + 1, attachments[i].name, attachments[i].bone );
+				}
 			}
 		}
 
