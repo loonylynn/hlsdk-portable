@@ -609,6 +609,13 @@ static void EFS_Step( efs_emitter_t *e, float dt )
 			e->density[0][EFS_I(e,x,y,e->nz-1)] = 0.0f;
 }
 
+static int EFS_PointIsSolid( const float *point )
+{
+	int trueContents = 0;
+	const int contents = gEngfuncs.PM_PointContents(point,&trueContents);
+	return contents == CONTENTS_SOLID || trueContents == CONTENTS_SOLID;
+}
+
 static void EFS_RebuildCollision( efs_emitter_t *e )
 {
 	memset(e->solid,0,(size_t)e->cells*sizeof(unsigned char));
@@ -620,12 +627,27 @@ static void EFS_RebuildCollision( efs_emitter_t *e )
 			for( int x = 1; x < e->nx - 1; ++x )
 			{
 				float point[3];
-				int trueContents = 0;
 				point[0] = e->origin[0] + ( (float)x - (float)(e->nx-1)*0.5f ) * e->cellSize[0];
 				point[1] = e->origin[1] + ( (float)y - (float)(e->ny-1)*0.5f ) * e->cellSize[1];
 				point[2] = e->origin[2] + ( (float)z - 0.5f ) * e->cellSize[2];
-				const int contents = gEngfuncs.PM_PointContents(point,&trueContents);
-				if( contents == CONTENTS_SOLID || trueContents == CONTENTS_SOLID )
+
+				// The center sample alone can miss thin walls when a low-LOD cell
+				// spans many world units. Probe both sides along each cell axis too.
+				int blocked = EFS_PointIsSolid(point);
+				for( int axis = 0; axis < 3 && !blocked; ++axis )
+				{
+					for( int side = -1; side <= 1; side += 2 )
+					{
+						float probe[3] = { point[0], point[1], point[2] };
+						probe[axis] += (float)side * e->cellSize[axis] * 0.25f;
+						if( EFS_PointIsSolid(probe) )
+						{
+							blocked = 1;
+							break;
+						}
+					}
+				}
+				if( blocked )
 				{
 					const int i = EFS_I(e,x,y,z);
 					e->solid[i] = 1;
@@ -825,6 +847,11 @@ void EnvFireSmoke_Draw( void )
 		efs_emitter_t *next = e->next ? e->next : g_Emitters;
 		efs_puff_t chosen[EFS_RENDER_PER_EMITTER];
 		int chosenCount = 0;
+		const int sampleLimit = emitterCount > 0 ?
+			( EFS_MAX_RENDER_PUFFS / emitterCount < 1 ? 1 :
+				( EFS_MAX_RENDER_PUFFS / emitterCount > EFS_RENDER_PER_EMITTER ?
+					EFS_RENDER_PER_EMITTER : EFS_MAX_RENDER_PUFFS / emitterCount ) ) :
+			EFS_RENDER_PER_EMITTER;
 		for( int z = 1; z < e->nz - 1; ++z )
 			for( int y = 1; y < e->ny - 1; ++y )
 				for( int x = 1; x < e->nx - 1; ++x )
@@ -844,12 +871,12 @@ void EnvFireSmoke_Draw( void )
 					puff.plasma = ( e->flags & EFS_PLASMA ) != 0;
 
 					int at = chosenCount;
-					if( at >= EFS_RENDER_PER_EMITTER ) at = EFS_RENDER_PER_EMITTER-1;
-					if( chosenCount == EFS_RENDER_PER_EMITTER && density <= chosen[at].density ) continue;
-					if( chosenCount < EFS_RENDER_PER_EMITTER ) ++chosenCount;
+					if( at >= sampleLimit ) at = sampleLimit-1;
+					if( chosenCount == sampleLimit && density <= chosen[at].density ) continue;
+					if( chosenCount < sampleLimit ) ++chosenCount;
 					while( at > 0 && chosen[at-1].density < density )
 					{
-						if( at < EFS_RENDER_PER_EMITTER ) chosen[at] = chosen[at-1];
+						if( at < sampleLimit ) chosen[at] = chosen[at-1];
 						--at;
 					}
 					chosen[at] = puff;
