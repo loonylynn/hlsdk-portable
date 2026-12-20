@@ -758,7 +758,6 @@ void EnvFireSmoke_Clear( void )
 	g_iAllocatedBytes = 0;
 	g_iSimulationStart = 0;
 	g_iRenderStart = 0;
-	g_iLightStart = 0;
 	g_flLastUpdate = -1.0f;
 }
 
