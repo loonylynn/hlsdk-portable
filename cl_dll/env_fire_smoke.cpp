@@ -791,6 +791,7 @@ void EnvFireSmoke_Update( void )
 		const int start = g_iSimulationStart % g_iEmitterCount;
 		efs_emitter_t *e = EFS_GetAt(start);
 		unsigned int workRemaining = EFS_SOLVER_WORK_BUDGET;
+		int lastProcessed = -1;
 
 		for( int visited = 0; visited < g_iEmitterCount && e; ++visited )
 		{
@@ -802,6 +803,7 @@ void EnvFireSmoke_Update( void )
 				EFS_Step(e,dt);
 				e->timeAccumulator -= dt;
 				workRemaining -= cost;
+				lastProcessed = visited;
 				if( !e->emitting &&
 					( now-e->lastStopTime > EFS_TAIL_SECONDS || EFS_MaxDensity(e) < 0.004f ) )
 					e->expired = 1;
@@ -811,7 +813,12 @@ void EnvFireSmoke_Update( void )
 			e = next;
 			if( e == NULL ) e = g_Emitters;
 		}
-		g_iSimulationStart = (start + 1) % g_iEmitterCount;
+
+		// Resume immediately after the last emitter that actually consumed
+		// solver budget. Advancing by one unconditionally would repeatedly
+		// overlap two-emitter batches and waste half the available work.
+		const int advance = lastProcessed >= 0 ? lastProcessed + 1 : 1;
+		g_iSimulationStart = (start + advance) % g_iEmitterCount;
 	}
 
 	// Remove fully dissipated tails after the scheduler has finished traversing.
