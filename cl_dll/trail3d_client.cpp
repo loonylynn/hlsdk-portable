@@ -367,11 +367,11 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 	// the predicted impact point are still resolved immediately.
 	speed = CVAR_GET_FLOAT( "cl_trail3d_bullet_speed" );
 	if( speed != speed || speed < 1000.0f )
-		speed = 16000.0f;
+		speed = 1000.0f;
 
 	elapsed = pathLength / speed;
 	if( elapsed < 0.035f ) elapsed = 0.035f;
-	if( elapsed > 0.45f ) elapsed = 0.45f;
+	if( elapsed > 2.0f ) elapsed = 2.0f;
 
 	for( int i = 0; i < TRAIL3D_MAX_BULLET_PROJECTILES; ++i )
 	{
@@ -712,7 +712,7 @@ void Trail3D_ClientInit( void )
 {
 	CVAR_CREATE( "cl_trail3d_bullets", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee", "0", 0 );
-	CVAR_CREATE( "cl_trail3d_bullet_speed", "16000", 0 );
+	CVAR_CREATE( "cl_trail3d_bullet_speed", "1000", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_spacing", "5", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_particle_life", "0.4", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_light_radius", "200", 0 );
