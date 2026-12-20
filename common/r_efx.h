@@ -127,6 +127,7 @@ typedef struct efx_api_s efx_api_t;
 #define TRAIL3D_F_LIMIT_LENGTH  (1 << 3)
 #define TRAIL3D_F_TILE          (1 << 4)
 #define TRAIL3D_F_PIN_UV        (1 << 5)
+#define TRAIL3D_F_BLADE_SWEEP   (1 << 6) // samples are paired blade base/tip poses
 
 typedef struct trail3d_s TRAIL3D;
 
@@ -244,6 +245,8 @@ struct efx_api_s
 	void (*R_Trail3DSetColorGradient)( TRAIL3D *trail, const trail3d_color_key_t *keys, int count );
 	void (*R_Trail3DClear)( TRAIL3D *trail );
 	void (*R_Trail3DDestroy)( TRAIL3D *trail );
+	// Append-only extension: add a paired base/tip pose to a blade-sweep trail.
+	void (*R_Trail3DAddSegment)( TRAIL3D *trail, const float *base, const float *tip );
 };
 
 #endif//R_EFX_H
