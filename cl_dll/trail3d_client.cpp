@@ -136,52 +136,27 @@ static TRAIL3D *Trail3D_CreateExplicit( int flags, float width,
 }
 
 static void Trail3D_GetBulletMuzzle( int shooterIndex, const float *gunPosition,
-	const float *forward, const float *right, const float *up, float *muzzle )
+	const float *forward, const float *right, float *muzzle )
 {
-	cl_entity_t *player;
-	cl_entity_t *viewmodel;
-	float candidateDistanceSq = 0.0f;
-	float candidateForwardDistance = 0.0f;
-
-	// Fallback for remote shooters and viewmodels without a usable muzzle
-	// attachment. This is the same forward/right/down offset used by the
-	// stock GoldSrc tracer origin adjustment.
-	for( int axis = 0; axis < 3; ++axis )
-		muzzle[axis] = gunPosition[axis] + forward[axis] * 16.0f +
-			right[axis] * 2.0f - up[axis] * 4.0f;
-
-	if( !gEngfuncs.GetLocalPlayer || !gEngfuncs.GetViewModel )
-		return;
-
-	player = gEngfuncs.GetLocalPlayer();
-	if( !player || player->index != shooterIndex )
-		return;
-
-	viewmodel = gEngfuncs.GetViewModel();
-	if( !viewmodel || !viewmodel->model || viewmodel->model->type != mod_studio )
-		return;
-
-	// Viewmodel attachment 0 is the weapon muzzle/flash attachment. Reject
-	// uninitialized, non-finite, or implausibly distant coordinates so models
-	// without a valid muzzle attachment use the deterministic fallback above.
-	for( int axis = 0; axis < 3; ++axis )
+	// Match EV_HLDM_CheckTracer exactly. Its muzzle offset is calculated from
+	// the firing event's source and axes, not the viewmodel's last rendered
+	// attachment pose. The latter can lag behind during continuous movement.
+	if( shooterIndex >= 1 && gEngfuncs.GetMaxClients &&
+		shooterIndex <= gEngfuncs.GetMaxClients() )
 	{
-		const float value = viewmodel->attachment[0][axis];
-		const float delta = value - gunPosition[axis];
+		for( int axis = 0; axis < 3; ++axis )
+			muzzle[axis] = gunPosition[axis] + forward[axis] * 16.0f +
+				right[axis] * 2.0f;
 
-		if( value != value || fabsf( value ) > 32768.0f )
-			return;
-
-		candidateDistanceSq += delta * delta;
-		candidateForwardDistance += delta * forward[axis];
+		// GoldSrc uses a world-Z offset here, not -view-up * 4.
+		muzzle[2] -= 4.0f;
 	}
-
-	if( candidateDistanceSq < 4.0f || candidateDistanceSq > 128.0f * 128.0f ||
-		candidateForwardDistance < 1.0f || candidateForwardDistance > 96.0f )
-		return;
-
-	for( int axis = 0; axis < 3; ++axis )
-		muzzle[axis] = viewmodel->attachment[0][axis];
+	else
+	{
+		// Monster tracers start directly at the event source.
+		for( int axis = 0; axis < 3; ++axis )
+			muzzle[axis] = gunPosition[axis];
+	}
 }
 
 
@@ -272,7 +247,7 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 		!forward || !right || !up )
 		return;
 
-	Trail3D_GetBulletMuzzle( shooterIndex, gunPosition, forward, right, up, muzzle );
+	Trail3D_GetBulletMuzzle( shooterIndex, gunPosition, forward, right, muzzle );
 
 	for( int axis = 0; axis < 3; ++axis )
 		delta[axis] = end[axis] - muzzle[axis];

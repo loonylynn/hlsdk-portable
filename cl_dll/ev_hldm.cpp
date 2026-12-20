@@ -477,7 +477,7 @@ void EV_HLDM_FireBullets( int idx, float *forward, float *right, float *up, int 
 			  iBulletType == BULLET_MONSTER_12MM ) )
 		{
 			Trail3D_AddBulletSegment( idx, vecSrc, tr.endpos,
-				vecDir, right, up );
+				forward, right, up );
 		}
 		tracer = EV_HLDM_CheckTracer( idx, vecSrc, tr.endpos, forward, right, iBulletType, iTracerFreq, tracerCount );
 
