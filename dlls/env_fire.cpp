@@ -254,7 +254,7 @@ void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, fl
 {
 	if( gmsgEnvFire <= 0 || !m_iSmokeActive || !pev || m_iSmokeGeneration <= 0 )
 		return;
-	float strength = EnvFire_Clamp( m_flHeatLevel / m_flMaxHeat, 0.0f, 1.0f );
+	float strength = EnvFire_Clamp( m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
 	strength *= EnvFire_Clamp( emissionScale, 0.0f, 1.0f );
 	if( strength > 0.0f && strength < 0.06f ) strength = 0.06f;
 	MESSAGE_BEGIN( destination, gmsgEnvFire, NULL, pClient );
@@ -535,7 +535,7 @@ void CEnvFire::StartFire( void )
 	m_pFlameSprite->TurnOn();
 
 	m_flVisualScale = 0.01f;
-	m_flTargetVisualScale = m_flHeatLevel / m_flMaxHeat;
+	m_flTargetVisualScale = EnvFire_Clamp( m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
 	m_flDamageTime = 0.0f;
 	m_flLastThinkTime = gpGlobals->time;
 	m_iExtinguishing = FALSE;
@@ -564,7 +564,7 @@ void CEnvFire::UpdateEffectScale( float simTime, float fadeScale )
 	if( !m_pFlameSprite )
 		return;
 
-	const float strength = EnvFire_Clamp( m_flHeatLevel / m_flMaxHeat, 0.0f, 1.0f );
+	const float strength = EnvFire_Clamp( m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
 	const float target = EnvFire_Clamp( strength * fadeScale, 0.0f, 1.0f );
 	m_flTargetVisualScale = target;
 
