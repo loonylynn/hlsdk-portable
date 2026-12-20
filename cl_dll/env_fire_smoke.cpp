@@ -23,6 +23,7 @@
 #include "triangleapi.h"
 #include "env_fire_smoke.h"
 #include "const.h"
+#include "entity_types.h"
 #include "r_efx.h"
 
 #include <math.h>
@@ -929,6 +930,51 @@ void EnvFireSmoke_Update( void )
 			EFS_FreeEmitter(e);
 		e = next;
 	}
+}
+
+static efs_emitter_t *EFS_FindOwnerEmitter( int entityIndex )
+{
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+		if( e->entityIndex == entityIndex && e->emitting )
+			return e;
+	return NULL;
+}
+
+void EnvFireSmoke_AdjustFlameEntity( int type, struct cl_entity_s *ent, const char *modelname )
+{
+	if( type != ET_NORMAL || !ent || !modelname ||
+		strcmp( modelname, "sprites/fire.spr" ) != 0 )
+		return;
+
+	// CSprite::pev->owner is the env_fire entity index. Only modify flames
+	// registered by this effect system; leave unrelated fire.spr entities alone.
+	efs_emitter_t *e = EFS_FindOwnerEmitter( ent->curstate.owner );
+	if( !e || ( e->flags & EFS_PLASMA ) ||
+		!( e->flags & EFS_VISIBLE_FROM_ABOVE ) )
+		return;
+
+	const float dx = ent->origin[0] - v_origin[0];
+	const float dy = ent->origin[1] - v_origin[1];
+	const float dz = ent->origin[2] - v_origin[2];
+	const float distanceSquared = dx*dx + dy*dy + dz*dz;
+	if( distanceSquared < 1.0f )
+		return;
+
+	const float upAmount = dz / sqrtf(distanceSquared);
+	int shade = 255;
+	if( upAmount < -0.75f )
+		shade = 0;
+	else if( upAmount < -0.65f )
+		shade = 255 - (int)((upAmount + 0.65f) * -10.0f * 255.0f);
+	else if( upAmount > 0.85f )
+		shade = 0;
+	else if( upAmount > 0.75f )
+		shade = 255 - (int)((upAmount - 0.75f) * 10.0f * 255.0f);
+
+	shade = (int)EFS_Clamp((float)shade,0.0f,255.0f);
+	ent->curstate.rendercolor.r = (byte)shade;
+	ent->curstate.rendercolor.g = (byte)shade;
+	ent->curstate.rendercolor.b = (byte)shade;
 }
 
 static float EFS_AboveViewAlpha( const float *origin )
