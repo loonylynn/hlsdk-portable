@@ -21,7 +21,6 @@
 #include "game_instructor.h"
 #include "parsemsg.h"
 #include "r_efx.h"
-#include "env_fire_smoke.h"
 
 #include <stdio.h>
 
@@ -652,9 +651,6 @@ void HUD_PlayInstructorSound( const char *soundName )
 int CHud::MsgFunc_ResetHUD( const char *pszName, int iSize, void *pbuf )
 {
 	ASSERT( iSize == 0 );
-
-	// Drop old client fire state before the server's active-fire snapshot.
-	EnvFireSmoke_Clear();
 
 	// clear all hud data
 	HUDLIST *pList = m_pHudList;
