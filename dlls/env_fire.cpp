@@ -536,7 +536,7 @@ void CEnvFire::StartFire( void )
 	m_pFlameSprite->TurnOn();
 
 	m_flVisualScale = 0.01f;
-	m_flTargetVisualScale = EnvFire_Clamp( m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
+	m_flTargetVisualScale = m_flHeatLevel / FIRE_MAX_HEAT_LEVEL;
 	m_flDamageTime = 0.0f;
 	m_flLastThinkTime = gpGlobals->time;
 	m_iExtinguishing = FALSE;
@@ -565,8 +565,8 @@ void CEnvFire::UpdateEffectScale( float simTime, float fadeScale )
 	if( !m_pFlameSprite )
 		return;
 
-	const float strength = EnvFire_Clamp( m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
-	const float target = EnvFire_Clamp( strength * fadeScale, 0.0f, 1.0f );
+	const float strength = m_flHeatLevel / FIRE_MAX_HEAT_LEVEL;
+	const float target = strength * fadeScale;
 	m_flTargetVisualScale = target;
 
 	// Source's fire effect interpolates scale over roughly half a second.
@@ -736,8 +736,7 @@ void CEnvFire::FireThink( void )
 
 	// Source computes the outgoing heat fraction against the fixed 64-unit
 	// heat scale, then grows this fire before calculating outgoing heat.
-	const float strength = EnvFire_Clamp(
-		m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
+	const float strength = m_flHeatLevel / FIRE_MAX_HEAT_LEVEL;
 	const float addedHeat = ( m_flAttackTime > 0.0f ) ?
 		( m_flMaxHeat / m_flAttackTime ) : m_flMaxHeat;
 	AddHeat( addedHeat * simTime * FIRE_GROWTH_RATE, TRUE );
