@@ -13,23 +13,29 @@ cl_trail3d_bullets 1
 cl_trail3d_melee 1
 ```
 
-- `cl_trail3d_bullets`: animates a short additive tracer from the firing
-  weapon's muzzle to the predicted impact point for supported single-projectile
-  hitscan traces (9mm, MP5, .357, and monster bullet types). Shotgun pellets
-  are intentionally excluded. Damage and hit registration remain instantaneous.
-- `cl_trail3d_bullet_speed` (default `16000`): visual tracer travel speed in
-  GoldSrc units per second.
-- `cl_trail3d_bullet_length` (default `96`): length of the moving streak tail
-  in world units.
-- `cl_trail3d_bullet_width` (default `1.1`): ribbon width in world units.
+- `cl_trail3d_bullets`: animates a Quake II-style warm particle trail
+  from the firing weapon's muzzle to the predicted impact point for supported
+  single-projectile hitscan traces (9mm, MP5, .357, and monster bullet types).
+  Shotgun pellets are intentionally excluded. Damage and hit registration
+  remain instantaneous.
+- `cl_trail3d_bullet_speed` (default `16000`): visual projectile travel speed
+  in GoldSrc units per second.
+- `cl_trail3d_bullet_spacing` (default `5`): approximate particle spacing in
+  world units. Long paths adapt this spacing to cap each shot at 128 particles.
+- `cl_trail3d_bullet_particle_life` (default `0.4`): midpoint, in seconds, of
+  the randomized particle lifetime (default range 0.3-0.5 seconds).
+- `cl_trail3d_bullet_light_radius` (default `200`): yellow dynamic-light
+  radius around the moving visual projectile head.
   The local first-person player uses viewmodel attachment 0 as the muzzle when
   it is valid; otherwise the effect uses a conventional forward/right/down
   muzzle offset. Remote shooters use the offset fallback.
 - `cl_trail3d_melee`: draws a brief swept ribbon arc for the local player's
   crowbar attack event.
 
-The engine-side Trail3D API must be present, and `sprites/xbeam1.spr` must
-be precached. The stock Half-Life world precache now includes that sprite.
+The Trail3D extension and `sprites/xbeam1.spr` are required for the
+crowbar and NPC ribbon effects. The bullet particle trail uses the standard
+Xash EFX particle and dynamic-light interfaces. The stock Half-Life world
+precache includes the sprite.
 
 ## Test commands
 
@@ -54,7 +60,9 @@ cl_trail3d_test_bullet
 cl_trail3d_test_swing
 ```
 
-These force a one-shot test ribbon regardless of the two opt-in cvars.
+The bullet command creates a one-shot blaster-style particle trail;
+the swing command creates a one-shot ribbon. Both bypass their respective
+opt-in cvars.
 
 ## Implementation notes
 
