@@ -39,6 +39,7 @@ extern vec3_t v_origin;
 #define EFS_MEMORY_BUDGET (20u * 1024u * 1024u)
 #define EFS_RENDER_PER_EMITTER 26
 #define EFS_MAX_RENDER_PUFFS 384
+#define EFS_MAX_DLIGHTS_PER_FRAME 32
 #define EFS_STEP 0.05f
 #define EFS_FRAME_CAP 0.15f
 #define EFS_MAX_ACCUMULATED_TIME 0.50f
@@ -95,6 +96,7 @@ static int g_iEmitterCount = 0;
 static size_t g_iAllocatedBytes = 0;
 static int g_iSimulationStart = 0;
 static int g_iRenderStart = 0;
+static int g_iLightStart = 0;
 static int g_hSmokeSprite = 0;
 static int g_iSmokeFrames = 1;
 static int g_hFireSprite = 0;
@@ -215,11 +217,13 @@ static void EFS_FreeEmitter( efs_emitter_t *victim )
 		g_iEmitterCount = 0;
 		g_iSimulationStart = 0;
 		g_iRenderStart = 0;
+		g_iLightStart = 0;
 	}
 	else
 	{
 		g_iSimulationStart %= g_iEmitterCount;
 		g_iRenderStart %= g_iEmitterCount;
+		g_iLightStart %= g_iEmitterCount;
 	}
 }
 
@@ -757,6 +761,7 @@ void EnvFireSmoke_Clear( void )
 	g_iAllocatedBytes = 0;
 	g_iSimulationStart = 0;
 	g_iRenderStart = 0;
+	g_iLightStart = 0;
 	g_flLastUpdate = -1.0f;
 }
 
@@ -785,33 +790,50 @@ void EnvFireSmoke_VidInit( void )
 
 static void EFS_UpdateLights( float now )
 {
-	if( !gEngfuncs.pEfxAPI || !gEngfuncs.pEfxAPI->CL_AllocDlight )
+	if( !gEngfuncs.pEfxAPI || !gEngfuncs.pEfxAPI->CL_AllocDlight ||
+		g_iEmitterCount <= 0 )
 		return;
 
-	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+	// GoldSrc has a small dynamic-light pool. Rotate through active fires
+	// instead of allocating one light for every emitter in a single frame.
+	const int start = g_iLightStart % g_iEmitterCount;
+	efs_emitter_t *e = EFS_GetAt(start);
+	int visited = 0;
+	int allocated = 0;
+	while( e && visited < g_iEmitterCount &&
+		allocated < EFS_MAX_DLIGHTS_PER_FRAME )
 	{
-		if( !e->emitting || ( e->flags & EFS_NO_GLOW ) || e->fireStrength <= 0.0f )
-			continue;
-
-		dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight( EFS_DLIGHT_KEY_BASE | e->entityIndex );
-		if( !light )
-			continue;
-
-		const float flicker = 0.88f + 0.12f * sinf( now * 17.0f + (float)e->entityIndex * 2.13f );
-		const float sizeScale = EFS_Clamp( e->fireSize / 64.0f, 0.5f, 2.5f );
-		const float strength = EFS_Clamp( e->fireStrength, 0.0f, 1.0f );
-		light->origin[0] = e->origin[0];
-		light->origin[1] = e->origin[1];
-		light->origin[2] = e->origin[2] + EFS_Clamp( e->fireSize * 0.22f, 12.0f, 56.0f );
-		light->radius = ( 105.0f + 55.0f * sizeScale ) * strength * flicker;
-		light->color.r = 255;
-		light->color.g = 142;
-		light->color.b = 62;
-		light->die = now + 0.12f;
-		light->decay = 0.0f;
-		light->minlight = 12.0f;
-		light->dark = 0;
+		efs_emitter_t *next = e->next ? e->next : g_Emitters;
+		if( e->emitting && !( e->flags & EFS_NO_GLOW ) &&
+			e->fireStrength > 0.0f )
+		{
+			dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight(
+				EFS_DLIGHT_KEY_BASE | e->entityIndex );
+			if( light )
+			{
+				const float flicker = 0.88f + 0.12f *
+					sinf( now * 17.0f + (float)e->entityIndex * 2.13f );
+				const float sizeScale = EFS_Clamp( e->fireSize / 64.0f, 0.5f, 2.5f );
+				const float strength = EFS_Clamp( e->fireStrength, 0.0f, 1.0f );
+				light->origin[0] = e->origin[0];
+				light->origin[1] = e->origin[1];
+				light->origin[2] = e->origin[2] +
+					EFS_Clamp( e->fireSize * 0.22f, 12.0f, 56.0f );
+				light->radius = ( 105.0f + 55.0f * sizeScale ) * strength * flicker;
+				light->color.r = 255;
+				light->color.g = 142;
+				light->color.b = 62;
+				light->die = now + 0.12f;
+				light->decay = 0.0f;
+				light->minlight = 12.0f;
+				light->dark = 0;
+				++allocated;
+			}
+		}
+		e = next;
+		++visited;
 	}
+	g_iLightStart = ( start + visited ) % g_iEmitterCount;
 }
 
 void EnvFireSmoke_Update( void )
