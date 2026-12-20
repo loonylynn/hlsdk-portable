@@ -745,9 +745,11 @@ void EnvFireSmoke_Clear( void )
 
 void EnvFireSmoke_VidInit( void )
 {
-	if( g_hSmokeSprite ) return;
+	// HUD_VidInit also runs after a video-mode change. Reload the sprite
+	// through the engine instead of retaining a possibly stale video handle.
 	g_hSmokeSprite = SPR_Load("sprites/steam1.spr");
 	if( !g_hSmokeSprite ) g_hSmokeSprite = SPR_Load("sprites/steam.spr");
+	g_iSmokeFrames = 1;
 	if( g_hSmokeSprite )
 	{
 		g_iSmokeFrames = SPR_Frames(g_hSmokeSprite);
