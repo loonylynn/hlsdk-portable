@@ -877,7 +877,31 @@ void EnvFireSmoke_Update( void )
 	}
 }
 
-static void EFS_DrawAboveFlames( float now, const float *forward, const float *angles )
+static float EFS_AboveViewAlpha( const float *origin )
+{
+	const float dx = origin[0] - v_origin[0];
+	const float dy = origin[1] - v_origin[1];
+	const float dz = origin[2] - v_origin[2];
+	const float distanceSquared = dx*dx + dy*dy + dz*dz;
+	if( distanceSquared < 1.0f )
+		return 0.0f;
+
+	// Match Source's C_FireFromAboveSprite angular bands. The sprite is
+	// hidden at ordinary viewing angles and appears when looking steeply
+	// down at the fire (or steeply up at it from below).
+	const float upAmount = dz / sqrtf(distanceSquared);
+	if( upAmount < -0.85f )
+		return 1.0f;
+	if( upAmount < -0.65f )
+		return EFS_Clamp((upAmount + 0.65f) * -5.0f,0.0f,1.0f);
+	if( upAmount > 0.75f )
+		return 1.0f;
+	if( upAmount > 0.55f )
+		return EFS_Clamp((upAmount - 0.55f) * 5.0f,0.0f,1.0f);
+	return 0.0f;
+}
+
+static void EFS_DrawAboveFlames( float now, const float *right, const float *up )
 {
 	if( !g_hFireSprite || !gEngfuncs.pTriAPI ||
 		!gEngfuncs.pTriAPI->SpriteTexture || !gEngfuncs.pTriAPI->Begin ||
@@ -885,9 +909,6 @@ static void EFS_DrawAboveFlames( float now, const float *forward, const float *a
 		!gEngfuncs.pTriAPI->TexCoord2f || !gEngfuncs.pTriAPI->Vertex3f )
 		return;
 
-	const float viewDown = EFS_Clamp( ( -forward[2] - 0.12f ) / 0.78f, 0.0f, 1.0f );
-	if( viewDown <= 0.01f )
-		return;
 	struct model_s *model = (struct model_s *)gEngfuncs.GetSpritePointer(g_hFireSprite);
 	if( !model )
 		return;
@@ -895,9 +916,6 @@ static void EFS_DrawAboveFlames( float now, const float *forward, const float *a
 	if( !gEngfuncs.pTriAPI->SpriteTexture(model,frame) )
 		return;
 
-	const float yaw = angles[1] * ( 3.14159265358979323846f / 180.0f );
-	const float rightX = -sinf(yaw), rightY = cosf(yaw);
-	const float forwardX = cosf(yaw), forwardY = sinf(yaw);
 	gEngfuncs.pTriAPI->RenderMode(kRenderTransAdd);
 	gEngfuncs.pTriAPI->CullFace(TRI_NONE);
 	gEngfuncs.pTriAPI->Begin(TRI_QUADS);
@@ -905,18 +923,24 @@ static void EFS_DrawAboveFlames( float now, const float *forward, const float *a
 	{
 		if( !e->emitting || !( e->flags & EFS_VISIBLE_FROM_ABOVE ) )
 			continue;
-		const float halfWidth = EFS_Clamp(e->fireSize*0.20f,10.0f,48.0f);
-		const float halfLength = EFS_Clamp(e->fireSize*0.38f,18.0f,84.0f);
-		const float x = e->origin[0], y = e->origin[1], z = e->origin[2] + 2.0f;
-		const float rx = rightX*halfWidth, ry = rightY*halfWidth;
-		const float fx = forwardX*halfLength, fy = forwardY*halfLength;
-		const float alpha = 0.24f * viewDown * EFS_Clamp(e->fireStrength,0.15f,1.0f);
-		gEngfuncs.pTriAPI->Color4f(1.0f,0.56f,0.22f,alpha);
+		const float viewAlpha = EFS_AboveViewAlpha(e->origin);
+		if( viewAlpha <= 0.001f )
+			continue;
+
+		// A camera-facing sprite mirrors Source's separate C_Sprite layer;
+		// unlike the previous floor quad, it retains the flame's upright art.
+		const float halfWidth = EFS_Clamp(e->fireSize*0.24f,10.0f,52.0f);
+		const float halfHeight = EFS_Clamp(e->fireSize*0.46f,16.0f,96.0f);
+		const float x = e->origin[0], y = e->origin[1], z = e->origin[2] + halfHeight;
+		const float rx = right[0]*halfWidth, ry = right[1]*halfWidth, rz = right[2]*halfWidth;
+		const float ux = up[0]*halfHeight, uy = up[1]*halfHeight, uz = up[2]*halfHeight;
+		const float alpha = 0.34f * viewAlpha * EFS_Clamp(e->fireStrength,0.0f,1.0f);
+		gEngfuncs.pTriAPI->Color4f(1.0f,1.0f,1.0f,alpha);
 		gEngfuncs.pTriAPI->Brightness(1.0f);
-		gEngfuncs.pTriAPI->TexCoord2f(0.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx-fx,y-ry-fy,z);
-		gEngfuncs.pTriAPI->TexCoord2f(0.0f,0.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx+fx,y-ry+fy,z);
-		gEngfuncs.pTriAPI->TexCoord2f(1.0f,0.0f); gEngfuncs.pTriAPI->Vertex3f(x+rx+fx,y+ry+fy,z);
-		gEngfuncs.pTriAPI->TexCoord2f(1.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x+rx-fx,y+ry-fy,z);
+		gEngfuncs.pTriAPI->TexCoord2f(0.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx-ux,y-ry-uy,z-rz-uz);
+		gEngfuncs.pTriAPI->TexCoord2f(0.0f,0.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx+ux,y-ry+uy,z-rz+uz);
+		gEngfuncs.pTriAPI->TexCoord2f(1.0f,0.0f); gEngfuncs.pTriAPI->Vertex3f(x+rx+ux,y+ry+uy,z+rz+uz);
+		gEngfuncs.pTriAPI->TexCoord2f(1.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x+rx-ux,y+ry-uy,z+rz-uz);
 	}
 	gEngfuncs.pTriAPI->End();
 	gEngfuncs.pTriAPI->RenderMode(kRenderNormal);
@@ -925,6 +949,10 @@ static void EFS_DrawAboveFlames( float now, const float *forward, const float *a
 
 void EnvFireSmoke_Draw( void )
 {
+	// This is the per-frame transparent-triangle hook. Advance the bounded
+	// smoke solver and refresh short-lived fire lights before drawing them.
+	EnvFireSmoke_Update();
+
 	if( !gEngfuncs.pTriAPI ||
 		!gEngfuncs.pTriAPI->SpriteTexture || !gEngfuncs.pTriAPI->Begin ||
 		!gEngfuncs.pTriAPI->End || !gEngfuncs.pTriAPI->Color4f ||
@@ -935,7 +963,7 @@ void EnvFireSmoke_Draw( void )
 	gEngfuncs.GetViewAngles(angles);
 	gEngfuncs.pfnAngleVectors(angles,forward,right,up);
 	const float now = gEngfuncs.GetClientTime();
-	EFS_DrawAboveFlames( now, forward, angles );
+	EFS_DrawAboveFlames( now, right, up );
 	if( !g_hSmokeSprite ) return;
 	const float camX = v_origin[0], camY = v_origin[1], camZ = v_origin[2];
 	efs_puff_t puffs[EFS_MAX_RENDER_PUFFS];
