@@ -5,4 +5,5 @@ void EnvFireSmoke_Clear( void );
 void EnvFireSmoke_VidInit( void );
 void EnvFireSmoke_Update( void );
 void EnvFireSmoke_Draw( void );
+void EnvFireSmoke_AdjustFlameEntity( int type, struct cl_entity_s *ent, const char *modelname );
 #endif
