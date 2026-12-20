@@ -6,7 +6,7 @@
 
 The default sprite path is **`sprites/fire.spr`**. The entity uses the native `CSprite` class, sets its animation rate to 10 frames per second, and scales the sprite with the fire's heat. Supply an animated sprite at that exact path in the game directory to replace the default appearance.
 
-The flame remains a native animated `CSprite` using `sprites/fire.spr`. Natural fires also drive a client-side 3-D smoke simulation; the smoke renderer loads `sprites/steam1.spr` and falls back to `sprites/steam.spr`. `firetype=1` uses energy-beam damage and a cooler smoke tint, but still uses the same flame sprite rather than Source's plasma particle effect. The `No glow` and `Visible from above` flags are accepted for map compatibility; a separate glow overlay and Source's special above-view flame treatment are not implemented.
+The flame remains a native animated `CSprite` using `sprites/fire.spr`. Active fires also send a small client-side warm dynamic light, unless `No glow` is set. The `Visible from above` flag adds a restrained horizontal fire-sprite layer that fades in as the camera looks down; it supplements rather than replaces the ordinary flame. Natural fires also drive a client-side 3-D smoke simulation; the smoke renderer loads `sprites/steam1.spr` and falls back to `sprites/steam.spr`. `firetype=1` uses energy-beam damage and a cooler smoke tint, but still uses the same flame sprite rather than Source's plasma particle effect.
 
 ## Keyvalues
 
@@ -58,6 +58,6 @@ World collision is approximated using the client engine's BSP point-contents que
 
 Rendering is bounded independently of simulation: at most 384 density samples are drawn per frame, with up to 26 samples per emitter and a per-emitter quota that decreases as more fires are present. When more than 384 emitters need representation, the renderer rotates through batches so emitters later in the registry are not permanently starved. The samples are sorted far-to-near and drawn as camera-facing translucent quads through the GoldSrc client Triangle API.
 
-Natural fire respects the Smokeless spawnflag. The Source plasma path enables smoke regardless of that flag, so the port follows that behavior. The smoke renderer loads sprites/steam1.spr first and falls back to sprites/steam.spr; the simulation can still run without visible smoke if neither asset exists.
+Natural fire respects the Smokeless spawnflag; the Source plasma path enables smoke regardless of that flag. Smokeless fires still send a client visual state so their dynamic light and optional above-view sprite work normally. The smoke renderer loads sprites/steam1.spr first and falls back to sprites/steam.spr; the simulation can still run without visible smoke if neither asset exists.
 
-The current implementation does not yet make smoke respond to scene lighting, cast or receive volumetric shadows, or add a separate fire glow layer. The No glow and Visible from above spawnflags are retained for map compatibility, but their separate glow and special above-view flame treatments remain future client-rendering work. Dynamic brush collision and true density-dependent smoke shadows are also outside this milestone.
+Smoke does not respond to scene lighting and does not cast or receive volumetric shadows. The fire glow is a conventional short-lived GoldSrc dynamic light, not a volumetric lighting effect. The above-view treatment is a single supplemental sprite layer with angle-based fading. Dynamic brush collision and true density-dependent smoke shadows remain outside this milestone.
