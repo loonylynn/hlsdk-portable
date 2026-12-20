@@ -322,7 +322,14 @@ static void EFS_Boundary( efs_emitter_t *e, int axis, float *f )
 		for( int y = 0; y < e->ny; ++y )
 			for( int x = 0; x < e->nx; ++x )
 			{
-				if( x > 0 && x < e->nx - 1 && y > 0 && y < e->ny - 1 && z > 0 && z < e->nz - 1 )
+				const int boundaryAxes =
+					( x == 0 || x == e->nx - 1 ) +
+					( y == 0 || y == e->ny - 1 ) +
+					( z == 0 || z == e->nz - 1 );
+				// Face values above already carry the correct axis-specific
+				// reflection. Only fill edges/corners here; overwriting every
+				// face would silently cancel the normal-velocity boundary.
+				if( boundaryAxes < 2 )
 					continue;
 				const int nx = x == 0 ? 1 : ( x == e->nx - 1 ? e->nx - 2 : x );
 				const int ny = y == 0 ? 1 : ( y == e->ny - 1 ? e->ny - 2 : y );
