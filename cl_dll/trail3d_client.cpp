@@ -97,6 +97,7 @@ static void Trail3D_GetBulletMuzzle( int shooterIndex, const float *gunPosition,
 	cl_entity_t *player;
 	cl_entity_t *viewmodel;
 	float candidateDistanceSq = 0.0f;
+	float candidateForwardDistance = 0.0f;
 
 	// Fallback for remote shooters and viewmodels without a usable muzzle
 	// attachment. This is the same forward/right/down offset used by the
@@ -128,9 +129,11 @@ static void Trail3D_GetBulletMuzzle( int shooterIndex, const float *gunPosition,
 			return;
 
 		candidateDistanceSq += delta * delta;
+		candidateForwardDistance += delta * forward[axis];
 	}
 
-	if( candidateDistanceSq < 4.0f || candidateDistanceSq > 128.0f * 128.0f )
+	if( candidateDistanceSq < 4.0f || candidateDistanceSq > 128.0f * 128.0f ||
+		candidateForwardDistance < 1.0f || candidateForwardDistance > 96.0f )
 		return;
 
 	for( int axis = 0; axis < 3; ++axis )
@@ -163,14 +166,14 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 
 	pathLength = sqrtf( delta[0] * delta[0] +
 		delta[1] * delta[1] + delta[2] * delta[2] );
-	if( pathLength < 1.0f )
+	if( pathLength != pathLength || pathLength < 1.0f || pathLength > 32768.0f )
 		return;
 
 	// Use a visual travel time that remains visible for at least a couple of
 	// frames at close range, while retaining a plausible fast-tracer speed at
 	// longer distances. Hitscan damage and impact prediction remain unchanged.
 	speed = CVAR_GET_FLOAT( "cl_trail3d_bullet_speed" );
-	if( speed < 1000.0f )
+	if( speed != speed || speed < 1000.0f )
 		speed = 16000.0f;
 
 	elapsed = pathLength / speed;
@@ -178,7 +181,7 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 	if( elapsed > 0.45f ) elapsed = 0.45f;
 
 	width = CVAR_GET_FLOAT( "cl_trail3d_bullet_width" );
-	if( width < 0.2f ) width = 0.2f;
+	if( width != width || width < 0.2f ) width = 0.2f;
 	if( width > 4.0f ) width = 4.0f;
 
 	// Reuse a free slot; if rapid fire fills the queue, replace the oldest
@@ -203,6 +206,7 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 	projectile = &s_bulletProjectiles[slot];
 	if( projectile->trail )
 		gEngfuncs.pEfxAPI->R_Trail3DDestroy( projectile->trail );
+	memset( projectile, 0, sizeof( *projectile ) );
 
 	memset( &params, 0, sizeof( params ) );
 	params.modelIndex = Trail3D_GetSpriteIndex();
@@ -276,7 +280,7 @@ void Trail3D_ClientUpdate( float fallbackTime )
 
 		travelled = projectile->pathLength * progress;
 		tailLength = CVAR_GET_FLOAT( "cl_trail3d_bullet_length" );
-		if( tailLength < 8.0f ) tailLength = 8.0f;
+		if( tailLength != tailLength || tailLength < 8.0f ) tailLength = 8.0f;
 		if( tailLength > 512.0f ) tailLength = 512.0f;
 		tailDistance = travelled - tailLength;
 		if( tailDistance < 0.0f ) tailDistance = 0.0f;
