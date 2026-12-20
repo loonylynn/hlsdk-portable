@@ -29,6 +29,7 @@ static TRAIL3D *s_npcTestTrail;
 static TRAIL3D *s_meleeTrail;
 static bool s_meleeCaptureActive;
 static int s_meleeSequence = -1;
+static int s_meleeInitialSequence = -1;
 static int s_meleeModelIndex;
 static int s_meleeLastFrame = -1;
 static float s_meleeStartTime;
@@ -83,6 +84,7 @@ static void Trail3D_StopMeleeCapture( void )
 	s_meleeTrail = NULL;
 	s_meleeCaptureActive = false;
 	s_meleeSequence = -1;
+	s_meleeInitialSequence = -1;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
 }
@@ -494,6 +496,11 @@ void Trail3D_CaptureCrowbarPose( const float *base, const float *tip,
 
 	if( s_meleeSequence < 0 )
 	{
+		// Ignore a possible render of the pre-attack idle pose between the
+		// predicted event and the viewmodel's animation update.
+		if( s_meleeInitialSequence >= 0 && sequence == s_meleeInitialSequence )
+			return;
+
 		if( sequenceDuration < 0.08f || sequenceDuration > 1.5f )
 			sequenceDuration = 0.45f;
 		s_meleeSequence = sequence;
@@ -552,7 +559,14 @@ void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 	currentTime = gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0f;
 	s_meleeCaptureActive = true;
 	s_meleeSequence = -1;
+	s_meleeInitialSequence = -1;
 	s_meleeModelIndex = 0;
+	if( gEngfuncs.GetViewModel )
+	{
+		cl_entity_t *viewmodel = gEngfuncs.GetViewModel();
+		if( viewmodel )
+			s_meleeInitialSequence = viewmodel->curstate.sequence;
+	}
 	s_meleeLastFrame = -1;
 	s_meleeStartTime = currentTime;
 	s_meleeStopTime = currentTime + 0.75f;
@@ -759,6 +773,7 @@ void Trail3D_ClientReset( void )
 	s_meleeTrail = NULL;
 	s_meleeCaptureActive = false;
 	s_meleeSequence = -1;
+	s_meleeInitialSequence = -1;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
 	s_meleeStartTime = s_meleeStopTime = 0.0f;
