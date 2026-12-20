@@ -33,9 +33,9 @@ cl_trail3d_melee 1
   crowbar attack event.
 
 The Trail3D extension and `sprites/xbeam1.spr` are required for the
-bullet, crowbar, and NPC ribbon effects. The bullet's subdued orange head
+bullet and NPC ribbon effects. The bullet's subdued orange head
 light uses Xash's standard dynamic-light interface. The stock Half-Life
-world precache includes the sprite.
+world precache includes both sprites.
 
 ## Test commands
 
@@ -98,7 +98,7 @@ This is a presentation-only interpretation of the textured, view-facing bullet b
 
 When `cl_trail3d_melee 1` is enabled, the local crowbar attack event arms pose capture. The client renderer records a blade base and tip after the viewmodel's Studio bones have been evaluated; the engine connects those paired poses into a textured strip. This replaces the former view-angle approximation. Hit detection and damage remain server-authoritative.
 
-The trail retains the existing `sprites/xbeam1.spr` material path. Its geometry is procedural; the sprite is still used as the strip texture. OpenGL and software renderers support the paired-pose path. Mild turns use Catmull-Rom interpolation, while turns above the corner threshold retain their sampled pose corners. Per-sample alpha decays by age and the trail continues to expire after pose capture stops.
+The melee trail uses `sprites/laserbeam.spr` as its strip texture. Its geometry is procedural; the sprite is still used as the strip texture. OpenGL and software renderers support the paired-pose path. Mild turns use Catmull-Rom interpolation, while turns above the corner threshold retain their sampled pose corners. Per-sample alpha decays by age and the trail continues to expire after pose capture stops.
 
 The viewmodel can supply two Studio attachments for the blade base and tip. Attachment indices are one-based; both default to `0`, which disables attachment selection until the model's metadata has been inspected. If a configured pair is valid, it is used; otherwise the renderer falls back to configurable bone-local points. On the first fallback for a model, the console lists the viewmodel's bone and attachment names/indices so the correct points can be configured:
 

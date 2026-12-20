@@ -25,6 +25,7 @@
 extern xash_render_api_v37_t *gXashRenderAPI;
 
 static int s_trail3dSpriteIndex;
+static int s_trail3dMeleeSpriteIndex;
 static TRAIL3D *s_npcTestTrail;
 static TRAIL3D *s_meleeTrail;
 static bool s_meleeCaptureActive;
@@ -102,6 +103,21 @@ static int Trail3D_GetSpriteIndex( void )
 	}
 
 	return s_trail3dSpriteIndex;
+}
+
+static int Trail3D_GetMeleeSpriteIndex( void )
+{
+	if( !Trail3D_MeleeApiAvailable() )
+		return 0;
+
+	if( s_trail3dMeleeSpriteIndex <= 0 &&
+		gEngfuncs.pEventAPI->EV_FindModelIndex )
+	{
+		s_trail3dMeleeSpriteIndex =
+			gEngfuncs.pEventAPI->EV_FindModelIndex( "sprites/laserbeam.spr" );
+	}
+
+	return s_trail3dMeleeSpriteIndex;
 }
 
 static TRAIL3D *Trail3D_CreateExplicit( int flags, float width,
@@ -431,10 +447,10 @@ static TRAIL3D *Trail3D_CreateMeleeSweep( void )
 	if( minimumSection > 4.0f ) minimumSection = 4.0f;
 
 	memset( &params, 0, sizeof( params ) );
-	params.modelIndex = Trail3D_GetSpriteIndex();
+	params.modelIndex = Trail3D_GetMeleeSpriteIndex();
 	if( params.modelIndex <= 0 )
 	{
-		gEngfuncs.Con_Printf( "[Trail3D] Melee sweep requires precached sprites/xbeam1.spr.\n" );
+		gEngfuncs.Con_Printf( "[Trail3D] Melee sweep requires precached sprites/laserbeam.spr.\n" );
 		return NULL;
 	}
 
@@ -779,4 +795,5 @@ void Trail3D_ClientReset( void )
 	s_meleeStartTime = s_meleeStopTime = 0.0f;
 	memset( s_bulletProjectiles, 0, sizeof( s_bulletProjectiles ) );
 	s_trail3dSpriteIndex = 0;
+	s_trail3dMeleeSpriteIndex = 0;
 }
