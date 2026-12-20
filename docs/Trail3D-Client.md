@@ -1,0 +1,65 @@
+# Trail3D client effects
+
+This SDK integration targets the Xash3D FWGS Trail3D extension on the
+`feature/trail3d` engine branch. It is optional and does not replace or modify
+GoldSrc BEAM, TE_BEAMFOLLOW, or TEMPENTITY effects.
+
+## Enable effects
+
+The effects are disabled by default:
+
+```
+cl_trail3d_bullets 1
+cl_trail3d_melee 1
+```
+
+- `cl_trail3d_bullets`: draws a short additive ribbon at the end of a
+  single-projectile hitscan trace (9mm, MP5, .357, and monster bullet types).
+  Shotgun pellet traces are intentionally excluded.
+- `cl_trail3d_melee`: draws a brief swept ribbon arc for the local player's
+  crowbar attack event.
+
+The engine-side Trail3D API must be present, and `sprites/xbeam1.spr` must
+be precached. The stock Half-Life world precache now includes that sprite.
+
+## Test commands
+
+Aim at a Studio-model NPC and run:
+
+```
+cl_trail3d_test_npc 1
+```
+
+The argument selects attachment 0..4. Attachment 0 follows entity origin;
+1..4 use the model's Studio attachments. The effect follows the selected
+entity until stopped:
+
+```
+cl_trail3d_test_npc_stop
+```
+
+Other isolated tests:
+
+```
+cl_trail3d_test_bullet
+cl_trail3d_test_swing
+```
+
+These force a one-shot test ribbon regardless of the two opt-in cvars.
+
+## Implementation notes
+
+- Trail3D EFX entries are appended to the end of the SDK EFX table. Existing
+  EFX members keep their offsets.
+- The SDK only dereferences the appended function pointers when the Xash3D
+  FWGS mobile interface marker is present, avoiding reads past the shorter
+  GoldSrc EFX table.
+- Bullet effects are generated in client event code after the predicted
+  trace; they do not change damage, hit registration, or server weapon code.
+- Crowbar ribbons are visual-only client effects. Server hit detection and
+  damage remain authoritative.
+- NPC testing is manual and opt-in; no trails are added automatically to
+  every NPC or every model attachment.
+- Engine Trail3D storage is bounded (96 trails, 64 samples per trail). The
+  test command destroys its previous attachment trail before creating
+  another one.
