@@ -13,9 +13,18 @@ cl_trail3d_bullets 1
 cl_trail3d_melee 1
 ```
 
-- `cl_trail3d_bullets`: draws a short additive ribbon at the end of a
-  single-projectile hitscan trace (9mm, MP5, .357, and monster bullet types).
-  Shotgun pellet traces are intentionally excluded.
+- `cl_trail3d_bullets`: animates a short additive tracer from the firing
+  weapon's muzzle to the predicted impact point for supported single-projectile
+  hitscan traces (9mm, MP5, .357, and monster bullet types). Shotgun pellets
+  are intentionally excluded. Damage and hit registration remain instantaneous.
+- `cl_trail3d_bullet_speed` (default `16000`): visual tracer travel speed in
+  GoldSrc units per second.
+- `cl_trail3d_bullet_length` (default `96`): length of the moving streak tail
+  in world units.
+- `cl_trail3d_bullet_width` (default `1.1`): ribbon width in world units.
+  The local first-person player uses viewmodel attachment 0 as the muzzle when
+  it is valid; otherwise the effect uses a conventional forward/right/down
+  muzzle offset. Remote shooters use the offset fallback.
 - `cl_trail3d_melee`: draws a brief swept ribbon arc for the local player's
   crowbar attack event.
 
