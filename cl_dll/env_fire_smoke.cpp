@@ -792,7 +792,7 @@ static void EFS_UpdateLights( float now )
 
 		const float flicker = 0.88f + 0.12f * sinf( now * 17.0f + (float)e->entityIndex * 2.13f );
 		const float sizeScale = EFS_Clamp( e->fireSize / 64.0f, 0.5f, 2.5f );
-		const float strength = EFS_Clamp( e->fireStrength, 0.12f, 1.0f );
+		const float strength = EFS_Clamp( e->fireStrength, 0.0f, 1.0f );
 		light->origin[0] = e->origin[0];
 		light->origin[1] = e->origin[1];
 		light->origin[2] = e->origin[2] + EFS_Clamp( e->fireSize * 0.22f, 12.0f, 56.0f );
@@ -929,12 +929,15 @@ static void EFS_DrawAboveFlames( float now, const float *right, const float *up 
 
 		// A camera-facing sprite mirrors Source's separate C_Sprite layer;
 		// unlike the previous floor quad, it retains the flame's upright art.
-		const float halfWidth = EFS_Clamp(e->fireSize*0.24f,10.0f,52.0f);
-		const float halfHeight = EFS_Clamp(e->fireSize*0.46f,16.0f,96.0f);
+		const float visualScale = EFS_Clamp(e->fireStrength,0.0f,1.0f);
+		const float halfWidth = EFS_Clamp(e->fireSize*0.24f*visualScale,1.0f,52.0f);
+		const float halfHeight = EFS_Clamp(e->fireSize*0.46f*visualScale,1.0f,96.0f);
 		const float x = e->origin[0], y = e->origin[1], z = e->origin[2] + halfHeight;
 		const float rx = right[0]*halfWidth, ry = right[1]*halfWidth, rz = right[2]*halfWidth;
 		const float ux = up[0]*halfHeight, uy = up[1]*halfHeight, uz = up[2]*halfHeight;
-		const float alpha = 0.34f * viewAlpha * EFS_Clamp(e->fireStrength,0.0f,1.0f);
+		// Source's angular fade is independent of heat; fire scale carries
+		// the heat fraction instead.
+		const float alpha = 0.34f * viewAlpha;
 		gEngfuncs.pTriAPI->Color4f(1.0f,1.0f,1.0f,alpha);
 		gEngfuncs.pTriAPI->Brightness(1.0f);
 		gEngfuncs.pTriAPI->TexCoord2f(0.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx-ux,y-ry-uy,z-rz-uz);
