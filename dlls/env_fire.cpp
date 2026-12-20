@@ -255,7 +255,7 @@ void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, fl
 		return;
 	float strength = EnvFire_Clamp( m_flHeatLevel / m_flMaxHeat, 0.0f, 1.0f );
 	strength *= EnvFire_Clamp( emissionScale, 0.0f, 1.0f );
-	if( strength < 0.06f ) strength = 0.06f;
+	if( strength > 0.0f && strength < 0.06f ) strength = 0.06f;
 	MESSAGE_BEGIN( destination, gmsgEnvFire, NULL, pClient );
 		WRITE_BYTE( action );
 		WRITE_SHORT( (short)ENTINDEX( edict() ) );
@@ -265,7 +265,11 @@ void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, fl
 		WRITE_COORD( pev->origin.z );
 		WRITE_COORD( m_flFireSize );
 		WRITE_BYTE( (int)( strength * 255.0f + 0.5f ) );
-		WRITE_BYTE( m_iFireType );
+		int clientFlags = ( m_iFireType == FIRE_PLASMA ) ? 0x01 : 0;
+		if( m_iFireType != FIRE_PLASMA && ( pev->spawnflags & SF_FIRE_SMOKELESS ) ) clientFlags |= 0x02;
+		if( pev->spawnflags & SF_FIRE_NO_GLOW ) clientFlags |= 0x04;
+		if( pev->spawnflags & SF_FIRE_VISIBLE_FROM_ABOVE ) clientFlags |= 0x08;
+		WRITE_BYTE( clientFlags );
 	MESSAGE_END();
 }
 
@@ -290,11 +294,8 @@ void CEnvFire::SendSmokeStateToClient( edict_t *pClient )
 void CEnvFire::StartSmoke( void )
 {
 	if( !m_pFlameSprite ) return;
-	// Source natural fires respect Smokeless; its plasma path enables smoke
-	// regardless of that flag.
-	const BOOL enabled = ( m_iFireType == FIRE_PLASMA ) ||
-		!( pev->spawnflags & SF_FIRE_SMOKELESS );
-	if( !enabled ) return;
+	// Always register the client visual state. Smokeless suppresses only smoke
+	// injection; the warm light and optional above-view sprite remain active.
 	m_iSmokeGeneration = EnvFire_NextSmokeGeneration();
 	m_iSmokeActive = TRUE;
 	m_flNextSmokeUpdate = gpGlobals->time + 0.5f;
