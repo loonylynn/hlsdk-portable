@@ -96,7 +96,6 @@ static int g_iEmitterCount = 0;
 static size_t g_iAllocatedBytes = 0;
 static int g_iSimulationStart = 0;
 static int g_iRenderStart = 0;
-static int g_iLightStart = 0;
 static int g_hSmokeSprite = 0;
 static int g_iSmokeFrames = 1;
 static int g_hFireSprite = 0;
@@ -217,13 +216,11 @@ static void EFS_FreeEmitter( efs_emitter_t *victim )
 		g_iEmitterCount = 0;
 		g_iSimulationStart = 0;
 		g_iRenderStart = 0;
-		g_iLightStart = 0;
 	}
 	else
 	{
 		g_iSimulationStart %= g_iEmitterCount;
 		g_iRenderStart %= g_iEmitterCount;
-		g_iLightStart %= g_iEmitterCount;
 	}
 }
 
@@ -790,50 +787,79 @@ void EnvFireSmoke_VidInit( void )
 
 static void EFS_UpdateLights( float now )
 {
-	if( !gEngfuncs.pEfxAPI || !gEngfuncs.pEfxAPI->CL_AllocDlight ||
-		g_iEmitterCount <= 0 )
+	if( !gEngfuncs.pEfxAPI || !gEngfuncs.pEfxAPI->CL_AllocDlight )
 		return;
 
-	// GoldSrc has a small dynamic-light pool. Rotate through active fires
-	// instead of allocating one light for every emitter in a single frame.
-	const int start = g_iLightStart % g_iEmitterCount;
-	efs_emitter_t *e = EFS_GetAt(start);
-	int visited = 0;
-	int allocated = 0;
-	while( e && visited < g_iEmitterCount &&
-		allocated < EFS_MAX_DLIGHTS_PER_FRAME )
+	// Source's fire glow is only useful nearby. Keep the nearest fires in
+	// the same 512-unit neighborhood as its CFireOverlay, respecting the
+	// small fixed GoldSrc dynamic-light pool without frame-to-frame churn.
+	efs_emitter_t *nearest[EFS_MAX_DLIGHTS_PER_FRAME];
+	float nearestDistance[EFS_MAX_DLIGHTS_PER_FRAME];
+	int nearestCount = 0;
+	const float maxDistanceSquared = 512.0f * 512.0f;
+
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
 	{
-		efs_emitter_t *next = e->next ? e->next : g_Emitters;
-		if( e->emitting && !( e->flags & EFS_NO_GLOW ) &&
-			e->fireStrength > 0.0f )
+		if( !e->emitting || ( e->flags & EFS_NO_GLOW ) ||
+			e->fireStrength <= 0.0f )
+			continue;
+
+		const float dx = e->origin[0] - v_origin[0];
+		const float dy = e->origin[1] - v_origin[1];
+		const float dz = e->origin[2] - v_origin[2];
+		const float distanceSquared = dx*dx + dy*dy + dz*dz;
+		if( distanceSquared > maxDistanceSquared )
+			continue;
+
+		int insertAt = nearestCount;
+		if( insertAt == EFS_MAX_DLIGHTS_PER_FRAME )
 		{
-			dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight(
-				EFS_DLIGHT_KEY_BASE | e->entityIndex );
-			if( light )
-			{
-				const float flicker = 0.88f + 0.12f *
-					sinf( now * 17.0f + (float)e->entityIndex * 2.13f );
-				const float sizeScale = EFS_Clamp( e->fireSize / 64.0f, 0.5f, 2.5f );
-				const float strength = EFS_Clamp( e->fireStrength, 0.0f, 1.0f );
-				light->origin[0] = e->origin[0];
-				light->origin[1] = e->origin[1];
-				light->origin[2] = e->origin[2] +
-					EFS_Clamp( e->fireSize * 0.22f, 12.0f, 56.0f );
-				light->radius = ( 105.0f + 55.0f * sizeScale ) * strength * flicker;
-				light->color.r = 255;
-				light->color.g = 142;
-				light->color.b = 62;
-				light->die = now + 0.12f;
-				light->decay = 0.0f;
-				light->minlight = 12.0f;
-				light->dark = 0;
-				++allocated;
-			}
+			if( distanceSquared >= nearestDistance[insertAt-1] )
+				continue;
+			--insertAt;
 		}
-		e = next;
-		++visited;
+		else
+			++nearestCount;
+
+		while( insertAt > 0 &&
+			nearestDistance[insertAt-1] > distanceSquared )
+		{
+			if( insertAt < EFS_MAX_DLIGHTS_PER_FRAME )
+			{
+				nearest[insertAt] = nearest[insertAt-1];
+				nearestDistance[insertAt] = nearestDistance[insertAt-1];
+			}
+			--insertAt;
+		}
+		nearest[insertAt] = e;
+		nearestDistance[insertAt] = distanceSquared;
 	}
-	g_iLightStart = ( start + visited ) % g_iEmitterCount;
+
+	for( int i = 0; i < nearestCount; ++i )
+	{
+		efs_emitter_t *e = nearest[i];
+		dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight(
+			EFS_DLIGHT_KEY_BASE | e->entityIndex );
+		if( !light )
+			continue;
+
+		const float flicker = 0.88f + 0.12f *
+			sinf( now * 17.0f + (float)e->entityIndex * 2.13f );
+		const float sizeScale = EFS_Clamp( e->fireSize / 64.0f, 0.5f, 2.5f );
+		const float strength = EFS_Clamp( e->fireStrength, 0.0f, 1.0f );
+		light->origin[0] = e->origin[0];
+		light->origin[1] = e->origin[1];
+		light->origin[2] = e->origin[2] +
+			EFS_Clamp( e->fireSize * 0.22f, 12.0f, 56.0f );
+		light->radius = ( 105.0f + 55.0f * sizeScale ) * strength * flicker;
+		light->color.r = 255;
+		light->color.g = 142;
+		light->color.b = 62;
+		light->die = now + 0.12f;
+		light->decay = 0.0f;
+		light->minlight = 12.0f;
+		light->dark = 0;
+	}
 }
 
 void EnvFireSmoke_Update( void )
