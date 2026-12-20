@@ -33,9 +33,9 @@ cl_trail3d_melee 1
   crowbar attack event.
 
 The Trail3D extension and `sprites/xbeam1.spr` are required for the
-crowbar and NPC ribbon effects. The bullet particle trail uses the standard
-Xash EFX particle and dynamic-light interfaces. The stock Half-Life world
-precache includes the sprite.
+bullet, crowbar, and NPC ribbon effects. The bullet's subdued orange head
+light uses Xash's standard dynamic-light interface. The stock Half-Life
+world precache includes the sprite.
 
 ## Test commands
 
@@ -87,8 +87,8 @@ opt-in cvars.
 The optional hitscan visual (`cl_trail3d_bullets 1`) uses a continuous, short-lived Trail3D ribbon inspired by the textured bullet-beam strip in Project Midas. Its gradient is nearly white at the moving head, transitions through warm gold, and becomes orange toward the fading tail. The width tapers toward the oldest samples. A smaller, dimmer orange dynamic light follows the moving head. The speed, width, trail lifetime, and light radius are controlled by:
 
 - `cl_trail3d_bullet_speed` (default `1000`)
-- `cl_trail3d_bullet_spacing` (default `5`)
-- `cl_trail3d_bullet_particle_life` (default `0.4`)
-- `cl_trail3d_bullet_light_radius` (default `200`)
+- `cl_trail3d_bullet_width` (default `1.45`)
+- `cl_trail3d_bullet_trail_life` (default `0.14`)
+- `cl_trail3d_bullet_light_radius` (default `48`)
 
-This is a presentation-only interpretation of a textured GoldenEye-style beam using Xash's existing Trail3D gradient and width-curve APIs. GoldSrc hit registration and impact handling remain unchanged; only the client-side visual travels.
+This is a presentation-only interpretation of the textured, view-facing bullet beam used by Project Midas, implemented with Xash's existing Trail3D gradient and width-curve APIs. The gradient runs from a pale white head through gold to a dim orange tail. GoldSrc hit registration and impact handling remain unchanged; only the client-side visual travels.
