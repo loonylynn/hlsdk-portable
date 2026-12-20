@@ -942,8 +942,12 @@ static efs_emitter_t *EFS_FindOwnerEmitter( int entityIndex )
 
 void EnvFireSmoke_AdjustFlameEntity( int type, struct cl_entity_s *ent, const char *modelname )
 {
-	if( type != ET_NORMAL || !ent || !modelname ||
-		strcmp( modelname, "sprites/fire.spr" ) != 0 )
+	if( type != ET_NORMAL || !ent )
+		return;
+
+	if( !modelname && ent->model )
+		modelname = ent->model->name;
+	if( !modelname || strcmp( modelname, "sprites/fire.spr" ) != 0 )
 		return;
 
 	// CSprite::pev->owner is the env_fire entity index. Only modify flames
