@@ -25,7 +25,6 @@
 extern xash_render_api_v37_t *gXashRenderAPI;
 
 static int s_trail3dSpriteIndex;
-static int s_trail3dMeleeSpriteIndex;
 static TRAIL3D *s_npcTestTrail;
 static TRAIL3D *s_meleeTrail;
 static bool s_meleeCaptureActive;
@@ -99,7 +98,7 @@ static int Trail3D_GetSpriteIndex( void )
 		gEngfuncs.pEventAPI->EV_FindModelIndex )
 	{
 		s_trail3dSpriteIndex =
-			gEngfuncs.pEventAPI->EV_FindModelIndex( "sprites/xbeam1.spr" );
+			gEngfuncs.pEventAPI->EV_FindModelIndex( "sprites/laserbeam.spr" );
 	}
 
 	return s_trail3dSpriteIndex;
@@ -107,17 +106,11 @@ static int Trail3D_GetSpriteIndex( void )
 
 static int Trail3D_GetMeleeSpriteIndex( void )
 {
+	// All Trail3D effects currently share the stock laserbeam material.
 	if( !Trail3D_MeleeApiAvailable() )
 		return 0;
 
-	if( s_trail3dMeleeSpriteIndex <= 0 &&
-		gEngfuncs.pEventAPI->EV_FindModelIndex )
-	{
-		s_trail3dMeleeSpriteIndex =
-			gEngfuncs.pEventAPI->EV_FindModelIndex( "sprites/laserbeam.spr" );
-	}
-
-	return s_trail3dMeleeSpriteIndex;
+	return Trail3D_GetSpriteIndex();
 }
 
 static TRAIL3D *Trail3D_CreateExplicit( int flags, float width,
@@ -699,7 +692,7 @@ static void Trail3D_TestNpc_f( void )
 
 	if( params.modelIndex <= 0 )
 	{
-		gEngfuncs.Con_Printf( "[Trail3D] sprites/xbeam1.spr is not precached.\n" );
+		gEngfuncs.Con_Printf( "[Trail3D] sprites/laserbeam.spr is not precached.\n" );
 		return;
 	}
 
@@ -795,5 +788,4 @@ void Trail3D_ClientReset( void )
 	s_meleeStartTime = s_meleeStopTime = 0.0f;
 	memset( s_bulletProjectiles, 0, sizeof( s_bulletProjectiles ) );
 	s_trail3dSpriteIndex = 0;
-	s_trail3dMeleeSpriteIndex = 0;
 }
