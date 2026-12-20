@@ -288,6 +288,7 @@ the hud variables.
 
 void DLLEXPORT HUD_Init( void )
 {
+	Trail3D_ClientReset();
 	InitInput();
 	gHUD.Init();
 	EnvFog_Clear();
