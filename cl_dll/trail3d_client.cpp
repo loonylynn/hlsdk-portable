@@ -17,17 +17,20 @@
 #include "pmtrace.h"
 #include "mathlib.h"
 #include "com_model.h"
+#include "xash_render_api.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern xash_render_api_v37_t *gXashRenderAPI;
 
 static int s_trail3dSpriteIndex;
 static TRAIL3D *s_npcTestTrail;
 
 static bool Trail3D_ApiAvailable( void )
 {
-	if( !gMobileEngfuncs || !gEngfuncs.pEfxAPI || !gEngfuncs.pEventAPI )
+	if( (!gMobileEngfuncs && !gXashRenderAPI) || !gEngfuncs.pEfxAPI || !gEngfuncs.pEventAPI )
 		return false;
 
 	return gEngfuncs.pEfxAPI->R_Trail3DCreate &&
@@ -84,8 +87,9 @@ static void Trail3D_CreateBulletRibbon( const float *start, const float *end )
 	if( !Trail3D_ApiAvailable() || !start || !end )
 		return;
 
-	VectorSubtract( end, start, delta );
-	length = sqrtf( DotProduct( delta, delta ) );
+	for( int i = 0; i < 3; ++i )
+		delta[i] = end[i] - start[i];
+	length = sqrtf( delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2] );
 	if( length < 1.0f )
 		return;
 
@@ -99,7 +103,8 @@ static void Trail3D_CreateBulletRibbon( const float *start, const float *end )
 	}
 	else
 	{
-		VectorCopy( start, ribbonStart );
+		for( int i = 0; i < 3; ++i )
+			ribbonStart[i] = start[i];
 	}
 
 	trail = Trail3D_CreateExplicit(
@@ -135,7 +140,7 @@ static void Trail3D_CreateCrowbarArc( const float *origin, const float *angles )
 	if( gEngfuncs.pEventAPI->EV_LocalPlayerViewheight )
 		gEngfuncs.pEventAPI->EV_LocalPlayerViewheight( viewHeight );
 
-	AngleVectors( angles, forward, right, up );
+	gEngfuncs.pfnAngleVectors( angles, forward, right, up );
 	for( int i = 0; i < 3; ++i )
 		base[i] = origin[i] + viewHeight[i];
 
@@ -168,10 +173,24 @@ static void Trail3D_CreateCrowbarArc( const float *origin, const float *angles )
 
 void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 {
+	cl_entity_t *player;
+	float currentAngles[3];
+
 	if( CVAR_GET_FLOAT( "cl_trail3d_melee" ) < 0.5f )
 		return;
 
-	Trail3D_CreateCrowbarArc( origin, angles );
+	// The stock crowbar event supplies zero origin/angles. Prefer the actual
+	// local player transform rather than placing the arc at world zero.
+	player = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
+	if( player && gEngfuncs.GetViewAngles )
+	{
+		gEngfuncs.GetViewAngles( currentAngles );
+		Trail3D_CreateCrowbarArc( player->origin, currentAngles );
+	}
+	else
+	{
+		Trail3D_CreateCrowbarArc( origin, angles );
+	}
 }
 
 static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
@@ -207,7 +226,8 @@ static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
 	gEngfuncs.pEventAPI->EV_PopPMStates();
 
 	if( trace->fraction < 1.0f )
-		VectorCopy( trace->endpos, end );
+		for( int i = 0; i < 3; ++i )
+			end[i] = trace->endpos[i];
 
 	return true;
 }
