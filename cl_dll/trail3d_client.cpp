@@ -331,7 +331,7 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 		return;
 
 	// A short, camera-facing ribbon like the textured beam strip used by
-	// Project Midas: white-hot near the moving head, amber/orange toward tail.
+	// White-hot near the moving head, amber/orange toward the fading tail.
 	params.flags = TRAIL3D_F_ADDITIVE | TRAIL3D_F_TILE | TRAIL3D_F_PIN_UV;
 	params.width = width;
 	params.lifetime = lifetime;
