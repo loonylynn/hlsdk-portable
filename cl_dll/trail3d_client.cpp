@@ -207,7 +207,9 @@ static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
 		return false;
 
 	gEngfuncs.GetViewAngles( angles );
-	AngleVectors( angles, forward, right, up );
+	gEngfuncs.pfnAngleVectors( angles, forward, right, up );
+	(void)right;
+	(void)up;
 
 	if( gEngfuncs.pEventAPI->EV_LocalPlayerViewheight )
 		gEngfuncs.pEventAPI->EV_LocalPlayerViewheight( viewHeight );
