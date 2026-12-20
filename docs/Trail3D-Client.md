@@ -51,9 +51,9 @@ These force a one-shot test ribbon regardless of the two opt-in cvars.
 
 - Trail3D EFX entries are appended to the end of the SDK EFX table. Existing
   EFX members keep their offsets.
-- The SDK only dereferences the appended function pointers when the Xash3D
-  FWGS mobile interface marker is present, avoiding reads past the shorter
-  GoldSrc EFX table.
+- The SDK only dereferences the appended function pointers when an
+  Xash-specific mobile or render-interface marker is present, avoiding reads
+  past the shorter GoldSrc EFX table.
 - Bullet effects are generated in client event code after the predicted
   trace; they do not change damage, hit registration, or server weapon code.
 - Crowbar ribbons are visual-only client effects. Server hit detection and
