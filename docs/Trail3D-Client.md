@@ -60,7 +60,7 @@ cl_trail3d_test_bullet
 cl_trail3d_test_swing
 ```
 
-The bullet command creates a one-shot blaster-style particle trail;
+The bullet command creates a one-shot gradient projectile ribbon;
 the swing command creates a one-shot ribbon. Both bypass their respective
 opt-in cvars.
 
