@@ -1804,7 +1804,7 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 					mstudiobone_t *bones = (mstudiobone_t *)
 						( (byte *)m_pStudioHeader + m_pStudioHeader->boneindex );
 					for( int i = 0; i < m_pStudioHeader->numbones; ++i )
-						gEngfuncs.Con_Printf( "[Trail3D]   bone %d: %s\\n", i, bones[i].name );
+						gEngfuncs.Con_Printf( "[Trail3D]   bone %d: %.31s\\n", i, bones[i].name );
 				}
 
 				if( m_pStudioHeader->attachmentindex > 0 &&
@@ -1814,7 +1814,7 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 					mstudioattachment_t *attachments = (mstudioattachment_t *)
 						( (byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex );
 					for( int i = 0; i < m_pStudioHeader->numattachments; ++i )
-						gEngfuncs.Con_Printf( "[Trail3D]   attachment %d: %s (bone %d)\\n",
+						gEngfuncs.Con_Printf( "[Trail3D]   attachment %d: %.31s (bone %d)\\n",
 							i + 1, attachments[i].name, attachments[i].bone );
 				}
 			}
