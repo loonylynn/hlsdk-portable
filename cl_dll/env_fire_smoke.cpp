@@ -1011,10 +1011,6 @@ static void EFS_DrawAboveFlames( float now, const float *right, const float *up 
 
 void EnvFireSmoke_Draw( void )
 {
-	// This is the per-frame transparent-triangle hook. Advance the bounded
-	// smoke solver and refresh short-lived fire lights before drawing them.
-	EnvFireSmoke_Update();
-
 	if( !gEngfuncs.pTriAPI ||
 		!gEngfuncs.pTriAPI->SpriteTexture || !gEngfuncs.pTriAPI->Begin ||
 		!gEngfuncs.pTriAPI->End || !gEngfuncs.pTriAPI->Color4f ||
