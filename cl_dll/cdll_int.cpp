@@ -36,6 +36,7 @@ extern "C"
 #include "vcs_info.h"
 #include "xash_render_api.h"
 #include "env_fog.h"
+#include "trail3d_client.h"
 
 cl_enginefunc_t gEngfuncs;
 CHud gHUD;
@@ -228,6 +229,7 @@ int DLLEXPORT Initialize( cl_enginefunc_t *pEnginefuncs, int iVersion )
 	}
 
 	EV_HookEvents();
+	Trail3D_ClientInit();
 
 	gEngfuncs.pfnRegisterVariable( "cl_game_build_commit", g_VCSInfo_Commit, 0 );
 	gEngfuncs.pfnRegisterVariable( "cl_game_build_branch", g_VCSInfo_Branch, 0 );
@@ -339,6 +341,7 @@ Called at start and end of demos to restore to "non"HUD state.
 
 void DLLEXPORT HUD_Reset( void )
 {
+	Trail3D_ClientReset();
 	gHUD.VidInit();
 }
 
