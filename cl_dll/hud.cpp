@@ -570,8 +570,6 @@ void CHud::VidInit( void )
 	m_scrinfo.iSize = sizeof(m_scrinfo);
 	GetScreenInfo( &m_scrinfo );
 
-	// Load env_fire's smoke and flame sprite handles for this video session.
-	EnvFireSmoke_VidInit();
 
 	// ----------
 	// Load Sprites
