@@ -1,9 +1,21 @@
 // Client-side env_fire smoke: 3-D Stable Fluids (Jos Stam, SIGGRAPH 1999).
-// Source SDK code is used only as a reference for emitter lifecycle and scale.
-// No Source particle-system implementation is copied.
 //
-// Per step: external forces -> semi-Lagrangian advection -> implicit
+// The use of a volumetric Stable Fluids solver for GoldSrc fire smoke is an
+// independent design of this port. Source SDK code is used only as a reference
+// for gameplay/effect lifecycle; no Source particle implementation is copied.
+//
+// Per solver step: external forces -> semi-Lagrangian advection -> implicit
 // diffusion -> pressure projection. Smoke density is a separate scalar field.
+//
+// Emitters are dynamically allocated and identified by (entity index, generation)
+// so an edict reused by a new fire cannot stop or overwrite an older smoke tail.
+// Grid resolution adapts to emitter count and available memory. A shared solver
+// work budget spreads updates over frames instead of rejecting emitters after 6.
+//
+// World collision is sampled from the client BSP via PM_PointContents and cached
+// as a per-emitter solid-cell mask. The mask participates in advection, diffusion,
+// pressure projection, injection, and rendering; it is not just a quad visibility
+// test. Moving brush entities are not part of this static-world occupancy mask.
 
 #include "hud.h"
 #include "cl_util.h"
@@ -13,20 +25,25 @@
 #include "const.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern vec3_t v_origin;
 
-#define EFS_NX 12
-#define EFS_NY 12
-#define EFS_NZ 20
-#define EFS_CELLS (EFS_NX * EFS_NY * EFS_NZ)
-#define EFS_MAX_EMITTERS 6
+#define EFS_HIGH_NX 12
+#define EFS_HIGH_NY 12
+#define EFS_HIGH_NZ 20
+#define EFS_HIGH_CELLS (EFS_HIGH_NX * EFS_HIGH_NY * EFS_HIGH_NZ)
+#define EFS_FLOAT_FIELDS 10
+#define EFS_MEMORY_BUDGET (20u * 1024u * 1024u)
 #define EFS_RENDER_PER_EMITTER 26
-#define EFS_MAX_PUFFS (EFS_MAX_EMITTERS * EFS_RENDER_PER_EMITTER)
+#define EFS_MAX_RENDER_PUFFS 384
 #define EFS_STEP 0.05f
 #define EFS_FRAME_CAP 0.15f
-#define EFS_MAX_STEPS 3
+#define EFS_MAX_ACCUMULATED_TIME 0.50f
+#define EFS_MAX_STEP_DT 0.15f
+#define EFS_SOLVER_WORK_PASSES 48
+#define EFS_SOLVER_WORK_BUDGET (EFS_HIGH_CELLS * EFS_SOLVER_WORK_PASSES * 2u)
 #define EFS_VISCOSITY 0.00075f
 #define EFS_DENSITY_DIFFUSION 0.00035f
 #define EFS_DISSIPATION 0.16f
@@ -35,25 +52,46 @@ extern vec3_t v_origin;
 
 struct efs_emitter_t
 {
-	int used, entityIndex, emitting, flags;
-	float origin[3], fireSize, emission, targetEmission, cellSize;
-	float lastStopTime, simulationTime;
-	float density[2][EFS_CELLS];
-	float velocity[3][2][EFS_CELLS];
-	float pressure[EFS_CELLS], divergence[EFS_CELLS];
+	efs_emitter_t *next;
+	int entityIndex;
+	int generation;
+	int emitting;
+	int expired;
+	int flags;
+	int nx, ny, nz, cells;
+	float origin[3];
+	float fireSize;
+	float emission, targetEmission;
+	float cellSize[3];
+	float lastStopTime;
+	float simulationTime;
+	float timeAccumulator;
+	size_t allocationBytes;
+	void *storage;
+	float *density[2];
+	float *velocity[3][2];
+	float *pressure;
+	float *divergence;
+	unsigned char *solid;
 };
 
 struct efs_puff_t
 {
-	float position[3], density, distanceSquared, halfSize;
+	float position[3];
+	float density;
+	float distanceSquared;
+	float halfSize;
 	int plasma;
 };
 
-static efs_emitter_t g_Emitters[EFS_MAX_EMITTERS];
+static efs_emitter_t *g_Emitters = NULL;
+static int g_iEmitterCount = 0;
+static size_t g_iAllocatedBytes = 0;
+static int g_iSimulationStart = 0;
+static int g_iRenderStart = 0;
 static int g_hSmokeSprite = 0;
 static int g_iSmokeFrames = 1;
 static float g_flLastUpdate = -1.0f;
-static float g_flAccumulator = 0.0f;
 static int g_bMissingSpriteWarned = 0;
 
 static float EFS_Clamp( float x, float lo, float hi )
@@ -63,305 +101,638 @@ static float EFS_Clamp( float x, float lo, float hi )
 	return x;
 }
 
-static int EFS_I( int x, int y, int z )
+static int EFS_I( const efs_emitter_t *e, int x, int y, int z )
 {
-	return ( z * EFS_NY + y ) * EFS_NX + x;
+	return ( z * e->ny + y ) * e->nx + x;
 }
 
-static void EFS_Boundary( int axis, float *f )
+static void EFS_SetGridScale( efs_emitter_t *e )
 {
-	// Solid side walls and floor, with an outflow condition at the top.
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-		{
-			f[EFS_I(0,y,z)] = axis==1 ? -f[EFS_I(1,y,z)] : f[EFS_I(1,y,z)];
-			f[EFS_I(EFS_NX-1,y,z)] = axis==1 ? -f[EFS_I(EFS_NX-2,y,z)] : f[EFS_I(EFS_NX-2,y,z)];
-		}
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int x=1; x<EFS_NX-1; ++x )
-		{
-			f[EFS_I(x,0,z)] = axis==2 ? -f[EFS_I(x,1,z)] : f[EFS_I(x,1,z)];
-			f[EFS_I(x,EFS_NY-1,z)] = axis==2 ? -f[EFS_I(x,EFS_NY-2,z)] : f[EFS_I(x,EFS_NY-2,z)];
-		}
-	for( int y=1; y<EFS_NY-1; ++y )
-		for( int x=1; x<EFS_NX-1; ++x )
-		{
-			f[EFS_I(x,y,0)] = axis==3 ? -f[EFS_I(x,y,1)] : f[EFS_I(x,y,1)];
-			f[EFS_I(x,y,EFS_NZ-1)] = f[EFS_I(x,y,EFS_NZ-2)];
-		}
-	for( int z=0; z<EFS_NZ; ++z )
-		for( int y=0; y<EFS_NY; ++y )
-			for( int x=0; x<EFS_NX; ++x )
-			{
-				if( x>0 && x<EFS_NX-1 && y>0 && y<EFS_NY-1 && z>0 && z<EFS_NZ-1 )
-					continue;
-				const int nx=x==0?1:(x==EFS_NX-1?EFS_NX-2:x);
-				const int ny=y==0?1:(y==EFS_NY-1?EFS_NY-2:y);
-				const int nz=z==0?1:(z==EFS_NZ-1?EFS_NZ-2:z);
-				f[EFS_I(x,y,z)] = f[EFS_I(nx,ny,nz)];
-			}
+	const float base = EFS_Clamp( e->fireSize * 0.12f, 4.0f, 48.0f );
+	// Preserve the same approximate world-space volume as the grid is reduced.
+	e->cellSize[0] = base * (float)( EFS_HIGH_NX - 2 ) / (float)( e->nx - 2 );
+	e->cellSize[1] = base * (float)( EFS_HIGH_NY - 2 ) / (float)( e->ny - 2 );
+	e->cellSize[2] = base * (float)( EFS_HIGH_NZ - 2 ) / (float)( e->nz - 2 );
 }
 
-static void EFS_LinearSolve( int axis, float *dst, const float *src, float a, int iterations )
+static size_t EFS_StateBytes( int nx, int ny, int nz )
 {
-	const float inverseC=1.0f/(1.0f+6.0f*a);
-	for( int it=0; it<iterations; ++it )
+	const size_t cells = (size_t)nx * (size_t)ny * (size_t)nz;
+	return cells * ( EFS_FLOAT_FIELDS * sizeof(float) + sizeof(unsigned char) );
+}
+
+static int EFS_AllocateState( efs_emitter_t *e, int nx, int ny, int nz )
+{
+	const size_t cells = (size_t)nx * (size_t)ny * (size_t)nz;
+	const size_t floatCount = cells * EFS_FLOAT_FIELDS;
+	const size_t bytes = floatCount * sizeof(float) + cells * sizeof(unsigned char);
+	float *cursor;
+	unsigned char *byteBase;
+
+	if( g_iAllocatedBytes + sizeof(*e) + bytes > EFS_MEMORY_BUDGET )
+		return 0;
+
+	e->storage = calloc( 1, bytes );
+	if( !e->storage )
+		return 0;
+
+	cursor = (float *)e->storage;
+	e->density[0] = cursor; cursor += cells;
+	e->density[1] = cursor; cursor += cells;
+	for( int axis = 0; axis < 3; ++axis )
 	{
-		for( int z=1; z<EFS_NZ-1; ++z )
-			for( int y=1; y<EFS_NY-1; ++y )
-				for( int x=1; x<EFS_NX-1; ++x )
-				{
-					const int i=EFS_I(x,y,z);
-					const float sum=dst[i-1]+dst[i+1]+dst[i-EFS_NX]+dst[i+EFS_NX]+
-						dst[i-EFS_NX*EFS_NY]+dst[i+EFS_NX*EFS_NY];
-					dst[i]=(src[i]+a*sum)*inverseC;
-				}
-		EFS_Boundary(axis,dst);
+		e->velocity[axis][0] = cursor; cursor += cells;
+		e->velocity[axis][1] = cursor; cursor += cells;
+	}
+	e->pressure = cursor; cursor += cells;
+	e->divergence = cursor;
+	byteBase = (unsigned char *)( (float *)e->storage + floatCount );
+	e->solid = byteBase;
+
+	e->nx = nx;
+	e->ny = ny;
+	e->nz = nz;
+	e->cells = (int)cells;
+	e->allocationBytes = bytes + sizeof(*e);
+	g_iAllocatedBytes += e->allocationBytes;
+	return 1;
+}
+
+static void EFS_SelectGrid( int emitterCount, int *nx, int *ny, int *nz )
+{
+	// Quality drops in steps as fire count grows; all fires still receive a
+	// solver state. The compact 4x4x8 tier lets the full edict range fit the
+	// aggregate 20 MiB state budget.
+	if( emitterCount < 12 )
+	{
+		*nx = 12; *ny = 12; *nz = 20;
+	}
+	else if( emitterCount < 48 )
+	{
+		*nx = 8; *ny = 8; *nz = 14;
+	}
+	else if( emitterCount < 192 )
+	{
+		*nx = 6; *ny = 6; *nz = 10;
+	}
+	else
+	{
+		*nx = 4; *ny = 4; *nz = 8;
 	}
 }
 
-static float EFS_Sample( const float *f, float x, float y, float z )
+static efs_emitter_t *EFS_GetAt( int index )
 {
-	const int x0=(int)floorf(x), y0=(int)floorf(y), z0=(int)floorf(z);
-	const int x1=x0+1, y1=y0+1, z1=z0+1;
-	const float sx=x-x0, sy=y-y0, sz=z-z0;
-	const float c00=f[EFS_I(x0,y0,z0)]*(1.0f-sx)+f[EFS_I(x1,y0,z0)]*sx;
-	const float c10=f[EFS_I(x0,y1,z0)]*(1.0f-sx)+f[EFS_I(x1,y1,z0)]*sx;
-	const float c01=f[EFS_I(x0,y0,z1)]*(1.0f-sx)+f[EFS_I(x1,y0,z1)]*sx;
-	const float c11=f[EFS_I(x0,y1,z1)]*(1.0f-sx)+f[EFS_I(x1,y1,z1)]*sx;
-	const float c0=c00*(1.0f-sy)+c10*sy;
-	const float c1=c01*(1.0f-sy)+c11*sy;
-	return c0*(1.0f-sz)+c1*sz;
+	efs_emitter_t *e = g_Emitters;
+	while( e && index-- > 0 ) e = e->next;
+	return e;
 }
 
-static void EFS_Advect( int axis, float *dst, const float *src, const efs_emitter_t *e, float dt )
+static void EFS_FreeEmitter( efs_emitter_t *victim )
 {
-	const float dtX=dt*(float)(EFS_NX-2);
-	const float dtY=dt*(float)(EFS_NY-2);
-	const float dtZ=dt*(float)(EFS_NZ-2);
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-			for( int x=1; x<EFS_NX-1; ++x )
+	efs_emitter_t **link = &g_Emitters;
+	while( *link && *link != victim ) link = &( (*link)->next );
+	if( *link != victim ) return;
+
+	*link = victim->next;
+	if( g_iAllocatedBytes >= victim->allocationBytes )
+		g_iAllocatedBytes -= victim->allocationBytes;
+	else
+		g_iAllocatedBytes = 0;
+	free( victim->storage );
+	free( victim );
+	if( g_iEmitterCount > 0 ) --g_iEmitterCount;
+	if( g_iEmitterCount <= 0 )
+	{
+		g_iEmitterCount = 0;
+		g_iSimulationStart = 0;
+		g_iRenderStart = 0;
+	}
+	else
+	{
+		g_iSimulationStart %= g_iEmitterCount;
+		g_iRenderStart %= g_iEmitterCount;
+	}
+}
+
+static float EFS_MaxDensity( const efs_emitter_t *e )
+{
+	float maximum = 0.0f;
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
 			{
-				const int i=EFS_I(x,y,z);
-				const float bx=EFS_Clamp(x-dtX*e->velocity[0][0][i],0.5f,EFS_NX-1.5f);
-				const float by=EFS_Clamp(y-dtY*e->velocity[1][0][i],0.5f,EFS_NY-1.5f);
-				const float bz=EFS_Clamp(z-dtZ*e->velocity[2][0][i],0.5f,EFS_NZ-1.5f);
-				dst[i]=EFS_Sample(src,bx,by,bz);
+				const int i = EFS_I( e, x, y, z );
+				if( !e->solid[i] && e->density[0][i] > maximum )
+					maximum = e->density[0][i];
 			}
-	EFS_Boundary(axis,dst);
+	return maximum;
+}
+
+static int EFS_ReclaimOldestTail( void )
+{
+	efs_emitter_t *candidate = NULL;
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+	{
+		if( e->emitting || e->lastStopTime <= 0.0f )
+			continue;
+		if( !candidate || e->lastStopTime < candidate->lastStopTime )
+			candidate = e;
+	}
+	if( !candidate ) return 0;
+	EFS_FreeEmitter( candidate );
+	return 1;
+}
+
+static efs_emitter_t *EFS_Find( int id, int generation )
+{
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+		if( e->entityIndex == id && e->generation == generation )
+			return e;
+	return NULL;
+}
+
+static efs_emitter_t *EFS_Allocate( int id, int generation )
+{
+	int nx, ny, nz;
+	efs_emitter_t *e = (efs_emitter_t *)calloc( 1, sizeof(*e) );
+	if( !e ) return NULL;
+
+	EFS_SelectGrid( g_iEmitterCount, &nx, &ny, &nz );
+	if( !EFS_AllocateState( e, nx, ny, nz ) )
+	{
+		// Try successively smaller tiers before giving up. If necessary, old
+		// smoke tails are reclaimed before an active fire is denied a slot.
+		if( !EFS_AllocateState( e, 8, 8, 14 ) &&
+			!EFS_AllocateState( e, 6, 6, 10 ) &&
+			!EFS_AllocateState( e, 4, 4, 8 ) )
+		{
+			free( e );
+			while( EFS_ReclaimOldestTail() )
+			{
+				e = (efs_emitter_t *)calloc( 1, sizeof(*e) );
+				if( !e ) return NULL;
+				if( EFS_AllocateState( e, 4, 4, 8 ) )
+					break;
+				free( e );
+				e = NULL;
+			}
+			if( !e ) return NULL;
+		}
+	}
+
+	e->entityIndex = id;
+	e->generation = generation;
+	e->next = g_Emitters;
+	g_Emitters = e;
+	++g_iEmitterCount;
+	return e;
+}
+
+static void EFS_Boundary( efs_emitter_t *e, int axis, float *f )
+{
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+		{
+			f[EFS_I(e,0,y,z)] = axis == 1 ? -f[EFS_I(e,1,y,z)] : f[EFS_I(e,1,y,z)];
+			f[EFS_I(e,e->nx-1,y,z)] = axis == 1 ? -f[EFS_I(e,e->nx-2,y,z)] : f[EFS_I(e,e->nx-2,y,z)];
+		}
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int x = 1; x < e->nx - 1; ++x )
+		{
+			f[EFS_I(e,x,0,z)] = axis == 2 ? -f[EFS_I(e,x,1,z)] : f[EFS_I(e,x,1,z)];
+			f[EFS_I(e,x,e->ny-1,z)] = axis == 2 ? -f[EFS_I(e,x,e->ny-2,z)] : f[EFS_I(e,x,e->ny-2,z)];
+		}
+	for( int y = 1; y < e->ny - 1; ++y )
+		for( int x = 1; x < e->nx - 1; ++x )
+		{
+			f[EFS_I(e,x,y,0)] = axis == 3 ? -f[EFS_I(e,x,y,1)] : f[EFS_I(e,x,y,1)];
+			f[EFS_I(e,x,y,e->nz-1)] = f[EFS_I(e,x,y,e->nz-2)];
+		}
+	for( int z = 0; z < e->nz; ++z )
+		for( int y = 0; y < e->ny; ++y )
+			for( int x = 0; x < e->nx; ++x )
+			{
+				if( x > 0 && x < e->nx - 1 && y > 0 && y < e->ny - 1 && z > 0 && z < e->nz - 1 )
+					continue;
+				const int nx = x == 0 ? 1 : ( x == e->nx - 1 ? e->nx - 2 : x );
+				const int ny = y == 0 ? 1 : ( y == e->ny - 1 ? e->ny - 2 : y );
+				const int nz = z == 0 ? 1 : ( z == e->nz - 1 ? e->nz - 2 : z );
+				f[EFS_I(e,x,y,z)] = f[EFS_I(e,nx,ny,nz)];
+			}
+
+	// No-slip normal velocity at solid BSP boundaries. Scalar fields use
+	// zero normal gradient and are cleared inside solid cells.
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
+			{
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] )
+				{
+					f[i] = 0.0f;
+					continue;
+				}
+				if( axis == 1 && ( e->solid[i-1] || e->solid[i+1] ) ) f[i] = 0.0f;
+				if( axis == 2 && ( e->solid[i-e->nx] || e->solid[i+e->nx] ) ) f[i] = 0.0f;
+				if( axis == 3 && ( e->solid[i-e->nx*e->ny] || e->solid[i+e->nx*e->ny] ) ) f[i] = 0.0f;
+			}
+}
+
+static float EFS_NeighborValue( const efs_emitter_t *e, const float *field, int center, int neighbor )
+{
+	return e->solid[neighbor] ? field[center] : field[neighbor];
+}
+
+static void EFS_LinearSolve( efs_emitter_t *e, int axis, float *dst, const float *src, float a, int iterations )
+{
+	const float inverseC = 1.0f / ( 1.0f + 6.0f * a );
+	for( int it = 0; it < iterations; ++it )
+	{
+		for( int z = 1; z < e->nz - 1; ++z )
+			for( int y = 1; y < e->ny - 1; ++y )
+				for( int x = 1; x < e->nx - 1; ++x )
+				{
+					const int i = EFS_I(e,x,y,z);
+					if( e->solid[i] )
+					{
+						dst[i] = 0.0f;
+						continue;
+					}
+					const float sum =
+						EFS_NeighborValue(e,dst,i,i-1) + EFS_NeighborValue(e,dst,i,i+1) +
+						EFS_NeighborValue(e,dst,i,i-e->nx) + EFS_NeighborValue(e,dst,i,i+e->nx) +
+						EFS_NeighborValue(e,dst,i,i-e->nx*e->ny) + EFS_NeighborValue(e,dst,i,i+e->nx*e->ny);
+					dst[i] = ( src[i] + a * sum ) * inverseC;
+				}
+		EFS_Boundary(e,axis,dst);
+	}
+}
+
+static float EFS_Sample( const efs_emitter_t *e, const float *field, float x, float y, float z )
+{
+	const int x0 = (int)floorf(x), y0 = (int)floorf(y), z0 = (int)floorf(z);
+	const int x1 = x0 + 1, y1 = y0 + 1, z1 = z0 + 1;
+	const float sx = x - (float)x0, sy = y - (float)y0, sz = z - (float)z0;
+	float sum = 0.0f, totalWeight = 0.0f;
+
+	for( int dz = 0; dz <= 1; ++dz )
+		for( int dy = 0; dy <= 1; ++dy )
+			for( int dx = 0; dx <= 1; ++dx )
+			{
+				const int ix = dx ? x1 : x0;
+				const int iy = dy ? y1 : y0;
+				const int iz = dz ? z1 : z0;
+				const int i = EFS_I(e,ix,iy,iz);
+				if( e->solid[i] ) continue;
+				const float wx = dx ? sx : 1.0f - sx;
+				const float wy = dy ? sy : 1.0f - sy;
+				const float wz = dz ? sz : 1.0f - sz;
+				const float weight = wx * wy * wz;
+				sum += field[i] * weight;
+				totalWeight += weight;
+			}
+	return totalWeight > 0.00001f ? sum / totalWeight : 0.0f;
+}
+
+static void EFS_ClipBacktrace(
+	const efs_emitter_t *e,
+	float startX, float startY, float startZ,
+	float *endX, float *endY, float *endZ )
+{
+	const float dx = *endX - startX;
+	const float dy = *endY - startY;
+	const float dz = *endZ - startZ;
+	float maxDelta = fabsf(dx);
+	if( fabsf(dy) > maxDelta ) maxDelta = fabsf(dy);
+	if( fabsf(dz) > maxDelta ) maxDelta = fabsf(dz);
+	int steps = (int)ceilf(maxDelta * 2.0f);
+	if( steps < 1 ) steps = 1;
+	if( steps > 48 ) steps = 48;
+
+	float lastX = startX, lastY = startY, lastZ = startZ;
+	for( int step = 1; step <= steps; ++step )
+	{
+		const float t = (float)step / (float)steps;
+		const float px = startX + dx * t;
+		const float py = startY + dy * t;
+		const float pz = startZ + dz * t;
+		int ix = (int)floorf(px + 0.5f);
+		int iy = (int)floorf(py + 0.5f);
+		int iz = (int)floorf(pz + 0.5f);
+		ix = (int)EFS_Clamp((float)ix,1.0f,(float)e->nx-2.0f);
+		iy = (int)EFS_Clamp((float)iy,1.0f,(float)e->ny-2.0f);
+		iz = (int)EFS_Clamp((float)iz,1.0f,(float)e->nz-2.0f);
+		if( e->solid[EFS_I(e,ix,iy,iz)] )
+			break;
+		lastX = px; lastY = py; lastZ = pz;
+	}
+	*endX = lastX;
+	*endY = lastY;
+	*endZ = lastZ;
+}
+
+static void EFS_Advect( efs_emitter_t *e, int axis, float *dst, const float *src, float dt )
+{
+	const float dtX = dt * (float)(e->nx - 2);
+	const float dtY = dt * (float)(e->ny - 2);
+	const float dtZ = dt * (float)(e->nz - 2);
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
+			{
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] )
+				{
+					dst[i] = 0.0f;
+					continue;
+				}
+				float bx = EFS_Clamp(x - dtX * e->velocity[0][0][i],0.5f,(float)e->nx-1.5f);
+				float by = EFS_Clamp(y - dtY * e->velocity[1][0][i],0.5f,(float)e->ny-1.5f);
+				float bz = EFS_Clamp(z - dtZ * e->velocity[2][0][i],0.5f,(float)e->nz-1.5f);
+				EFS_ClipBacktrace(e,(float)x,(float)y,(float)z,&bx,&by,&bz);
+				dst[i] = EFS_Sample(e,src,bx,by,bz);
+			}
+	EFS_Boundary(e,axis,dst);
+}
+
+static float EFS_PressureNeighbor( const efs_emitter_t *e, const float *p, int center, int neighbor )
+{
+	return e->solid[neighbor] ? p[center] : p[neighbor];
+}
+
+static float EFS_VelocityNeighbor( const efs_emitter_t *e, const float *v, int center, int neighbor )
+{
+	return e->solid[neighbor] ? 0.0f : v[neighbor];
 }
 
 static void EFS_Project( efs_emitter_t *e )
 {
-	float *u=e->velocity[0][0], *v=e->velocity[1][0], *w=e->velocity[2][0];
-	float *p=e->pressure, *div=e->divergence;
-	memset(p,0,sizeof(e->pressure));
-	memset(div,0,sizeof(e->divergence));
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-			for( int x=1; x<EFS_NX-1; ++x )
+	float *u = e->velocity[0][0], *v = e->velocity[1][0], *w = e->velocity[2][0];
+	float *p = e->pressure, *div = e->divergence;
+	memset(p,0,(size_t)e->cells*sizeof(float));
+	memset(div,0,(size_t)e->cells*sizeof(float));
+
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
 			{
-				const int i=EFS_I(x,y,z);
-				div[i]=-0.5f*(u[i+1]-u[i-1]+v[i+EFS_NX]-v[i-EFS_NX]+
-					w[i+EFS_NX*EFS_NY]-w[i-EFS_NX*EFS_NY]);
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] ) continue;
+				div[i] = -0.5f * (
+					EFS_VelocityNeighbor(e,u,i,i+1) - EFS_VelocityNeighbor(e,u,i,i-1) +
+					EFS_VelocityNeighbor(e,v,i,i+e->nx) - EFS_VelocityNeighbor(e,v,i,i-e->nx) +
+					EFS_VelocityNeighbor(e,w,i,i+e->nx*e->ny) - EFS_VelocityNeighbor(e,w,i,i-e->nx*e->ny) );
 			}
-	EFS_Boundary(0,div);
-	// Jacobi relaxation for the pressure Poisson equation.
-	for( int it=0; it<12; ++it )
+	EFS_Boundary(e,0,div);
+
+	// Jacobi relaxation with a zero-normal-gradient pressure boundary at BSP solids.
+	for( int it = 0; it < 12; ++it )
 	{
-		for( int z=1; z<EFS_NZ-1; ++z )
-			for( int y=1; y<EFS_NY-1; ++y )
-				for( int x=1; x<EFS_NX-1; ++x )
+		for( int z = 1; z < e->nz - 1; ++z )
+			for( int y = 1; y < e->ny - 1; ++y )
+				for( int x = 1; x < e->nx - 1; ++x )
 				{
-					const int i=EFS_I(x,y,z);
-					p[i]=(div[i]+p[i-1]+p[i+1]+p[i-EFS_NX]+p[i+EFS_NX]+
-						p[i-EFS_NX*EFS_NY]+p[i+EFS_NX*EFS_NY])/6.0f;
+					const int i = EFS_I(e,x,y,z);
+					if( e->solid[i] )
+					{
+						p[i] = 0.0f;
+						continue;
+					}
+					p[i] = ( div[i] +
+						EFS_PressureNeighbor(e,p,i,i-1) + EFS_PressureNeighbor(e,p,i,i+1) +
+						EFS_PressureNeighbor(e,p,i,i-e->nx) + EFS_PressureNeighbor(e,p,i,i+e->nx) +
+						EFS_PressureNeighbor(e,p,i,i-e->nx*e->ny) + EFS_PressureNeighbor(e,p,i,i+e->nx*e->ny) ) / 6.0f;
 				}
-		EFS_Boundary(0,p);
+		EFS_Boundary(e,0,p);
 	}
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-			for( int x=1; x<EFS_NX-1; ++x )
+
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
 			{
-				const int i=EFS_I(x,y,z);
-				u[i]-=0.5f*(p[i+1]-p[i-1]);
-				v[i]-=0.5f*(p[i+EFS_NX]-p[i-EFS_NX]);
-				w[i]-=0.5f*(p[i+EFS_NX*EFS_NY]-p[i-EFS_NX*EFS_NY]);
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] )
+				{
+					u[i] = v[i] = w[i] = 0.0f;
+					continue;
+				}
+				if( e->solid[i-1] || e->solid[i+1] ) u[i] = 0.0f;
+				else u[i] -= 0.5f * ( p[i+1] - p[i-1] );
+				if( e->solid[i-e->nx] || e->solid[i+e->nx] ) v[i] = 0.0f;
+				else v[i] -= 0.5f * ( p[i+e->nx] - p[i-e->nx] );
+				if( e->solid[i-e->nx*e->ny] || e->solid[i+e->nx*e->ny] ) w[i] = 0.0f;
+				else w[i] -= 0.5f * ( p[i+e->nx*e->ny] - p[i-e->nx*e->ny] );
 			}
-	EFS_Boundary(1,u);
-	EFS_Boundary(2,v);
-	EFS_Boundary(3,w);
+	EFS_Boundary(e,1,u);
+	EFS_Boundary(e,2,v);
+	EFS_Boundary(e,3,w);
 }
 
 static void EFS_Inject( efs_emitter_t *e, float dt )
 {
-	if( !e->emitting || e->emission<=0.0f ) return;
-	const float cx=(float)(EFS_NX-1)*0.5f, cy=(float)(EFS_NY-1)*0.5f;
-	for( int z=1; z<=3; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-			for( int x=1; x<EFS_NX-1; ++x )
+	if( !e->emitting || e->emission <= 0.0f ) return;
+	const float cx = (float)(e->nx - 1) * 0.5f;
+	const float cy = (float)(e->ny - 1) * 0.5f;
+	for( int z = 1; z <= 3 && z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
 			{
-				const float dx=(x-cx)/1.35f, dy=(y-cy)/1.35f, dz=(z-1.0f)*0.75f;
-				const float weight=expf(-0.5f*(dx*dx+dy*dy+dz*dz));
-				const int i=EFS_I(x,y,z);
-				e->density[0][i]=EFS_Clamp(e->density[0][i]+dt*e->emission*1.15f*weight,0.0f,1.0f);
-				e->velocity[2][0][i]+=dt*e->emission*0.32f*weight;
+				const float dx = (x-cx)/1.35f, dy = (y-cy)/1.35f, dz = (z-1.0f)*0.75f;
+				const float weight = expf(-0.5f*(dx*dx+dy*dy+dz*dz));
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] ) continue;
+				e->density[0][i] = EFS_Clamp(e->density[0][i] + dt*e->emission*1.15f*weight,0.0f,1.0f);
+				e->velocity[2][0][i] += dt*e->emission*0.32f*weight;
 			}
 }
 
 static void EFS_Force( efs_emitter_t *e, float dt )
 {
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-			for( int x=1; x<EFS_NX-1; ++x )
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
 			{
-				const int i=EFS_I(x,y,z);
-				const float d=e->density[0][i];
-				if( d<0.001f ) continue;
-				e->velocity[2][0][i]+=dt*d*0.20f;
-				// Weak ambient forcing is part of the external-force stage.
-				// This deliberately omits the later vorticity-confinement method.
-				e->velocity[0][0][i]+=dt*d*0.035f*sinf(e->simulationTime*0.83f+z*0.31f+y*0.17f);
-				e->velocity[1][0][i]+=dt*d*0.028f*cosf(e->simulationTime*0.71f+x*0.27f+z*0.19f);
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] ) continue;
+				const float d = e->density[0][i];
+				if( d < 0.001f ) continue;
+				e->velocity[2][0][i] += dt*d*0.20f;
+				// Weak ambient forcing is deliberately independent of vorticity
+				// confinement, retaining the original 1999 Stable Fluids baseline.
+				e->velocity[0][0][i] += dt*d*0.035f*sinf(e->simulationTime*0.83f+z*0.31f+y*0.17f);
+				e->velocity[1][0][i] += dt*d*0.028f*cosf(e->simulationTime*0.71f+x*0.27f+z*0.19f);
 			}
-}
-
-static float EFS_MaxDensity( const efs_emitter_t *e )
-{
-	float maximum=0.0f;
-	for( int i=0; i<EFS_CELLS; ++i )
-		if( e->density[0][i]>maximum ) maximum=e->density[0][i];
-	return maximum;
 }
 
 static void EFS_Step( efs_emitter_t *e, float dt )
 {
-	e->simulationTime+=dt;
-	e->emission+=(e->targetEmission-e->emission)*EFS_Clamp(dt*5.0f,0.0f,1.0f);
+	const size_t arrayBytes = (size_t)e->cells * sizeof(float);
+	e->simulationTime += dt;
+	e->emission += (e->targetEmission-e->emission) * EFS_Clamp(dt*5.0f,0.0f,1.0f);
 	EFS_Inject(e,dt);
 	EFS_Force(e,dt);
 
-	// Velocity: advect all components through the same old velocity field.
-	for( int axis=0; axis<3; ++axis )
-		EFS_Advect(axis+1,e->velocity[axis][1],e->velocity[axis][0],e,dt);
+	// Advect all velocity components through the same old velocity field.
+	for( int axis = 0; axis < 3; ++axis )
+		EFS_Advect(e,axis+1,e->velocity[axis][1],e->velocity[axis][0],dt);
 
-	const float n=(float)(EFS_NX-2);
-	const float viscA=EFS_VISCOSITY*dt*n*n;
-	for( int axis=0; axis<3; ++axis )
+	const float n = (float)(e->nx - 2);
+	const float viscA = EFS_VISCOSITY*dt*n*n;
+	for( int axis = 0; axis < 3; ++axis )
 	{
-		for( int i=0; i<EFS_CELLS; ++i )
-			e->velocity[axis][0][i]=e->velocity[axis][1][i];
-		EFS_LinearSolve(axis+1,e->velocity[axis][0],e->velocity[axis][1],viscA,4);
+		memcpy(e->velocity[axis][0],e->velocity[axis][1],arrayBytes);
+		EFS_LinearSolve(e,axis+1,e->velocity[axis][0],e->velocity[axis][1],viscA,4);
 	}
 	EFS_Project(e);
 
-	// Smoke scalar: advect, diffuse, then dissipate.
-	EFS_Advect(0,e->density[1],e->density[0],e,dt);
-	for( int i=0; i<EFS_CELLS; ++i ) e->density[0][i]=e->density[1][i];
-	EFS_LinearSolve(0,e->density[0],e->density[1],EFS_DENSITY_DIFFUSION*dt*n*n,4);
-	const float decay=expf(-EFS_DISSIPATION*dt);
-	for( int z=1; z<EFS_NZ-1; ++z )
-		for( int y=1; y<EFS_NY-1; ++y )
-			for( int x=1; x<EFS_NX-1; ++x )
+	// Smoke scalar: advect, diffuse, and dissipate separately from velocity.
+	EFS_Advect(e,0,e->density[1],e->density[0],dt);
+	memcpy(e->density[0],e->density[1],arrayBytes);
+	EFS_LinearSolve(e,0,e->density[0],e->density[1],EFS_DENSITY_DIFFUSION*dt*n*n,4);
+	const float decay = expf(-EFS_DISSIPATION*dt);
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
 			{
-				const int i=EFS_I(x,y,z);
-				e->density[0][i]=EFS_Clamp(e->density[0][i]*decay,0.0f,1.0f);
+				const int i = EFS_I(e,x,y,z);
+				if( e->solid[i] )
+					e->density[0][i] = 0.0f;
+				else
+					e->density[0][i] = EFS_Clamp(e->density[0][i]*decay,0.0f,1.0f);
 			}
-	EFS_Boundary(0,e->density[0]);
+	EFS_Boundary(e,0,e->density[0]);
 	// Absorbing density outflow at the top keeps the plume from hitting a lid.
-	for( int y=0; y<EFS_NY; ++y )
-		for( int x=0; x<EFS_NX; ++x )
-			e->density[0][EFS_I(x,y,EFS_NZ-1)]=0.0f;
+	for( int y = 0; y < e->ny; ++y )
+		for( int x = 0; x < e->nx; ++x )
+			e->density[0][EFS_I(e,x,y,e->nz-1)] = 0.0f;
 }
 
-static efs_emitter_t *EFS_Find( int id )
+static void EFS_RebuildCollision( efs_emitter_t *e )
 {
-	for( int i=0; i<EFS_MAX_EMITTERS; ++i )
-		if( g_Emitters[i].used && g_Emitters[i].entityIndex==id ) return &g_Emitters[i];
-	return NULL;
+	memset(e->solid,0,(size_t)e->cells*sizeof(unsigned char));
+	if( !gEngfuncs.PM_PointContents )
+		return;
+
+	for( int z = 1; z < e->nz - 1; ++z )
+		for( int y = 1; y < e->ny - 1; ++y )
+			for( int x = 1; x < e->nx - 1; ++x )
+			{
+				float point[3];
+				int trueContents = 0;
+				point[0] = e->origin[0] + ( (float)x - (float)(e->nx-1)*0.5f ) * e->cellSize[0];
+				point[1] = e->origin[1] + ( (float)y - (float)(e->ny-1)*0.5f ) * e->cellSize[1];
+				point[2] = e->origin[2] + ( (float)z - 0.5f ) * e->cellSize[2];
+				const int contents = gEngfuncs.PM_PointContents(point,&trueContents);
+				if( contents == CONTENTS_SOLID || trueContents == CONTENTS_SOLID )
+				{
+					const int i = EFS_I(e,x,y,z);
+					e->solid[i] = 1;
+					e->density[0][i] = e->density[1][i] = 0.0f;
+					for( int axis = 0; axis < 3; ++axis )
+						e->velocity[axis][0][i] = e->velocity[axis][1][i] = 0.0f;
+				}
+			}
 }
 
-static efs_emitter_t *EFS_Allocate( int id )
+static void EFS_ResetEmitter( efs_emitter_t *e )
 {
-	efs_emitter_t *freeSlot=NULL, *oldestTail=NULL;
-	for( int i=0; i<EFS_MAX_EMITTERS; ++i )
-	{
-		efs_emitter_t *e=&g_Emitters[i];
-		if( e->used && e->entityIndex==id ) return e;
-		if( !e->used && !freeSlot ) freeSlot=e;
-		if( e->used && !e->emitting && (!oldestTail || e->lastStopTime<oldestTail->lastStopTime) )
-			oldestTail=e;
-	}
-	efs_emitter_t *slot=freeSlot?freeSlot:oldestTail;
-	if( !slot ) return NULL;
-	memset(slot,0,sizeof(*slot));
-	slot->used=1;
-	slot->entityIndex=id;
-	return slot;
+	memset(e->storage,0,EFS_StateBytes(e->nx,e->ny,e->nz));
+	e->emission = 0.0f;
+	e->targetEmission = 0.0f;
+	e->simulationTime = 0.0f;
+	e->timeAccumulator = 0.0f;
+	e->lastStopTime = 0.0f;
+	e->expired = 0;
 }
 
 int EnvFireSmoke_MsgFunc( const char *pszName, int iSize, void *pbuf )
 {
 	(void)pszName;
-	if( !pbuf || iSize<3 ) return 0;
+	if( !pbuf || iSize < 7 ) return 0;
 	BEGIN_READ(pbuf,iSize);
-	const int action=READ_BYTE();
-	const int id=READ_SHORT();
-	if( id<=0 || id>=2048 ) return 0;
-	efs_emitter_t *e=EFS_Find(id);
-	if( action==1 )
+	const int action = READ_BYTE();
+	const int id = READ_SHORT();
+	const int generation = READ_LONG();
+	if( id <= 0 || id >= 2048 || generation <= 0 )
+		return 0;
+
+	efs_emitter_t *e = EFS_Find(id,generation);
+	if( action == 1 )
 	{
 		if( e )
 		{
-			e->emitting=0;
-			e->targetEmission=0.0f;
-			e->lastStopTime=gEngfuncs.GetClientTime();
+			e->emitting = 0;
+			e->targetEmission = 0.0f;
+			e->lastStopTime = gEngfuncs.GetClientTime();
 		}
 		return 1;
 	}
-	if( (action!=0 && action!=2) || iSize<13 ) return 0;
-	const float x=READ_COORD(), y=READ_COORD(), z=READ_COORD(), size=READ_COORD();
-	const float emission=(float)READ_BYTE()/255.0f;
-	const int flags=READ_BYTE();
-	e=EFS_Allocate(id);
-	if( !e ) return 1;
-	if( action==2 )
+	if( ( action != 0 && action != 2 ) || iSize < 17 )
+		return 0;
+
+	const float x = READ_COORD(), y = READ_COORD(), z = READ_COORD(), size = READ_COORD();
+	const float emission = (float)READ_BYTE()/255.0f;
+	const int flags = READ_BYTE();
+	int isNew = 0;
+	if( !e )
 	{
-		memset(e,0,sizeof(*e));
-		e->used=1;
-		e->entityIndex=id;
+		e = EFS_Allocate(id,generation);
+		if( !e ) return 1;
+		isNew = 1;
 	}
-	e->origin[0]=x; e->origin[1]=y; e->origin[2]=z;
-	e->fireSize=EFS_Clamp(size,8.0f,4096.0f);
-	e->cellSize=EFS_Clamp(e->fireSize*0.12f,4.0f,48.0f);
-	e->flags=flags;
-	e->targetEmission=EFS_Clamp(emission,0.0f,1.0f);
-	e->emitting=1;
-	e->lastStopTime=0.0f;
+	else if( action == 2 )
+	{
+		// A fresh action for the same generation resets its state. Different
+		// generations coexist so the previous fire's smoke tail can dissipate.
+		EFS_ResetEmitter(e);
+	}
+
+	const float oldX = e->origin[0], oldY = e->origin[1], oldZ = e->origin[2];
+	const float oldSize = e->fireSize;
+	e->origin[0] = x; e->origin[1] = y; e->origin[2] = z;
+	e->fireSize = EFS_Clamp(size,8.0f,4096.0f);
+	e->flags = flags;
+	e->targetEmission = EFS_Clamp(emission,0.0f,1.0f);
+	e->emitting = 1;
+	e->lastStopTime = 0.0f;
+	EFS_SetGridScale(e);
+
+	const float moveLimit = e->cellSize[0] * 0.25f;
+	const float dx = x-oldX, dy = y-oldY, dz = z-oldZ;
+	if( isNew || action == 2 ||
+		dx*dx+dy*dy+dz*dz > moveLimit*moveLimit ||
+		fabsf(e->fireSize-oldSize) > 1.0f )
+	{
+		EFS_RebuildCollision(e);
+	}
 	return 1;
 }
 
 void EnvFireSmoke_Clear( void )
 {
-	memset(g_Emitters,0,sizeof(g_Emitters));
-	g_flLastUpdate=-1.0f;
-	g_flAccumulator=0.0f;
+	while( g_Emitters )
+		EFS_FreeEmitter(g_Emitters);
+	g_iEmitterCount = 0;
+	g_iAllocatedBytes = 0;
+	g_iSimulationStart = 0;
+	g_iRenderStart = 0;
+	g_flLastUpdate = -1.0f;
 }
 
 void EnvFireSmoke_VidInit( void )
 {
 	if( g_hSmokeSprite ) return;
-	g_hSmokeSprite=SPR_Load("sprites/steam1.spr");
-	if( !g_hSmokeSprite ) g_hSmokeSprite=SPR_Load("sprites/steam.spr");
+	g_hSmokeSprite = SPR_Load("sprites/steam1.spr");
+	if( !g_hSmokeSprite ) g_hSmokeSprite = SPR_Load("sprites/steam.spr");
 	if( g_hSmokeSprite )
 	{
-		g_iSmokeFrames=SPR_Frames(g_hSmokeSprite);
-		if( g_iSmokeFrames<1 ) g_iSmokeFrames=1;
+		g_iSmokeFrames = SPR_Frames(g_hSmokeSprite);
+		if( g_iSmokeFrames < 1 ) g_iSmokeFrames = 1;
 	}
 	else if( !g_bMissingSpriteWarned )
 	{
-		g_bMissingSpriteWarned=1;
+		g_bMissingSpriteWarned = 1;
 		if( gEngfuncs.Con_Printf )
 			gEngfuncs.Con_Printf("env_fire smoke: sprites/steam1.spr and sprites/steam.spr missing; no visible smoke sprite is available.\n");
 	}
@@ -369,30 +740,63 @@ void EnvFireSmoke_VidInit( void )
 
 void EnvFireSmoke_Update( void )
 {
-	const float now=gEngfuncs.GetClientTime();
-	if( g_flLastUpdate<0.0f || now<g_flLastUpdate )
+	const float now = gEngfuncs.GetClientTime();
+	if( g_flLastUpdate < 0.0f || now < g_flLastUpdate )
 	{
-		g_flLastUpdate=now;
-		g_flAccumulator=0.0f;
+		g_flLastUpdate = now;
+		for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+			e->timeAccumulator = 0.0f;
 		return;
 	}
-	float elapsed=now-g_flLastUpdate;
-	g_flLastUpdate=now;
-	if( elapsed>EFS_FRAME_CAP ) elapsed=EFS_FRAME_CAP;
-	g_flAccumulator+=elapsed;
-	int steps=0;
-	while( g_flAccumulator>=EFS_STEP && steps<EFS_MAX_STEPS )
+
+	float elapsed = now - g_flLastUpdate;
+	g_flLastUpdate = now;
+	if( elapsed > EFS_FRAME_CAP ) elapsed = EFS_FRAME_CAP;
+	if( elapsed < 0.0f ) elapsed = 0.0f;
+
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
 	{
-		for( int i=0; i<EFS_MAX_EMITTERS; ++i )
+		e->timeAccumulator += elapsed;
+		if( e->timeAccumulator > EFS_MAX_ACCUMULATED_TIME )
+			e->timeAccumulator = EFS_MAX_ACCUMULATED_TIME;
+	}
+
+	if( g_iEmitterCount > 0 )
+	{
+		const int start = g_iSimulationStart % g_iEmitterCount;
+		efs_emitter_t *e = EFS_GetAt(start);
+		unsigned int workRemaining = EFS_SOLVER_WORK_BUDGET;
+
+		for( int visited = 0; visited < g_iEmitterCount && e; ++visited )
 		{
-			efs_emitter_t *e=&g_Emitters[i];
-			if( !e->used ) continue;
-			EFS_Step(e,EFS_STEP);
-			if( !e->emitting && (now-e->lastStopTime>EFS_TAIL_SECONDS || EFS_MaxDensity(e)<0.004f) )
-				memset(e,0,sizeof(*e));
+			efs_emitter_t *next = e->next ? e->next : g_Emitters;
+			const unsigned int cost = (unsigned int)e->cells * EFS_SOLVER_WORK_PASSES;
+			if( e->timeAccumulator >= EFS_STEP && cost <= workRemaining )
+			{
+				const float dt = EFS_Clamp(e->timeAccumulator,EFS_STEP,EFS_MAX_STEP_DT);
+				EFS_Step(e,dt);
+				e->timeAccumulator -= dt;
+				workRemaining -= cost;
+				if( !e->emitting &&
+					( now-e->lastStopTime > EFS_TAIL_SECONDS || EFS_MaxDensity(e) < 0.004f ) )
+					e->expired = 1;
+			}
+			if( !e->emitting && now-e->lastStopTime > EFS_TAIL_SECONDS )
+				e->expired = 1;
+			e = next;
+			if( e == NULL ) e = g_Emitters;
 		}
-		g_flAccumulator-=EFS_STEP;
-		++steps;
+		g_iSimulationStart = (start + 1) % g_iEmitterCount;
+	}
+
+	// Remove fully dissipated tails after the scheduler has finished traversing.
+	efs_emitter_t *e = g_Emitters;
+	while( e )
+	{
+		efs_emitter_t *next = e->next;
+		if( e->expired )
+			EFS_FreeEmitter(e);
+		e = next;
 	}
 }
 
@@ -404,90 +808,100 @@ void EnvFireSmoke_Draw( void )
 		!gEngfuncs.pTriAPI->TexCoord2f || !gEngfuncs.pTriAPI->Vertex3f )
 		return;
 
-	float angles[3]={0.0f,0.0f,0.0f}, forward[3], right[3], up[3];
+	float angles[3] = {0.0f,0.0f,0.0f}, forward[3], right[3], up[3];
 	gEngfuncs.GetViewAngles(angles);
 	gEngfuncs.pfnAngleVectors(angles,forward,right,up);
-	const float now=gEngfuncs.GetClientTime();
-	const float camX=v_origin[0], camY=v_origin[1], camZ=v_origin[2];
-	efs_puff_t puffs[EFS_MAX_PUFFS];
-	int count=0;
+	const float now = gEngfuncs.GetClientTime();
+	const float camX = v_origin[0], camY = v_origin[1], camZ = v_origin[2];
+	efs_puff_t puffs[EFS_MAX_RENDER_PUFFS];
+	int count = 0;
+	int emitterCount = g_iEmitterCount;
+	int start = emitterCount > 0 ? g_iRenderStart % emitterCount : 0;
+	efs_emitter_t *e = EFS_GetAt(start);
 
-	for( int ei=0; ei<EFS_MAX_EMITTERS; ++ei )
+	for( int visited = 0; visited < emitterCount && e; ++visited )
 	{
-		const efs_emitter_t *e=&g_Emitters[ei];
-		if( !e->used ) continue;
+		efs_emitter_t *next = e->next ? e->next : g_Emitters;
 		efs_puff_t chosen[EFS_RENDER_PER_EMITTER];
-		int chosenCount=0;
-		for( int z=1; z<EFS_NZ-1; ++z )
-			for( int y=1; y<EFS_NY-1; ++y )
-				for( int x=1; x<EFS_NX-1; ++x )
+		int chosenCount = 0;
+		for( int z = 1; z < e->nz - 1; ++z )
+			for( int y = 1; y < e->ny - 1; ++y )
+				for( int x = 1; x < e->nx - 1; ++x )
 				{
-					const float density=e->density[0][EFS_I(x,y,z)];
-					if( density<0.035f ) continue;
+					const int cell = EFS_I(e,x,y,z);
+					const float density = e->solid[cell] ? 0.0f : e->density[0][cell];
+					if( density < 0.035f ) continue;
 					efs_puff_t puff;
-					puff.position[0]=e->origin[0]+(x-(EFS_NX-1)*0.5f)*e->cellSize;
-					puff.position[1]=e->origin[1]+(y-(EFS_NY-1)*0.5f)*e->cellSize;
-					puff.position[2]=e->origin[2]+(z-0.5f)*e->cellSize;
-					puff.density=density;
-					const float dx=puff.position[0]-camX, dy=puff.position[1]-camY, dz=puff.position[2]-camZ;
-					puff.distanceSquared=dx*dx+dy*dy+dz*dz;
-					puff.halfSize=e->cellSize*(0.85f+1.25f*(float)z/(float)EFS_NZ);
-					puff.plasma=(e->flags&EFS_PLASMA)!=0;
-					int at=chosenCount;
-					if( at>=EFS_RENDER_PER_EMITTER ) at=EFS_RENDER_PER_EMITTER-1;
-					if( chosenCount==EFS_RENDER_PER_EMITTER && density<=chosen[at].density ) continue;
-					if( chosenCount<EFS_RENDER_PER_EMITTER ) ++chosenCount;
-					while( at>0 && chosen[at-1].density<density )
+					puff.position[0] = e->origin[0] + (x-(e->nx-1)*0.5f)*e->cellSize[0];
+					puff.position[1] = e->origin[1] + (y-(e->ny-1)*0.5f)*e->cellSize[1];
+					puff.position[2] = e->origin[2] + (z-0.5f)*e->cellSize[2];
+					puff.density = density;
+					const float dx = puff.position[0]-camX, dy = puff.position[1]-camY, dz = puff.position[2]-camZ;
+					puff.distanceSquared = dx*dx+dy*dy+dz*dz;
+					puff.halfSize = 0.5f*(e->cellSize[0]+e->cellSize[1]) *
+						(0.85f+1.25f*(float)z/(float)e->nz);
+					puff.plasma = ( e->flags & EFS_PLASMA ) != 0;
+
+					int at = chosenCount;
+					if( at >= EFS_RENDER_PER_EMITTER ) at = EFS_RENDER_PER_EMITTER-1;
+					if( chosenCount == EFS_RENDER_PER_EMITTER && density <= chosen[at].density ) continue;
+					if( chosenCount < EFS_RENDER_PER_EMITTER ) ++chosenCount;
+					while( at > 0 && chosen[at-1].density < density )
 					{
-						if( at<EFS_RENDER_PER_EMITTER ) chosen[at]=chosen[at-1];
+						if( at < EFS_RENDER_PER_EMITTER ) chosen[at] = chosen[at-1];
 						--at;
 					}
-					chosen[at]=puff;
+					chosen[at] = puff;
 				}
-		for( int i=0; i<chosenCount && count<EFS_MAX_PUFFS; ++i ) puffs[count++]=chosen[i];
+		for( int i = 0; i < chosenCount && count < EFS_MAX_RENDER_PUFFS; ++i )
+			puffs[count++] = chosen[i];
+		e = next;
 	}
+	if( emitterCount > 0 )
+		g_iRenderStart = (start + 1) % emitterCount;
 
 	// Alpha blending is order-dependent; render far samples first.
-	for( int i=1; i<count; ++i )
+	for( int i = 1; i < count; ++i )
 	{
-		efs_puff_t puff=puffs[i];
-		int j=i;
-		while( j>0 && puffs[j-1].distanceSquared<puff.distanceSquared )
+		efs_puff_t puff = puffs[i];
+		int j = i;
+		while( j > 0 && puffs[j-1].distanceSquared < puff.distanceSquared )
 		{
-			puffs[j]=puffs[j-1];
+			puffs[j] = puffs[j-1];
 			--j;
 		}
-		puffs[j]=puff;
+		puffs[j] = puff;
 	}
-	if( count<=0 ) return;
-	struct model_s *model=(struct model_s *)gEngfuncs.GetSpritePointer(g_hSmokeSprite);
+	if( count <= 0 ) return;
+
+	struct model_s *model = (struct model_s *)gEngfuncs.GetSpritePointer(g_hSmokeSprite);
 	if( !model ) return;
-	const int frame=(int)(now*4.0f)%g_iSmokeFrames;
+	const int frame = (int)(now*4.0f) % g_iSmokeFrames;
 	if( !gEngfuncs.pTriAPI->SpriteTexture(model,frame) ) return;
 
 	gEngfuncs.pTriAPI->RenderMode(kRenderTransAlpha);
 	gEngfuncs.pTriAPI->CullFace(TRI_NONE);
 	gEngfuncs.pTriAPI->Begin(TRI_QUADS);
-	for( int i=0; i<count; ++i )
+	for( int i = 0; i < count; ++i )
 	{
-		const efs_puff_t *p=&puffs[i];
-		const float red=p->plasma?0.58f:0.68f;
-		const float green=p->plasma?0.64f:0.68f;
-		const float blue=p->plasma?0.76f:0.66f;
-		const float alpha=EFS_Clamp(p->density*0.62f,0.025f,0.42f);
-		const float h=p->halfSize;
-		const float ax=p->position[0]-right[0]*h-up[0]*h;
-		const float ay=p->position[1]-right[1]*h-up[1]*h;
-		const float az=p->position[2]-right[2]*h-up[2]*h;
-		const float bx=p->position[0]-right[0]*h+up[0]*h;
-		const float by=p->position[1]-right[1]*h+up[1]*h;
-		const float bz=p->position[2]-right[2]*h+up[2]*h;
-		const float cx=p->position[0]+right[0]*h+up[0]*h;
-		const float cy=p->position[1]+right[1]*h+up[1]*h;
-		const float cz=p->position[2]+right[2]*h+up[2]*h;
-		const float dx=p->position[0]+right[0]*h-up[0]*h;
-		const float dy=p->position[1]+right[1]*h-up[1]*h;
-		const float dz=p->position[2]+right[2]*h-up[2]*h;
+		const efs_puff_t *p = &puffs[i];
+		const float red = p->plasma ? 0.58f : 0.68f;
+		const float green = p->plasma ? 0.64f : 0.68f;
+		const float blue = p->plasma ? 0.76f : 0.66f;
+		const float alpha = EFS_Clamp(p->density*0.62f,0.025f,0.42f);
+		const float h = p->halfSize;
+		const float ax = p->position[0]-right[0]*h-up[0]*h;
+		const float ay = p->position[1]-right[1]*h-up[1]*h;
+		const float az = p->position[2]-right[2]*h-up[2]*h;
+		const float bx = p->position[0]-right[0]*h+up[0]*h;
+		const float by = p->position[1]-right[1]*h+up[1]*h;
+		const float bz = p->position[2]-right[2]*h+up[2]*h;
+		const float cx = p->position[0]+right[0]*h+up[0]*h;
+		const float cy = p->position[1]+right[1]*h+up[1]*h;
+		const float cz = p->position[2]+right[2]*h+up[2]*h;
+		const float dx = p->position[0]+right[0]*h-up[0]*h;
+		const float dy = p->position[1]+right[1]*h-up[1]*h;
+		const float dz = p->position[2]+right[2]*h-up[2]*h;
 
 		gEngfuncs.pTriAPI->Color4f(red,green,blue,alpha);
 		gEngfuncs.pTriAPI->Brightness(1.0f);
