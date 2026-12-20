@@ -148,7 +148,8 @@ static void Trail3D_GetBulletMuzzle( int shooterIndex, const float *gunPosition,
 
 static bool Trail3D_BulletFxAvailable( void )
 {
-	return gEngfuncs.pEfxAPI &&
+	return gEngfuncs.GetClientTime &&
+		gEngfuncs.pEfxAPI &&
 		gEngfuncs.pEfxAPI->R_AllocParticle &&
 		gEngfuncs.pEfxAPI->R_LookupColor &&
 		gEngfuncs.pEfxAPI->CL_AllocDlight;
@@ -668,7 +669,7 @@ static void Trail3D_TestBullet_f( void )
 
 	if( !Trail3D_BulletFxAvailable() )
 	{
-		gEngfuncs.Con_Printf( "[Trail3D] Trail3D engine extension is unavailable.\n" );
+		gEngfuncs.Con_Printf( "[Trail3D] Xash particle and dynamic-light EFX APIs are unavailable.\n" );
 		return;
 	}
 	if( !Trail3D_GetAimTrace( &trace, start, end ) )
