@@ -32,6 +32,7 @@
 #include "ragdoll.h"
 #include "in_defs.h"
 #include "view.h"
+#include "trail3d_client.h"
 
 #include <string.h>
 
@@ -448,6 +449,19 @@ void EV_HLDM_FireBullets( int idx, float *forward, float *right, float *up, int 
 
 		gEngfuncs.pEventAPI->EV_SetTraceHull( 2 );
 		gEngfuncs.pEventAPI->EV_PlayerTrace( vecSrc, vecEnd, PM_NORMAL, -1, &tr );
+
+		// Optional Trail3D accent for single-projectile hitscan weapons. Keep
+		// shotgun pellets and the legacy tracer system unchanged.
+		if( iShot == 1 && cShots == 1 &&
+			( iBulletType == BULLET_PLAYER_9MM ||
+			  iBulletType == BULLET_PLAYER_MP5 ||
+			  iBulletType == BULLET_PLAYER_357 ||
+			  iBulletType == BULLET_MONSTER_9MM ||
+			  iBulletType == BULLET_MONSTER_MP5 ||
+			  iBulletType == BULLET_MONSTER_12MM ) )
+		{
+			Trail3D_AddBulletSegment( vecSrc, tr.endpos );
+		}
 
 		// The predicted GoldSrc trace cannot collide with SOLID_NOT ragdoll
 		// carriers. Test the replicated articulated pose before accepting a
@@ -1199,6 +1213,8 @@ void EV_Crowbar( event_args_t *args )
 
 	if( EV_IsLocal( idx ) )
 	{
+		Trail3D_StartCrowbarSwing( args->origin, args->angles );
+
 		switch( (g_iSwing++) % 3 )
 		{
 			case 0:
