@@ -32,6 +32,7 @@
 
 #include "StudioModelRenderer.h"
 #include "GameStudioModelRenderer.h"
+#include "trail3d_client.h"
 #include "ragdoll.h"
 
 // Global engine <-> studio model rendering code interface
@@ -1732,6 +1733,93 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	{
 		StudioSetupBones();
 	}
+
+	// Capture the real, post-skinning first-person crowbar pose. The swing
+	// event only arms capture; this point is reached after the current
+	// viewmodel sequence has been evaluated into the Studio bone matrices.
+	if( ( flags & STUDIO_RENDER ) && m_pCurrentEntity &&
+		gEngfuncs.GetViewModel && m_pCurrentEntity == gEngfuncs.GetViewModel() &&
+		Trail3D_CrowbarCapturePending() && m_pStudioHeader &&
+		m_plighttransform && m_pStudioHeader->numbones > 0 )
+	{
+		vec3_t bladeBase, bladeTip;
+		qboolean haveAttachments = false;
+		int baseAttachment = (int)( CVAR_GET_FLOAT( "cl_trail3d_melee_base_attachment" ) + 0.5f ) - 1;
+		int tipAttachment = (int)( CVAR_GET_FLOAT( "cl_trail3d_melee_tip_attachment" ) + 0.5f ) - 1;
+
+		if( m_pStudioHeader->numattachments > 0 &&
+			m_pStudioHeader->numattachments <= MAXSTUDIOATTACHMENTS &&
+			m_pStudioHeader->attachmentindex > 0 &&
+			baseAttachment >= 0 && baseAttachment < m_pStudioHeader->numattachments &&
+			tipAttachment >= 0 && tipAttachment < m_pStudioHeader->numattachments &&
+			baseAttachment != tipAttachment )
+		{
+			mstudioattachment_t *attachments = (mstudioattachment_t *)
+				( (byte *)m_pStudioHeader + m_pStudioHeader->attachmentindex );
+			const mstudioattachment_t *base = &attachments[baseAttachment];
+			const mstudioattachment_t *tip = &attachments[tipAttachment];
+
+			if( base->bone >= 0 && base->bone < m_pStudioHeader->numbones &&
+				tip->bone >= 0 && tip->bone < m_pStudioHeader->numbones )
+			{
+				VectorTransform( base->org, (*m_plighttransform)[base->bone], bladeBase );
+				VectorTransform( tip->org, (*m_plighttransform)[tip->bone], bladeTip );
+				haveAttachments = true;
+			}
+		}
+
+		if( !haveAttachments )
+		{
+			static model_t *s_lastFallbackModel = NULL;
+			int bone = (int)( CVAR_GET_FLOAT( "cl_trail3d_melee_bone" ) + 0.5f );
+			float baseLocal[3] = {
+				CVAR_GET_FLOAT( "cl_trail3d_melee_base_x" ),
+				CVAR_GET_FLOAT( "cl_trail3d_melee_base_y" ),
+				CVAR_GET_FLOAT( "cl_trail3d_melee_base_z" )
+			};
+			float tipLocal[3] = {
+				CVAR_GET_FLOAT( "cl_trail3d_melee_tip_x" ),
+				CVAR_GET_FLOAT( "cl_trail3d_melee_tip_y" ),
+				CVAR_GET_FLOAT( "cl_trail3d_melee_tip_z" )
+			};
+
+			if( bone < 0 || bone >= m_pStudioHeader->numbones )
+				bone = 0;
+
+			VectorTransform( baseLocal, (*m_plighttransform)[bone], bladeBase );
+			VectorTransform( tipLocal, (*m_plighttransform)[bone], bladeTip );
+
+			if( s_lastFallbackModel != m_pRenderModel )
+			{
+				s_lastFallbackModel = m_pRenderModel;
+				gEngfuncs.Con_Printf(
+					"[Trail3D] %s has no usable pair of selected blade attachments (%d total); using bone %d local endpoints. Tune cl_trail3d_melee_base_*/tip_* or attachment indices.\\n",
+					m_pRenderModel ? m_pRenderModel->name : "viewmodel",
+					m_pStudioHeader->numattachments, bone );
+			}
+		}
+
+		int sequence = m_pCurrentEntity->curstate.sequence;
+		float sequenceDuration = 0.45f;
+		if( sequence >= 0 && sequence < m_pStudioHeader->numseq &&
+			m_pStudioHeader->seqindex > 0 )
+		{
+			mstudioseqdesc_t *sequences = (mstudioseqdesc_t *)
+				( (byte *)m_pStudioHeader + m_pStudioHeader->seqindex );
+			mstudioseqdesc_t *sequenceDesc = &sequences[sequence];
+			float playbackRate = fabsf( m_pCurrentEntity->curstate.framerate );
+			if( playbackRate < 0.01f )
+				playbackRate = 1.0f;
+			if( sequenceDesc->fps > 0.0f && sequenceDesc->numframes > 1 )
+				sequenceDuration = (float)( sequenceDesc->numframes - 1 ) /
+					( sequenceDesc->fps * playbackRate );
+		}
+
+		Trail3D_CaptureCrowbarPose( bladeBase, bladeTip, sequence,
+			sequenceDuration, m_nFrameCount,
+			m_pCurrentEntity->curstate.modelindex );
+	}
+
 	StudioSaveBones();
 
 	if( flags & STUDIO_EVENTS )
