@@ -65,7 +65,14 @@ static bool Trail3D_ApiAvailable( void )
 
 static bool Trail3D_MeleeApiAvailable( void )
 {
-	return Trail3D_ApiAvailable() && gEngfuncs.pEfxAPI->R_Trail3DAddSegment;
+	// Query the engine before reading the appended EFX function-pointer slot.
+	// Older Render API v37 engines return zero for this unknown capability.
+	if( !Trail3D_ApiAvailable() || !gXashRenderAPI ||
+		!gXashRenderAPI->RenderGetParm ||
+		!gXashRenderAPI->RenderGetParm( XASH_RENDER_PARM_TRAIL3D_BLADE_SWEEP, 0 ))
+		return false;
+
+	return gEngfuncs.pEfxAPI->R_Trail3DAddSegment != NULL;
 }
 
 static void Trail3D_StopMeleeCapture( void )

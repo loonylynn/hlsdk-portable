@@ -62,6 +62,7 @@ typedef struct xash_decal_v37_s
 
 #define XASH_RENDER_PARM_TEX_WIDTH  1
 #define XASH_RENDER_PARM_TEX_HEIGHT 2
+#define XASH_RENDER_PARM_TRAIL3D_BLADE_SWEEP 41
 
 #if defined( __cplusplus )
 static_assert( sizeof( xash_render_api_function_t ) == sizeof( void * ),
