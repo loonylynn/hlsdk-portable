@@ -28,19 +28,24 @@ static int s_trail3dSpriteIndex;
 static TRAIL3D *s_npcTestTrail;
 
 #define TRAIL3D_MAX_BULLET_PROJECTILES 32
+#define TRAIL3D_BLASTER_MAX_PARTICLES 128
+#define TRAIL3D_BLASTER_FADE_WINDOW (1.0f / 16.0f)
 
 typedef struct trail3d_bullet_projectile_s
 {
-	TRAIL3D *trail;
+	int active;
+	int slot;
 	float start[3];
 	float end[3];
 	float direction[3];
 	float pathLength;
 	float startTime;
 	float duration;
+	float nextParticleDistance;
 } trail3d_bullet_projectile_t;
 
 static trail3d_bullet_projectile_t s_bulletProjectiles[TRAIL3D_MAX_BULLET_PROJECTILES];
+static int s_blasterParticleColor = -1;
 
 static bool Trail3D_ApiAvailable( void )
 {
@@ -140,22 +145,210 @@ static void Trail3D_GetBulletMuzzle( int shooterIndex, const float *gunPosition,
 		muzzle[axis] = viewmodel->attachment[0][axis];
 }
 
+
+static bool Trail3D_BulletFxAvailable( void )
+{
+	return gEngfuncs.pEfxAPI &&
+		gEngfuncs.pEfxAPI->R_AllocParticle &&
+		gEngfuncs.pEfxAPI->R_LookupColor &&
+		gEngfuncs.pEfxAPI->CL_AllocDlight;
+}
+
+static float Trail3D_RandomSigned( void )
+{
+	return ( (float)rand() / (float)RAND_MAX ) * 2.0f - 1.0f;
+}
+
+/*
+ * Xash's custom-particle path gives the client a per-frame callback.
+ * Use it for the tiny, almost stationary drift of Quake II's blaster
+ * particles. The die-time adjustment maps the renderer's short fade window
+ * across the full 0.3-0.5 second particle lifetime.
+ */
+static void Trail3D_BulletParticleThink( particle_t *particle, float frametime )
+{
+	float totalLife;
+	float remaining;
+	float previousAlpha;
+	float currentAlpha;
+	float currentTime;
+
+	if( !particle )
+		return;
+
+	if( frametime < 0.0f )
+		frametime = 0.0f;
+
+	for( int axis = 0; axis < 3; ++axis )
+		particle->org[axis] += particle->vel[axis] * frametime;
+
+	totalLife = (float)particle->context / 255.0f;
+	if( totalLife < 0.1f )
+		totalLife = 0.4f;
+
+	remaining = particle->ramp;
+	previousAlpha = remaining / totalLife;
+	if( previousAlpha < 0.0f ) previousAlpha = 0.0f;
+	if( previousAlpha > 1.0f ) previousAlpha = 1.0f;
+
+	// Recover the current client time from the die-time value set during
+	// the previous callback. This avoids depending on a second clock source.
+	currentTime = particle->die -
+		previousAlpha * TRAIL3D_BLASTER_FADE_WINDOW + frametime;
+
+	remaining -= frametime;
+	particle->ramp = remaining;
+
+	if( remaining <= 0.0f )
+	{
+		particle->die = currentTime - 0.001f;
+		return;
+	}
+
+	currentAlpha = remaining / totalLife;
+	if( currentAlpha < 0.0f ) currentAlpha = 0.0f;
+	if( currentAlpha > 1.0f ) currentAlpha = 1.0f;
+
+	particle->die = currentTime +
+		currentAlpha * TRAIL3D_BLASTER_FADE_WINDOW;
+}
+
+static bool Trail3D_SpawnBlasterParticle( const float *origin, float currentTime )
+{
+	particle_t *particle;
+	float life;
+
+	if( s_blasterParticleColor < 0 )
+		s_blasterParticleColor =
+			(int)gEngfuncs.pEfxAPI->R_LookupColor( 255, 196, 64 );
+
+	// Quake II's CL_BlasterTrail uses 0.3-0.5 seconds. Keep the same
+	// range, with a small random variation per particle.
+	{
+		float midpoint = CVAR_GET_FLOAT( "cl_trail3d_bullet_particle_life" );
+		if( midpoint != midpoint || midpoint < 0.1f )
+			midpoint = 0.4f;
+		if( midpoint > 0.8f )
+			midpoint = 0.8f;
+		life = midpoint * ( 0.75f + ( Trail3D_RandomSigned() * 0.5f + 0.5f ) * 0.5f );
+	}
+
+	particle = gEngfuncs.pEfxAPI->R_AllocParticle(
+		Trail3D_BulletParticleThink );
+	if( !particle )
+		return false;
+
+	particle->die = currentTime + TRAIL3D_BLASTER_FADE_WINDOW;
+	particle->ramp = life;
+	particle->context = (unsigned char)( life * 255.0f + 0.5f );
+	particle->color = (short)s_blasterParticleColor;
+
+	for( int axis = 0; axis < 3; ++axis )
+	{
+		particle->org[axis] = origin[axis] + Trail3D_RandomSigned();
+		particle->vel[axis] = Trail3D_RandomSigned() * 5.0f;
+	}
+
+	return true;
+}
+
+static void Trail3D_EmitBlasterParticles(
+	trail3d_bullet_projectile_t *projectile,
+	float travelled,
+	float currentTime )
+{
+	float spacing;
+	int emitted = 0;
+
+	if( !projectile || !projectile->active )
+		return;
+
+	spacing = CVAR_GET_FLOAT( "cl_trail3d_bullet_spacing" );
+	if( spacing != spacing || spacing < 1.0f )
+		spacing = 5.0f;
+	if( spacing > 32.0f )
+		spacing = 32.0f;
+
+	// Keep long hitscan paths from exhausting the engine particle pool.
+	// Normal distances retain Quake II's five-unit particle spacing.
+	{
+		float cappedSpacing =
+			projectile->pathLength / (float)(TRAIL3D_BLASTER_MAX_PARTICLES - 1);
+		if( spacing < cappedSpacing )
+			spacing = cappedSpacing;
+	}
+
+	while( projectile->nextParticleDistance <= travelled + 0.001f &&
+		projectile->nextParticleDistance <= projectile->pathLength + 0.001f &&
+		emitted < TRAIL3D_BLASTER_MAX_PARTICLES )
+	{
+		float point[3];
+
+		for( int axis = 0; axis < 3; ++axis )
+			point[axis] = projectile->start[axis] +
+				projectile->direction[axis] * projectile->nextParticleDistance;
+
+		if( !Trail3D_SpawnBlasterParticle( point, currentTime ) )
+		{
+			// If the engine particle pool is exhausted, retry on the next
+			// frame rather than generating an unbounded backlog.
+			projectile->nextParticleDistance = travelled + spacing;
+			return;
+		}
+
+		projectile->nextParticleDistance += spacing;
+		++emitted;
+	}
+}
+
+static void Trail3D_UpdateBlasterLight(
+	int slot,
+	const float *origin,
+	float currentTime )
+{
+	dlight_t *light;
+	float radius;
+
+	if( !gEngfuncs.pEfxAPI->CL_AllocDlight )
+		return;
+
+	light = gEngfuncs.pEfxAPI->CL_AllocDlight( 0x54520000 + slot );
+	if( !light )
+		return;
+
+	radius = CVAR_GET_FLOAT( "cl_trail3d_bullet_light_radius" );
+	if( radius != radius || radius < 0.0f )
+		radius = 200.0f;
+	if( radius > 400.0f )
+		radius = 400.0f;
+
+	for( int axis = 0; axis < 3; ++axis )
+		light->origin[axis] = origin[axis];
+
+	light->radius = radius;
+	light->color.r = 255;
+	light->color.g = 255;
+	light->color.b = 0;
+	light->die = currentTime + 0.025f;
+	light->decay = 0.0f;
+	light->minlight = 0.0f;
+	light->dark = false;
+}
+
 static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPosition,
 	const float *end, const float *forward, const float *right, const float *up )
 {
-	static const float color[4] = { 0.62f, 0.86f, 1.0f, 0.92f };
-	trail3d_params_t params;
 	trail3d_bullet_projectile_t *projectile = NULL;
 	float muzzle[3];
 	float delta[3];
 	float pathLength;
 	float speed;
-	float width;
 	float elapsed;
+	float currentTime;
 	int slot = -1;
 	float oldestTime = 1.0e30f;
 
-	if( !Trail3D_ApiAvailable() || !gunPosition || !end ||
+	if( !Trail3D_BulletFxAvailable() || !gunPosition || !end ||
 		!forward || !right || !up )
 		return;
 
@@ -169,9 +362,8 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 	if( pathLength != pathLength || pathLength < 1.0f || pathLength > 32768.0f )
 		return;
 
-	// Use a visual travel time that remains visible for at least a couple of
-	// frames at close range, while retaining a plausible fast-tracer speed at
-	// longer distances. Hitscan damage and impact prediction remain unchanged.
+	// This remains a visual-only projectile. GoldSrc hit registration and
+	// the predicted impact point are still resolved immediately.
 	speed = CVAR_GET_FLOAT( "cl_trail3d_bullet_speed" );
 	if( speed != speed || speed < 1000.0f )
 		speed = 16000.0f;
@@ -180,15 +372,9 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 	if( elapsed < 0.035f ) elapsed = 0.035f;
 	if( elapsed > 0.45f ) elapsed = 0.45f;
 
-	width = CVAR_GET_FLOAT( "cl_trail3d_bullet_width" );
-	if( width != width || width < 0.2f ) width = 0.2f;
-	if( width > 4.0f ) width = 4.0f;
-
-	// Reuse a free slot; if rapid fire fills the queue, replace the oldest
-	// active visual projectile rather than exhausting the engine's trail pool.
 	for( int i = 0; i < TRAIL3D_MAX_BULLET_PROJECTILES; ++i )
 	{
-		if( !s_bulletProjectiles[i].trail )
+		if( !s_bulletProjectiles[i].active )
 		{
 			slot = i;
 			break;
@@ -204,29 +390,13 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 		return;
 
 	projectile = &s_bulletProjectiles[slot];
-	if( projectile->trail )
-		gEngfuncs.pEfxAPI->R_Trail3DDestroy( projectile->trail );
 	memset( projectile, 0, sizeof( *projectile ) );
 
-	memset( &params, 0, sizeof( params ) );
-	params.modelIndex = Trail3D_GetSpriteIndex();
-	if( params.modelIndex <= 0 )
-		return;
+	currentTime = gEngfuncs.GetClientTime ?
+		gEngfuncs.GetClientTime() : 0.0f;
 
-	params.flags = TRAIL3D_F_ADDITIVE | TRAIL3D_F_TILE | TRAIL3D_F_PIN_UV;
-	params.width = width;
-	params.lifetime = 0.14f;
-	params.min_section_length = 0.01f;
-	params.tiling_multiplier = 0.055f;
-	for( int i = 0; i < 4; ++i )
-		params.color[i] = color[i];
-
-	projectile->trail = gEngfuncs.pEfxAPI->R_Trail3DCreate( &params );
-	if( !projectile->trail )
-	{
-		memset( projectile, 0, sizeof( *projectile ) );
-		return;
-	}
+	projectile->active = 1;
+	projectile->slot = slot;
 
 	for( int axis = 0; axis < 3; ++axis )
 	{
@@ -234,13 +404,11 @@ static void Trail3D_CreateBulletProjectile( int shooterIndex, const float *gunPo
 		projectile->end[axis] = end[axis];
 		projectile->direction[axis] = delta[axis] / pathLength;
 	}
-	projectile->pathLength = pathLength;
-	projectile->startTime = gEngfuncs.GetClientTime ?
-		gEngfuncs.GetClientTime() : 0.0f;
-	projectile->duration = elapsed;
 
-	// Seed the trail at the barrel. HUD_Frame advances its head each frame.
-	gEngfuncs.pEfxAPI->R_Trail3DAddPoint( projectile->trail, muzzle, NULL );
+	projectile->pathLength = pathLength;
+	projectile->startTime = currentTime;
+	projectile->duration = elapsed;
+	projectile->nextParticleDistance = 0.0f;
 }
 
 void Trail3D_AddBulletSegment( int shooterIndex, const float *gunPosition,
@@ -258,7 +426,7 @@ void Trail3D_ClientUpdate( float fallbackTime )
 	float currentTime = gEngfuncs.GetClientTime ?
 		gEngfuncs.GetClientTime() : fallbackTime;
 
-	if( !Trail3D_ApiAvailable() )
+	if( !Trail3D_BulletFxAvailable() )
 		return;
 
 	for( int i = 0; i < TRAIL3D_MAX_BULLET_PROJECTILES; ++i )
@@ -266,12 +434,9 @@ void Trail3D_ClientUpdate( float fallbackTime )
 		trail3d_bullet_projectile_t *projectile = &s_bulletProjectiles[i];
 		float progress;
 		float travelled;
-		float tailLength;
-		float tailDistance;
 		float head[3];
-		float tail[3];
 
-		if( !projectile->trail )
+		if( !projectile->active )
 			continue;
 
 		progress = ( currentTime - projectile->startTime ) / projectile->duration;
@@ -279,33 +444,17 @@ void Trail3D_ClientUpdate( float fallbackTime )
 		if( progress > 1.0f ) progress = 1.0f;
 
 		travelled = projectile->pathLength * progress;
-		tailLength = CVAR_GET_FLOAT( "cl_trail3d_bullet_length" );
-		if( tailLength != tailLength || tailLength < 8.0f ) tailLength = 8.0f;
-		if( tailLength > 512.0f ) tailLength = 512.0f;
-		tailDistance = travelled - tailLength;
-		if( tailDistance < 0.0f ) tailDistance = 0.0f;
-
 		for( int axis = 0; axis < 3; ++axis )
-		{
 			head[axis] = projectile->start[axis] +
 				projectile->direction[axis] * travelled;
-			tail[axis] = projectile->start[axis] +
-				projectile->direction[axis] * tailDistance;
-		}
 
-		// Rebuild only the short segment behind the moving projectile head.
-		// This avoids leaving a full-length beam from muzzle to impact.
-		gEngfuncs.pEfxAPI->R_Trail3DClear( projectile->trail );
-		gEngfuncs.pEfxAPI->R_Trail3DAddPoint( projectile->trail, tail, NULL );
-		gEngfuncs.pEfxAPI->R_Trail3DAddPoint( projectile->trail, head, NULL );
+		// Emit discrete hot particles along the distance actually travelled,
+		// instead of rebuilding a continuous cyan ribbon behind the head.
+		Trail3D_EmitBlasterParticles( projectile, travelled, currentTime );
+		Trail3D_UpdateBlasterLight( projectile->slot, head, currentTime );
 
 		if( progress >= 1.0f )
-		{
-			// Leave the final short tail to expire naturally after reaching the
-			// exact predicted wall/entity impact point.
-			gEngfuncs.pEfxAPI->R_Trail3DSetEmitting( projectile->trail, 0 );
-			projectile->trail = NULL;
-		}
+			projectile->active = 0;
 	}
 }
 
@@ -517,7 +666,7 @@ static void Trail3D_TestBullet_f( void )
 	pmtrace_t trace;
 	float start[3], end[3];
 
-	if( !Trail3D_ApiAvailable() )
+	if( !Trail3D_BulletFxAvailable() )
 	{
 		gEngfuncs.Con_Printf( "[Trail3D] Trail3D engine extension is unavailable.\n" );
 		return;
@@ -563,8 +712,9 @@ void Trail3D_ClientInit( void )
 	CVAR_CREATE( "cl_trail3d_bullets", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_melee", "0", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_speed", "16000", 0 );
-	CVAR_CREATE( "cl_trail3d_bullet_length", "96", 0 );
-	CVAR_CREATE( "cl_trail3d_bullet_width", "1.1", 0 );
+	CVAR_CREATE( "cl_trail3d_bullet_spacing", "5", 0 );
+	CVAR_CREATE( "cl_trail3d_bullet_particle_life", "0.4", 0 );
+	CVAR_CREATE( "cl_trail3d_bullet_light_radius", "200", 0 );
 
 	gEngfuncs.pfnAddCommand( "cl_trail3d_test_npc", Trail3D_TestNpc_f );
 	gEngfuncs.pfnAddCommand( "cl_trail3d_test_npc_stop", Trail3D_TestNpcStop_f );
@@ -579,4 +729,5 @@ void Trail3D_ClientReset( void )
 	s_npcTestTrail = NULL;
 	memset( s_bulletProjectiles, 0, sizeof( s_bulletProjectiles ) );
 	s_trail3dSpriteIndex = 0;
+	s_blasterParticleColor = -1;
 }
