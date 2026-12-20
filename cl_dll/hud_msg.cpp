@@ -652,6 +652,9 @@ int CHud::MsgFunc_ResetHUD( const char *pszName, int iSize, void *pbuf )
 {
 	ASSERT( iSize == 0 );
 
+	// Drop old client fire state before the server's active-fire snapshot.
+	EnvFireSmoke_Clear();
+
 	// clear all hud data
 	HUDLIST *pList = m_pHudList;
 
