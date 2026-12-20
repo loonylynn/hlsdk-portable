@@ -517,7 +517,7 @@ void CWorld::Precache( void )
 	
 	PRECACHE_MODEL( "models/hgibs.mdl" );
 	PRECACHE_MODEL( "models/agibs.mdl" );
-	PRECACHE_MODEL( "sprites/xbeam1.spr" ); // shared Trail3D ribbon texture
+	PRECACHE_MODEL( "sprites/laserbeam.spr" ); // shared Trail3D ribbon texture
 
 	PRECACHE_SOUND( "weapons/ric1.wav" );
 	PRECACHE_SOUND( "weapons/ric2.wav" );
