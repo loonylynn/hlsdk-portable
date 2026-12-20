@@ -2,7 +2,7 @@
  * Client-side integration for the Xash3D FWGS Trail3D EFX extension.
  *
  * This file deliberately leaves GoldSrc's BEAM/TEMPENTITY effects alone.
- * Trail3D calls are guarded by the Xash FWGS mobile interface marker because
+ * Trail3D calls are guarded by Xash-specific interface markers because
  * GoldSrc-compatible engines may expose a shorter EFX function table.
  */
 
@@ -15,7 +15,6 @@
 #include "event_args.h"
 #include "pm_defs.h"
 #include "pmtrace.h"
-#include "mathlib.h"
 #include "com_model.h"
 #include "xash_render_api.h"
 
