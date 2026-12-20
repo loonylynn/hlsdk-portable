@@ -268,8 +268,9 @@ void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, fl
 		WRITE_BYTE( (int)( strength * 255.0f + 0.5f ) );
 		int clientFlags = ( m_iFireType == FIRE_PLASMA ) ? 0x01 : 0;
 		if( m_iFireType != FIRE_PLASMA && ( pev->spawnflags & SF_FIRE_SMOKELESS ) ) clientFlags |= 0x02;
-		if( pev->spawnflags & SF_FIRE_NO_GLOW ) clientFlags |= 0x04;
-		if( pev->spawnflags & SF_FIRE_VISIBLE_FROM_ABOVE ) clientFlags |= 0x08;
+		// Source applies these two flags to CFireSmoke, not to CPlasma.
+		if( m_iFireType != FIRE_PLASMA && ( pev->spawnflags & SF_FIRE_NO_GLOW ) ) clientFlags |= 0x04;
+		if( m_iFireType != FIRE_PLASMA && ( pev->spawnflags & SF_FIRE_VISIBLE_FROM_ABOVE ) ) clientFlags |= 0x08;
 		WRITE_BYTE( clientFlags );
 	MESSAGE_END();
 }
