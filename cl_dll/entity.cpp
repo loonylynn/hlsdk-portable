@@ -19,6 +19,7 @@
 #include "pm_defs.h"
 #include "pmtrace.h"	
 #include "pm_shared.h"
+#include "env_fire_smoke.h"
 
 void Game_AddObjects( void );
 
@@ -46,6 +47,8 @@ HUD_AddEntity
 */
 int DLLEXPORT HUD_AddEntity( int type, struct cl_entity_s *ent, const char *modelname )
 {
+	EnvFireSmoke_AdjustFlameEntity( type, ent, modelname );
+
 	switch( type )
 	{
 	case ET_NORMAL:
