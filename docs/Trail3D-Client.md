@@ -72,3 +72,15 @@ These force a one-shot test ribbon regardless of the two opt-in cvars.
 - Engine Trail3D storage is bounded (96 trails, 64 samples per trail). The
   test command destroys its previous attachment trail before creating
   another one.
+
+
+## Quake II-style moving bullet trail
+
+The optional hitscan visual (`cl_trail3d_bullets 1`) uses Xash's native particle and dynamic-light APIs rather than a continuous Trail3D ribbon. It emits small warm yellow-orange particles along the simulated visual projectile path, with approximately five-unit spacing on ordinary paths, subtle drift, and a randomized 0.3-0.5 second lifetime. A yellow dynamic light follows the moving head. The speed, particle spacing, lifetime midpoint, and light radius are controlled by:
+
+- `cl_trail3d_bullet_speed` (default `16000`)
+- `cl_trail3d_bullet_spacing` (default `5`)
+- `cl_trail3d_bullet_particle_life` (default `0.4`)
+- `cl_trail3d_bullet_light_radius` (default `200`)
+
+This reproduces the standard Quake II blaster trail's particle/light behaviour conceptually, using the Xash/GoldSrc particle palette rather than importing Quake II's palette index or GPL assets. GoldSrc hit registration and impact handling remain unchanged; only the client-side visual travels.
