@@ -978,6 +978,11 @@ static void EFS_DrawAboveFlames( float now, const float *right, const float *up 
 	{
 		if( !e->emitting || !( e->flags & EFS_VISIBLE_FROM_ABOVE ) )
 			continue;
+		const float dx = e->origin[0] - v_origin[0];
+		const float dy = e->origin[1] - v_origin[1];
+		const float dz = e->origin[2] - v_origin[2];
+		if( dx*dx + dy*dy + dz*dz > 512.0f * 512.0f )
+			continue;
 		const float viewAlpha = EFS_AboveViewAlpha(e->origin);
 		if( viewAlpha <= 0.001f )
 			continue;
