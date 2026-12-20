@@ -90,6 +90,17 @@ static BOOL EnvFire_BoxesIntersect(
 
 static void EnvFire_FireOutput( string_t targetSpec, CBaseEntity *pActivator, CBaseEntity *pCaller );
 static int gmsgEnvFire = 0;
+static int g_iEnvFireSmokeGeneration = 0;
+
+static int EnvFire_NextSmokeGeneration( void )
+{
+	if( g_iEnvFireSmokeGeneration >= 0x7ffffffe )
+		g_iEnvFireSmokeGeneration = 1;
+	else
+		++g_iEnvFireSmokeGeneration;
+	return g_iEnvFireSmokeGeneration;
+}
+
 void EnvFire_Init( void )
 {
 	if( gmsgEnvFire <= 0 )
@@ -165,6 +176,7 @@ private:
 	int m_iStartDisabled;
 	int m_iExtinguishing;
 	int m_iSmokeActive;
+	int m_iSmokeGeneration;
 
 	string_t m_iszOnIgnited;
 	string_t m_iszOnExtinguished;
@@ -196,6 +208,7 @@ TYPEDESCRIPTION CEnvFire::m_SaveData[] =
 	DEFINE_FIELD( CEnvFire, m_iStartDisabled, FIELD_INTEGER ),
 	DEFINE_FIELD( CEnvFire, m_iExtinguishing, FIELD_INTEGER ),
 	DEFINE_FIELD( CEnvFire, m_iSmokeActive, FIELD_INTEGER ),
+	DEFINE_FIELD( CEnvFire, m_iSmokeGeneration, FIELD_INTEGER ),
 	DEFINE_FIELD( CEnvFire, m_iszOnIgnited, FIELD_STRING ),
 	DEFINE_FIELD( CEnvFire, m_iszOnExtinguished, FIELD_STRING ),
 	DEFINE_FIELD( CEnvFire, m_pFlameSprite, FIELD_CLASSPTR ),
@@ -228,6 +241,7 @@ CEnvFire::CEnvFire()
 	m_iStartDisabled = FALSE;
 	m_iExtinguishing = FALSE;
 	m_iSmokeActive = FALSE;
+	m_iSmokeGeneration = 0;
 
 	m_iszOnIgnited = 0;
 	m_iszOnExtinguished = 0;
@@ -237,7 +251,7 @@ CEnvFire::CEnvFire()
 
 void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, float emissionScale )
 {
-	if( gmsgEnvFire <= 0 || !m_iSmokeActive || !pev )
+	if( gmsgEnvFire <= 0 || !m_iSmokeActive || !pev || m_iSmokeGeneration <= 0 )
 		return;
 	float strength = EnvFire_Clamp( m_flHeatLevel / m_flMaxHeat, 0.0f, 1.0f );
 	strength *= EnvFire_Clamp( emissionScale, 0.0f, 1.0f );
@@ -245,6 +259,7 @@ void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, fl
 	MESSAGE_BEGIN( destination, gmsgEnvFire, NULL, pClient );
 		WRITE_BYTE( action );
 		WRITE_SHORT( (short)ENTINDEX( edict() ) );
+		WRITE_LONG( m_iSmokeGeneration );
 		WRITE_COORD( pev->origin.x );
 		WRITE_COORD( pev->origin.y );
 		WRITE_COORD( pev->origin.z );
@@ -257,6 +272,10 @@ void CEnvFire::SendSmokeState( int action, int destination, edict_t *pClient, fl
 void CEnvFire::SendSmokeStateToClient( edict_t *pClient )
 {
 	if( !m_iSmokeActive || !m_pFlameSprite || !pClient ) return;
+	if( m_iSmokeGeneration <= 0 )
+		m_iSmokeGeneration = EnvFire_NextSmokeGeneration();
+	else if( m_iSmokeGeneration > g_iEnvFireSmokeGeneration )
+		g_iEnvFireSmokeGeneration = m_iSmokeGeneration;
 	float fade = 1.0f;
 	if( m_iExtinguishing )
 	{
@@ -276,6 +295,7 @@ void CEnvFire::StartSmoke( void )
 	const BOOL enabled = ( m_iFireType == FIRE_PLASMA ) ||
 		!( pev->spawnflags & SF_FIRE_SMOKELESS );
 	if( !enabled ) return;
+	m_iSmokeGeneration = EnvFire_NextSmokeGeneration();
 	m_iSmokeActive = TRUE;
 	m_flNextSmokeUpdate = gpGlobals->time + 0.5f;
 	SendSmokeState( 2, MSG_ALL, NULL, 1.0f );
@@ -297,6 +317,7 @@ void CEnvFire::StopSmoke( void )
 		MESSAGE_BEGIN( MSG_ALL, gmsgEnvFire, NULL );
 			WRITE_BYTE( 1 );
 			WRITE_SHORT( (short)ENTINDEX( edict() ) );
+			WRITE_LONG( m_iSmokeGeneration );
 		MESSAGE_END();
 	}
 	m_iSmokeActive = FALSE;
@@ -422,6 +443,12 @@ void CEnvFire::Spawn( void )
 void CEnvFire::Activate( void )
 {
 	CPointEntity::Activate();
+
+	// Preserve the generation sequence when restoring a save with active fires.
+	if( m_iSmokeGeneration > g_iEnvFireSmokeGeneration )
+		g_iEnvFireSmokeGeneration = m_iSmokeGeneration;
+	if( m_iSmokeActive && m_iSmokeGeneration <= 0 )
+		m_iSmokeGeneration = EnvFire_NextSmokeGeneration();
 
 	if( !m_iStartDisabled && ( pev->spawnflags & SF_FIRE_START_ON ) )
 	{
