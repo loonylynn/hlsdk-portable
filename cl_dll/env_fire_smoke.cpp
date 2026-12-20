@@ -23,6 +23,7 @@
 #include "triangleapi.h"
 #include "env_fire_smoke.h"
 #include "const.h"
+#include "r_efx.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -48,7 +49,10 @@ extern vec3_t v_origin;
 #define EFS_DENSITY_DIFFUSION 0.00035f
 #define EFS_DISSIPATION 0.16f
 #define EFS_TAIL_SECONDS 14.0f
-#define EFS_PLASMA 0x01
+#define EFS_PLASMA             0x01
+#define EFS_SMOKELESS          0x02
+#define EFS_NO_GLOW            0x04
+#define EFS_VISIBLE_FROM_ABOVE 0x08
 
 struct efs_emitter_t
 {
@@ -61,6 +65,7 @@ struct efs_emitter_t
 	int nx, ny, nz, cells;
 	float origin[3];
 	float fireSize;
+	float fireStrength;
 	float emission, targetEmission;
 	float cellSize[3];
 	float lastStopTime;
@@ -91,6 +96,8 @@ static int g_iSimulationStart = 0;
 static int g_iRenderStart = 0;
 static int g_hSmokeSprite = 0;
 static int g_iSmokeFrames = 1;
+static int g_hFireSprite = 0;
+static int g_iFireFrames = 1;
 static float g_flLastUpdate = -1.0f;
 static int g_bMissingSpriteWarned = 0;
 
@@ -663,6 +670,7 @@ static void EFS_ResetEmitter( efs_emitter_t *e )
 	memset(e->storage,0,EFS_StateBytes(e->nx,e->ny,e->nz));
 	e->emission = 0.0f;
 	e->targetEmission = 0.0f;
+	e->fireStrength = 0.0f;
 	e->simulationTime = 0.0f;
 	e->timeAccumulator = 0.0f;
 	e->lastStopTime = 0.0f;
@@ -716,7 +724,8 @@ int EnvFireSmoke_MsgFunc( const char *pszName, int iSize, void *pbuf )
 	e->origin[0] = x; e->origin[1] = y; e->origin[2] = z;
 	e->fireSize = EFS_Clamp(size,8.0f,4096.0f);
 	e->flags = flags;
-	e->targetEmission = EFS_Clamp(emission,0.0f,1.0f);
+	e->fireStrength = EFS_Clamp(emission,0.0f,1.0f);
+	e->targetEmission = ( flags & EFS_SMOKELESS ) ? 0.0f : e->fireStrength;
 	e->emitting = 1;
 	e->lastStopTime = 0.0f;
 	EFS_SetGridScale(e);
@@ -747,6 +756,9 @@ void EnvFireSmoke_VidInit( void )
 {
 	// HUD_VidInit also runs after a video-mode change. Reload the sprite
 	// through the engine instead of retaining a possibly stale video handle.
+	g_hFireSprite = SPR_Load("sprites/fire.spr");
+	g_iFireFrames = g_hFireSprite ? SPR_Frames(g_hFireSprite) : 1;
+	if( g_iFireFrames < 1 ) g_iFireFrames = 1;
 	g_hSmokeSprite = SPR_Load("sprites/steam1.spr");
 	if( !g_hSmokeSprite ) g_hSmokeSprite = SPR_Load("sprites/steam.spr");
 	g_iSmokeFrames = 1;
@@ -763,9 +775,41 @@ void EnvFireSmoke_VidInit( void )
 	}
 }
 
+static void EFS_UpdateLights( float now )
+{
+	if( !gEngfuncs.pEfxAPI || !gEngfuncs.pEfxAPI->CL_AllocDlight )
+		return;
+
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+	{
+		if( !e->emitting || ( e->flags & EFS_NO_GLOW ) || e->fireStrength <= 0.0f )
+			continue;
+
+		dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight( e->entityIndex );
+		if( !light )
+			continue;
+
+		const float flicker = 0.88f + 0.12f * sinf( now * 17.0f + (float)e->entityIndex * 2.13f );
+		const float sizeScale = EFS_Clamp( e->fireSize / 64.0f, 0.5f, 2.5f );
+		const float strength = EFS_Clamp( e->fireStrength, 0.12f, 1.0f );
+		light->origin[0] = e->origin[0];
+		light->origin[1] = e->origin[1];
+		light->origin[2] = e->origin[2] + EFS_Clamp( e->fireSize * 0.22f, 12.0f, 56.0f );
+		light->radius = ( 105.0f + 55.0f * sizeScale ) * strength * flicker;
+		light->color.r = 255;
+		light->color.g = 142;
+		light->color.b = 62;
+		light->die = now + 0.12f;
+		light->decay = 0.0f;
+		light->minlight = 12.0f;
+		light->dark = 0;
+	}
+}
+
 void EnvFireSmoke_Update( void )
 {
 	const float now = gEngfuncs.GetClientTime();
+	EFS_UpdateLights( now );
 	if( g_flLastUpdate < 0.0f || now < g_flLastUpdate )
 	{
 		g_flLastUpdate = now;
@@ -832,9 +876,54 @@ void EnvFireSmoke_Update( void )
 	}
 }
 
+static void EFS_DrawAboveFlames( float now, const float *forward, const float *angles )
+{
+	if( !g_hFireSprite || !gEngfuncs.pTriAPI ||
+		!gEngfuncs.pTriAPI->SpriteTexture || !gEngfuncs.pTriAPI->Begin ||
+		!gEngfuncs.pTriAPI->End || !gEngfuncs.pTriAPI->Color4f ||
+		!gEngfuncs.pTriAPI->TexCoord2f || !gEngfuncs.pTriAPI->Vertex3f )
+		return;
+
+	const float viewDown = EFS_Clamp( ( -forward[2] - 0.12f ) / 0.78f, 0.0f, 1.0f );
+	if( viewDown <= 0.01f )
+		return;
+	struct model_s *model = (struct model_s *)gEngfuncs.GetSpritePointer(g_hFireSprite);
+	if( !model )
+		return;
+	const int frame = (int)(now*10.0f) % g_iFireFrames;
+	if( !gEngfuncs.pTriAPI->SpriteTexture(model,frame) )
+		return;
+
+	const float yaw = angles[1] * ( 3.14159265358979323846f / 180.0f );
+	const float rightX = -sinf(yaw), rightY = cosf(yaw);
+	const float forwardX = cosf(yaw), forwardY = sinf(yaw);
+	gEngfuncs.pTriAPI->RenderMode(kRenderTransAdd);
+	gEngfuncs.pTriAPI->CullFace(TRI_NONE);
+	gEngfuncs.pTriAPI->Begin(TRI_QUADS);
+	for( efs_emitter_t *e = g_Emitters; e; e = e->next )
+	{
+		if( !e->emitting || !( e->flags & EFS_VISIBLE_FROM_ABOVE ) )
+			continue;
+		const float half = EFS_Clamp(e->fireSize*0.32f,12.0f,72.0f);
+		const float x = e->origin[0], y = e->origin[1], z = e->origin[2] + 2.0f;
+		const float rx = rightX*half, ry = rightY*half;
+		const float fx = forwardX*half, fy = forwardY*half;
+		const float alpha = 0.24f * viewDown * EFS_Clamp(e->fireStrength,0.15f,1.0f);
+		gEngfuncs.pTriAPI->Color4f(1.0f,0.56f,0.22f,alpha);
+		gEngfuncs.pTriAPI->Brightness(1.0f);
+		gEngfuncs.pTriAPI->TexCoord2f(0.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx-fx,y-ry-fy,z);
+		gEngfuncs.pTriAPI->TexCoord2f(0.0f,0.0f); gEngfuncs.pTriAPI->Vertex3f(x-rx+fx,y-ry+fy,z);
+		gEngfuncs.pTriAPI->TexCoord2f(1.0f,0.0f); gEngfuncs.pTriAPI->Vertex3f(x+rx+fx,y+ry+fy,z);
+		gEngfuncs.pTriAPI->TexCoord2f(1.0f,1.0f); gEngfuncs.pTriAPI->Vertex3f(x+rx-fx,y+ry-fy,z);
+	}
+	gEngfuncs.pTriAPI->End();
+	gEngfuncs.pTriAPI->RenderMode(kRenderNormal);
+	gEngfuncs.pTriAPI->CullFace(TRI_FRONT);
+}
+
 void EnvFireSmoke_Draw( void )
 {
-	if( !g_hSmokeSprite || !gEngfuncs.pTriAPI ||
+	if( !gEngfuncs.pTriAPI ||
 		!gEngfuncs.pTriAPI->SpriteTexture || !gEngfuncs.pTriAPI->Begin ||
 		!gEngfuncs.pTriAPI->End || !gEngfuncs.pTriAPI->Color4f ||
 		!gEngfuncs.pTriAPI->TexCoord2f || !gEngfuncs.pTriAPI->Vertex3f )
@@ -844,6 +933,8 @@ void EnvFireSmoke_Draw( void )
 	gEngfuncs.GetViewAngles(angles);
 	gEngfuncs.pfnAngleVectors(angles,forward,right,up);
 	const float now = gEngfuncs.GetClientTime();
+	EFS_DrawAboveFlames( now, forward, angles );
+	if( !g_hSmokeSprite ) return;
 	const float camX = v_origin[0], camY = v_origin[1], camZ = v_origin[2];
 	efs_puff_t puffs[EFS_MAX_RENDER_PUFFS];
 	int count = 0;
