@@ -170,7 +170,6 @@ static void Trail3D_BulletParticleThink( particle_t *particle, float frametime )
 {
 	float totalLife;
 	float remaining;
-	float previousAlpha;
 	float currentAlpha;
 	float currentTime;
 
@@ -180,6 +179,8 @@ static void Trail3D_BulletParticleThink( particle_t *particle, float frametime )
 	if( frametime < 0.0f )
 		frametime = 0.0f;
 
+	// pt_custom particles do not receive the engine's normal velocity
+	// integration, so apply the tiny Quake II-style drift here.
 	for( int axis = 0; axis < 3; ++axis )
 		particle->org[axis] += particle->vel[axis] * frametime;
 
@@ -187,18 +188,11 @@ static void Trail3D_BulletParticleThink( particle_t *particle, float frametime )
 	if( totalLife < 0.1f )
 		totalLife = 0.4f;
 
-	remaining = particle->ramp;
-	previousAlpha = remaining / totalLife;
-	if( previousAlpha < 0.0f ) previousAlpha = 0.0f;
-	if( previousAlpha > 1.0f ) previousAlpha = 1.0f;
-
-	// Recover the current client time from the die-time value set during
-	// the previous callback. This avoids depending on a second clock source.
-	currentTime = particle->die -
-		previousAlpha * TRAIL3D_BLASTER_FADE_WINDOW + frametime;
-
-	remaining -= frametime;
+	remaining = particle->ramp - frametime;
 	particle->ramp = remaining;
+
+	currentTime = gEngfuncs.GetClientTime ?
+		gEngfuncs.GetClientTime() : particle->die;
 
 	if( remaining <= 0.0f )
 	{
@@ -210,6 +204,8 @@ static void Trail3D_BulletParticleThink( particle_t *particle, float frametime )
 	if( currentAlpha < 0.0f ) currentAlpha = 0.0f;
 	if( currentAlpha > 1.0f ) currentAlpha = 1.0f;
 
+	// Xash's particle renderer derives alpha from a short die-time window.
+	// Map the full 0.3-0.5 second particle lifetime onto that fade window.
 	particle->die = currentTime +
 		currentAlpha * TRAIL3D_BLASTER_FADE_WINDOW;
 }
