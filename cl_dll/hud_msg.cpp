@@ -21,6 +21,7 @@
 #include "game_instructor.h"
 #include "parsemsg.h"
 #include "r_efx.h"
+#include "env_fire_smoke.h"
 
 #include <stdio.h>
 
