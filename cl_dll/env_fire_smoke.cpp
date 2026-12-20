@@ -53,6 +53,7 @@ extern vec3_t v_origin;
 #define EFS_SMOKELESS          0x02
 #define EFS_NO_GLOW            0x04
 #define EFS_VISIBLE_FROM_ABOVE 0x08
+#define EFS_DLIGHT_KEY_BASE     0x40000000
 
 struct efs_emitter_t
 {
@@ -785,7 +786,7 @@ static void EFS_UpdateLights( float now )
 		if( !e->emitting || ( e->flags & EFS_NO_GLOW ) || e->fireStrength <= 0.0f )
 			continue;
 
-		dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight( e->entityIndex );
+		dlight_t *light = gEngfuncs.pEfxAPI->CL_AllocDlight( EFS_DLIGHT_KEY_BASE | e->entityIndex );
 		if( !light )
 			continue;
 
@@ -904,10 +905,11 @@ static void EFS_DrawAboveFlames( float now, const float *forward, const float *a
 	{
 		if( !e->emitting || !( e->flags & EFS_VISIBLE_FROM_ABOVE ) )
 			continue;
-		const float half = EFS_Clamp(e->fireSize*0.32f,12.0f,72.0f);
+		const float halfWidth = EFS_Clamp(e->fireSize*0.20f,10.0f,48.0f);
+		const float halfLength = EFS_Clamp(e->fireSize*0.38f,18.0f,84.0f);
 		const float x = e->origin[0], y = e->origin[1], z = e->origin[2] + 2.0f;
-		const float rx = rightX*half, ry = rightY*half;
-		const float fx = forwardX*half, fy = forwardY*half;
+		const float rx = rightX*halfWidth, ry = rightY*halfWidth;
+		const float fx = forwardX*halfLength, fy = forwardY*halfLength;
 		const float alpha = 0.24f * viewDown * EFS_Clamp(e->fireStrength,0.15f,1.0f);
 		gEngfuncs.pTriAPI->Color4f(1.0f,0.56f,0.22f,alpha);
 		gEngfuncs.pTriAPI->Brightness(1.0f);
