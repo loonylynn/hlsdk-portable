@@ -18,8 +18,10 @@ cl_trail3d_melee 1
   single-projectile hitscan traces (9mm, MP5, .357, and monster bullet types).
   Shotgun pellets are intentionally excluded. Damage and hit registration
   remain instantaneous.
-- `cl_trail3d_bullet_speed` (default `16000`): visual projectile travel speed
-  in GoldSrc units per second.
+- `cl_trail3d_bullet_speed` (default `1000`): visual projectile travel speed
+  in GoldSrc units per second. This matches the standard Quake II player and
+  common monster blaster speed; the visual bolt expires after at most two
+  seconds, matching Quake II's projectile lifetime.
 - `cl_trail3d_bullet_spacing` (default `5`): approximate particle spacing in
   world units. Long paths adapt this spacing to cap each shot at 128 particles.
 - `cl_trail3d_bullet_particle_life` (default `0.4`): midpoint, in seconds, of
@@ -86,7 +88,7 @@ opt-in cvars.
 
 The optional hitscan visual (`cl_trail3d_bullets 1`) uses Xash's native particle and dynamic-light APIs rather than a continuous Trail3D ribbon. It emits small warm yellow-orange particles along the simulated visual projectile path, with approximately five-unit spacing on ordinary paths, subtle drift, and a randomized 0.3-0.5 second lifetime. A yellow dynamic light follows the moving head. The speed, particle spacing, lifetime midpoint, and light radius are controlled by:
 
-- `cl_trail3d_bullet_speed` (default `16000`)
+- `cl_trail3d_bullet_speed` (default `1000`)
 - `cl_trail3d_bullet_spacing` (default `5`)
 - `cl_trail3d_bullet_particle_life` (default `0.4`)
 - `cl_trail3d_bullet_light_radius` (default `200`)
