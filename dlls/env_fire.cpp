@@ -38,6 +38,7 @@
 #define FIRE_DAMAGE_INTERVAL         1.0f
 #define FIRE_DEFAULT_ATTACK_TIME     4.0f
 #define FIRE_DEFAULT_FUEL            30.0f
+#define FIRE_NORMAL_ATTACK_TIME       20.0f
 #define FIRE_SPRITE_REFERENCE_HEIGHT 128.0f
 
 // Source SDK fire tuning defaults. Kept local to this entity instead of
@@ -620,6 +621,14 @@ void CEnvFire::Extinguish( float heat )
 	if( m_flHeatAbsorb > FIRE_MAX_ABSORPTION )
 		m_flHeatAbsorb = FIRE_MAX_ABSORPTION;
 
+	// Source gradually moves heavily scripted fires toward its normal attack
+	// time as they are repeatedly hit by an extinguisher.
+	const float averageAttackTime = m_flMaxHeat *
+		( FIRE_NORMAL_ATTACK_TIME / FIRE_MAX_HEAT_LEVEL );
+	const float approachStep = 2.0f * gpGlobals->frametime;
+	m_flAttackTime += EnvFire_Clamp(
+		averageAttackTime - m_flAttackTime, -approachStep, approachStep );
+
 	if( m_flHeatLevel <= 0.0f )
 	{
 		GoOut();
@@ -724,7 +733,13 @@ void CEnvFire::FireThink( void )
 		}
 	}
 
-	const float strength = EnvFire_Clamp( m_flHeatLevel / m_flMaxHeat, 0.0f, 1.0f );
+	// Source computes the outgoing heat fraction against the fixed 64-unit
+	// heat scale, then grows this fire before calculating outgoing heat.
+	const float strength = EnvFire_Clamp(
+		m_flHeatLevel / FIRE_MAX_HEAT_LEVEL, 0.0f, 1.0f );
+	const float addedHeat = ( m_flAttackTime > 0.0f ) ?
+		( m_flMaxHeat / m_flAttackTime ) : m_flMaxHeat;
+	AddHeat( addedHeat * simTime * FIRE_GROWTH_RATE, TRUE );
 	const float outputHeat = strength * m_flHeatLevel;
 
 	Vector fireMins, fireMaxs;
@@ -802,12 +817,7 @@ void CEnvFire::FireThink( void )
 		for( int i = 0; i < fireCount; ++i )
 			nearbyFires[i]->AddHeat( heatPerFire, FALSE );
 	}
-
-	// Grow this fire after calculating its outgoing heat, matching CFire::Update.
-	const float addedHeat = ( m_flAttackTime > 0.0f ) ?
-		( m_flMaxHeat / m_flAttackTime ) : m_flMaxHeat;
-	AddHeat( addedHeat * simTime * FIRE_GROWTH_RATE, TRUE );
-
+	
 	UpdateEffectScale( simTime );
 	UpdateSmokeState( 1.0f );
 }
