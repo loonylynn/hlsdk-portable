@@ -197,6 +197,8 @@ static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
 	cl_entity_t *player;
 	float angles[3], forward[3], right[3], up[3];
 	float viewHeight[3] = { 0.0f, 0.0f, 28.0f };
+	const float *playerOrigin;
+	const float *traceEnd;
 
 	if( !trace || !start || !end || !gEngfuncs.pEventAPI ||
 		!gEngfuncs.GetLocalPlayer || !gEngfuncs.GetViewAngles )
@@ -206,6 +208,7 @@ static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
 	if( !player )
 		return false;
 
+	playerOrigin = player->origin;
 	gEngfuncs.GetViewAngles( angles );
 	gEngfuncs.pfnAngleVectors( angles, forward, right, up );
 	(void)right;
@@ -215,7 +218,7 @@ static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
 		gEngfuncs.pEventAPI->EV_LocalPlayerViewheight( viewHeight );
 
 	for( int i = 0; i < 3; ++i )
-		start[i] = player->origin[i] + viewHeight[i];
+		start[i] = playerOrigin[i] + viewHeight[i];
 	for( int i = 0; i < 3; ++i )
 		end[i] = start[i] + forward[i] * 2048.0f;
 
@@ -227,8 +230,11 @@ static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
 	gEngfuncs.pEventAPI->EV_PopPMStates();
 
 	if( trace->fraction < 1.0f )
+	{
+		traceEnd = trace->endpos;
 		for( int i = 0; i < 3; ++i )
-			end[i] = trace->endpos[i];
+			end[i] = traceEnd[i];
+	}
 
 	return true;
 }
