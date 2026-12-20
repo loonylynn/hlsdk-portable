@@ -92,3 +92,18 @@ The optional hitscan visual (`cl_trail3d_bullets 1`) uses a continuous, short-li
 - `cl_trail3d_bullet_light_radius` (default `48`)
 
 This is a presentation-only interpretation of the textured, view-facing bullet beam used by Project Midas, implemented with Xash's existing Trail3D gradient and width-curve APIs. The gradient runs from a pale white head through gold to a dim orange tail. GoldSrc hit registration and impact handling remain unchanged; only the client-side visual travels.
+
+
+## Animated melee blade sweeps
+
+When `cl_trail3d_melee 1` is enabled, the local crowbar attack event arms pose capture. The client renderer records a blade base and tip after the viewmodel's Studio bones have been evaluated; the engine connects those paired poses into a textured strip. This replaces the former view-angle approximation. Hit detection and damage remain server-authoritative.
+
+The trail retains the existing `sprites/xbeam1.spr` material path. Its geometry is procedural; the sprite is still used as the strip texture. OpenGL and software renderers support the paired-pose path. Mild turns use Catmull-Rom interpolation, while turns above the corner threshold retain their sampled pose corners. Per-sample alpha decays by age and the trail continues to expire after pose capture stops.
+
+The viewmodel can supply two Studio attachments for the blade base and tip. The defaults use attachment indices 1 and 2 (one-based). When the selected pair is unavailable, configurable bone-local points are used instead:
+
+- `cl_trail3d_melee_base_attachment`, `cl_trail3d_melee_tip_attachment`
+- `cl_trail3d_melee_bone` (zero-based)
+- `cl_trail3d_melee_base_x/y/z`, `cl_trail3d_melee_tip_x/y/z`
+
+The fallback defaults are bone 0, base (0, 0, 0), tip (32, 0, 0). The renderer prints a diagnostic when it uses that fallback. These values are generic starting points rather than verified coordinates for every custom viewmodel. Trail shape/lifetime are controlled by `cl_trail3d_melee_min_section` and `cl_trail3d_melee_lifetime`. The first phase captures only the local first-person viewmodel; third-person players and NPC melee are intentionally not sampled by this hook yet.

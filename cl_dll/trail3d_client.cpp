@@ -26,6 +26,13 @@ extern xash_render_api_v37_t *gXashRenderAPI;
 
 static int s_trail3dSpriteIndex;
 static TRAIL3D *s_npcTestTrail;
+static TRAIL3D *s_meleeTrail;
+static bool s_meleeCaptureActive;
+static int s_meleeSequence = -1;
+static int s_meleeModelIndex;
+static int s_meleeLastFrame = -1;
+static float s_meleeStartTime;
+static float s_meleeStopTime;
 
 #define TRAIL3D_MAX_BULLET_PROJECTILES 32
 
@@ -54,6 +61,23 @@ static bool Trail3D_ApiAvailable( void )
 		gEngfuncs.pEfxAPI->R_Trail3DClear &&
 		gEngfuncs.pEfxAPI->R_Trail3DSetEmitting &&
 		gEngfuncs.pEfxAPI->R_Trail3DDestroy;
+}
+
+static bool Trail3D_MeleeApiAvailable( void )
+{
+	return Trail3D_ApiAvailable() && gEngfuncs.pEfxAPI->R_Trail3DAddSegment;
+}
+
+static void Trail3D_StopMeleeCapture( void )
+{
+	if( s_meleeTrail && Trail3D_MeleeApiAvailable() )
+		gEngfuncs.pEfxAPI->R_Trail3DSetEmitting( s_meleeTrail, 0 );
+
+	s_meleeTrail = NULL;
+	s_meleeCaptureActive = false;
+	s_meleeSequence = -1;
+	s_meleeModelIndex = 0;
+	s_meleeLastFrame = -1;
 }
 
 static int Trail3D_GetSpriteIndex( void )
@@ -343,6 +367,10 @@ void Trail3D_ClientUpdate( float fallbackTime )
 	if( !Trail3D_ApiAvailable() )
 		return;
 
+	if( s_meleeCaptureActive &&
+		( CVAR_GET_FLOAT( "cl_trail3d_melee" ) < 0.5f || currentTime > s_meleeStopTime ))
+		Trail3D_StopMeleeCapture();
+
 	for( int i = 0; i < TRAIL3D_MAX_BULLET_PROJECTILES; ++i )
 	{
 		trail3d_bullet_projectile_t *projectile = &s_bulletProjectiles[i];
@@ -377,71 +405,150 @@ void Trail3D_ClientUpdate( float fallbackTime )
 	}
 }
 
-static void Trail3D_CreateCrowbarArc( const float *origin, const float *angles )
+static TRAIL3D *Trail3D_CreateMeleeSweep( void )
 {
-	static const float color[4] = { 0.78f, 0.90f, 1.0f, 0.88f };
-	float forward[3], right[3], up[3];
-	float viewHeight[3] = { 0.0f, 0.0f, 28.0f };
-	float base[3];
+	static const float baseColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	trail3d_params_t params;
 	TRAIL3D *trail;
+	float lifetime = CVAR_GET_FLOAT( "cl_trail3d_melee_lifetime" );
+	float minimumSection = CVAR_GET_FLOAT( "cl_trail3d_melee_min_section" );
 
-	if( !Trail3D_ApiAvailable() || !origin || !angles )
-		return;
+	if( !Trail3D_MeleeApiAvailable() )
+		return NULL;
 
-	if( gEngfuncs.pEventAPI->EV_LocalPlayerViewheight )
-		gEngfuncs.pEventAPI->EV_LocalPlayerViewheight( viewHeight );
+	if( lifetime < 0.08f ) lifetime = 0.08f;
+	if( lifetime > 0.65f ) lifetime = 0.65f;
+	if( minimumSection < 0.05f ) minimumSection = 0.05f;
+	if( minimumSection > 4.0f ) minimumSection = 4.0f;
 
-	gEngfuncs.pfnAngleVectors( angles, forward, right, up );
-	for( int i = 0; i < 3; ++i )
-		base[i] = origin[i] + viewHeight[i];
-
-	trail = Trail3D_CreateExplicit(
-		TRAIL3D_F_ADDITIVE | TRAIL3D_F_TILE | TRAIL3D_F_PIN_UV,
-		1.7f, 0.19f, 0.5f, 0.045f, color );
-	if( !trail )
-		return;
-
-	// A short swept arc approximates the crowbar's striking end. It is a
-	// transient client effect; hit detection and damage remain server-owned.
-	for( int sample = 0; sample <= 16; ++sample )
+	memset( &params, 0, sizeof( params ) );
+	params.modelIndex = Trail3D_GetSpriteIndex();
+	if( params.modelIndex <= 0 )
 	{
-		float t = (float)sample / 16.0f;
-		float angle = ( t - 0.5f ) * 1.85f;
-		float side = sinf( angle ) * 43.0f;
-		float depth = 24.0f + cosf( angle ) * 13.0f;
-		float height = 8.0f * sinf( angle * 0.75f );
-		float point[3];
-
-		for( int axis = 0; axis < 3; ++axis )
-			point[axis] = base[axis] + forward[axis] * depth +
-				right[axis] * side + up[axis] * height;
-
-		gEngfuncs.pEfxAPI->R_Trail3DAddPoint( trail, point, up );
+		gEngfuncs.Con_Printf( "[Trail3D] Melee sweep requires precached sprites/xbeam1.spr.\n" );
+		return NULL;
 	}
 
-	gEngfuncs.pEfxAPI->R_Trail3DSetEmitting( trail, 0 );
+	params.flags = TRAIL3D_F_ADDITIVE | TRAIL3D_F_TILE |
+		TRAIL3D_F_PIN_UV | TRAIL3D_F_BLADE_SWEEP;
+	params.width = 1.0f;
+	params.lifetime = lifetime;
+	params.min_section_length = minimumSection;
+	params.tiling_multiplier = 0.055f;
+	for( int i = 0; i < 4; ++i )
+		params.color[i] = baseColor[i];
+
+	trail = gEngfuncs.pEfxAPI->R_Trail3DCreate( &params );
+	if( !trail )
+	{
+		gEngfuncs.Con_Printf( "[Trail3D] Could not allocate a melee sweep trail.\n" );
+		return NULL;
+	}
+
+	if( gEngfuncs.pEfxAPI->R_Trail3DSetColorGradient )
+	{
+		trail3d_color_key_t keys[3];
+		memset( keys, 0, sizeof( keys ) );
+		keys[0].t = 0.0f;
+		keys[0].color[0] = 0.94f; keys[0].color[1] = 0.99f;
+		keys[0].color[2] = 1.0f;  keys[0].color[3] = 0.94f;
+		keys[1].t = 0.5f;
+		keys[1].color[0] = 0.65f; keys[1].color[1] = 0.84f;
+		keys[1].color[2] = 1.0f;  keys[1].color[3] = 0.72f;
+		keys[2].t = 1.0f;
+		keys[2].color[0] = 0.34f; keys[2].color[1] = 0.56f;
+		keys[2].color[2] = 1.0f;  keys[2].color[3] = 0.0f;
+		gEngfuncs.pEfxAPI->R_Trail3DSetColorGradient( trail, keys, 3 );
+	}
+
+	return trail;
+}
+
+bool Trail3D_CrowbarCapturePending( void )
+{
+	return s_meleeCaptureActive && CVAR_GET_FLOAT( "cl_trail3d_melee" ) >= 0.5f;
+}
+
+void Trail3D_CaptureCrowbarPose( const float *base, const float *tip,
+	int sequence, float sequenceDuration, int renderFrame, int modelIndex )
+{
+	float currentTime;
+
+	if( !base || !tip || !Trail3D_CrowbarCapturePending() ||
+		!Trail3D_MeleeApiAvailable() )
+		return;
+
+	currentTime = gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : s_meleeStartTime;
+	if( currentTime > s_meleeStopTime )
+	{
+		Trail3D_StopMeleeCapture();
+		return;
+	}
+
+	if( s_meleeSequence < 0 )
+	{
+		if( sequenceDuration < 0.08f || sequenceDuration > 1.5f )
+			sequenceDuration = 0.45f;
+		s_meleeSequence = sequence;
+		s_meleeModelIndex = modelIndex;
+		s_meleeStopTime = s_meleeStartTime + sequenceDuration + 0.06f;
+		if( s_meleeStopTime < currentTime + 0.06f )
+			s_meleeStopTime = currentTime + 0.06f;
+	}
+	else if( sequence != s_meleeSequence || modelIndex != s_meleeModelIndex )
+	{
+		Trail3D_StopMeleeCapture();
+		return;
+	}
+
+	if( currentTime > s_meleeStopTime )
+	{
+		Trail3D_StopMeleeCapture();
+		return;
+	}
+
+	// The viewmodel may be submitted for more than one render pass per frame.
+	if( renderFrame == s_meleeLastFrame )
+		return;
+	s_meleeLastFrame = renderFrame;
+
+	if( !s_meleeTrail )
+	{
+		s_meleeTrail = Trail3D_CreateMeleeSweep();
+		if( !s_meleeTrail )
+		{
+			Trail3D_StopMeleeCapture();
+			return;
+		}
+	}
+
+	gEngfuncs.pEfxAPI->R_Trail3DAddSegment( s_meleeTrail, base, tip );
 }
 
 void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 {
-	cl_entity_t *player;
-	float currentAngles[3];
+	float currentTime;
+
+	(void)origin;
+	(void)angles;
 
 	if( CVAR_GET_FLOAT( "cl_trail3d_melee" ) < 0.5f )
 		return;
 
-	// The stock crowbar event supplies zero origin/angles. Prefer the actual
-	// local player transform rather than placing the arc at world zero.
-	player = gEngfuncs.GetLocalPlayer ? gEngfuncs.GetLocalPlayer() : NULL;
-	if( player && gEngfuncs.GetViewAngles )
+	if( !Trail3D_MeleeApiAvailable() )
 	{
-		gEngfuncs.GetViewAngles( currentAngles );
-		Trail3D_CreateCrowbarArc( player->origin, currentAngles );
+		gEngfuncs.Con_Printf( "[Trail3D] Melee pose trails require the matching Trail3D engine build.\n" );
+		return;
 	}
-	else
-	{
-		Trail3D_CreateCrowbarArc( origin, angles );
-	}
+
+	Trail3D_StopMeleeCapture();
+	currentTime = gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0f;
+	s_meleeCaptureActive = true;
+	s_meleeSequence = -1;
+	s_meleeModelIndex = 0;
+	s_meleeLastFrame = -1;
+	s_meleeStartTime = currentTime;
+	s_meleeStopTime = currentTime + 0.75f;
 }
 
 static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
@@ -608,22 +715,7 @@ static void Trail3D_TestBullet_f( void )
 
 static void Trail3D_TestSwing_f( void )
 {
-	cl_entity_t *player;
-	float angles[3];
-
-	if( !Trail3D_ApiAvailable() || !gEngfuncs.GetLocalPlayer ||
-		!gEngfuncs.GetViewAngles )
-	{
-		gEngfuncs.Con_Printf( "[Trail3D] Trail3D engine extension is unavailable.\n" );
-		return;
-	}
-
-	player = gEngfuncs.GetLocalPlayer();
-	if( !player )
-		return;
-
-	gEngfuncs.GetViewAngles( angles );
-	Trail3D_CreateCrowbarArc( player->origin, angles );
+	gEngfuncs.Con_Printf( "[Trail3D] Attack with the crowbar while cl_trail3d_melee is enabled; the trail follows its animated viewmodel pose.\n" );
 }
 
 void Trail3D_ClientInit( void )
@@ -634,6 +726,17 @@ void Trail3D_ClientInit( void )
 	CVAR_CREATE( "cl_trail3d_bullet_width", "1.45", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_trail_life", "0.14", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_light_radius", "48", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_lifetime", "0.30", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_min_section", "0.35", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_base_attachment", "1", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_tip_attachment", "2", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_bone", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_base_x", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_base_y", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_base_z", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_tip_x", "32", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_tip_y", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_melee_tip_z", "0", 0 );
 
 	gEngfuncs.pfnAddCommand( "cl_trail3d_test_npc", Trail3D_TestNpc_f );
 	gEngfuncs.pfnAddCommand( "cl_trail3d_test_npc_stop", Trail3D_TestNpcStop_f );
@@ -646,6 +749,12 @@ void Trail3D_ClientReset( void )
 	// The engine clears client effects on map/demo resets. Do not destroy
 	// handles here: they may already belong to the freshly reset trail pool.
 	s_npcTestTrail = NULL;
+	s_meleeTrail = NULL;
+	s_meleeCaptureActive = false;
+	s_meleeSequence = -1;
+	s_meleeModelIndex = 0;
+	s_meleeLastFrame = -1;
+	s_meleeStartTime = s_meleeStopTime = 0.0f;
 	memset( s_bulletProjectiles, 0, sizeof( s_bulletProjectiles ) );
 	s_trail3dSpriteIndex = 0;
 }

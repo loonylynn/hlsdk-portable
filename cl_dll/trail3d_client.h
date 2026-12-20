@@ -8,5 +8,8 @@ void Trail3D_ClientUpdate( float fallbackTime );
 void Trail3D_AddBulletSegment( int shooterIndex, const float *gunPosition,
 	const float *end, const float *forward, const float *right, const float *up );
 void Trail3D_StartCrowbarSwing( const float *origin, const float *angles );
+bool Trail3D_CrowbarCapturePending( void );
+void Trail3D_CaptureCrowbarPose( const float *base, const float *tip,
+	int sequence, float sequenceDuration, int renderFrame, int modelIndex );
 
 #endif // TRAIL3D_CLIENT_H
