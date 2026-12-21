@@ -118,7 +118,9 @@ the active GoldSrc MDL geometry and derives a blade span automatically:
   submitted to the engine as paired blade sections.
 
 This does not depend on a particular sequence name, bone name, or attachment
-index. It reads the evaluated pose and does not modify hand/arm animation,
+index. Capture duration is derived from the active sequence's frame count and
+FPS (bounded to 0.12–1.20 seconds) rather than assuming the stock crowbar
+timing. It reads the evaluated pose and does not modify hand/arm animation,
 weapon animation, hit detection, or damage. The effect is client-side and
 visual-only.
 
