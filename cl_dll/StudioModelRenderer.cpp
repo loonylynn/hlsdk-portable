@@ -2421,9 +2421,6 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	vec3_t dir;
 	cl_entity_t *viewmodel;
 	int expectedModelIndex;
-	qboolean sameViewModelModel;
-	qboolean sameViewModelIndex;
-	qboolean sameEventModelIndex;
 	qboolean sameViewModelEntity;
 	qboolean isViewModel;
 	static qboolean s_reportedViewModelForCapture = false;
@@ -2479,18 +2476,16 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	 */
 	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
 	expectedModelIndex = Trail3D_CrowbarCaptureModelIndex();
-	sameViewModelModel = viewmodel && viewmodel->model &&
-		m_pRenderModel == viewmodel->model;
-	sameViewModelIndex = viewmodel &&
-		viewmodel->curstate.modelindex > 0 &&
-		m_pCurrentEntity->curstate.modelindex == viewmodel->curstate.modelindex;
-	sameEventModelIndex = expectedModelIndex > 0 &&
+	/*
+	 * Identify the actual viewmodel entity. Matching only its model index can
+	 * accidentally accept another Studio entity that happens to use the same
+	 * model; the viewmodel entity index is local-player-index + 1, not zero.
+	 */
+	sameViewModelEntity = viewmodel && m_pCurrentEntity &&
+		( m_pCurrentEntity == viewmodel ||
+			m_pCurrentEntity->index == viewmodel->index );
+	isViewModel = sameViewModelEntity && expectedModelIndex > 0 &&
 		m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
-	sameViewModelEntity = m_pCurrentEntity && m_pCurrentEntity->index == 0;
-	isViewModel = sameViewModelEntity || sameEventModelIndex ||
-		( viewmodel &&
-			( m_pCurrentEntity == viewmodel || sameViewModelModel ||
-				sameViewModelIndex ) );
 
 	StudioSetUpTransform( 0 );
 
