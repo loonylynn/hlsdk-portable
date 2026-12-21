@@ -2532,7 +2532,7 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 			{
 				s_lastViewModelDiagnosticFrame = m_nFrameCount;
 				gEngfuncs.Con_Printf(
-					"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\\n",
+					"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\n",
 					m_pCurrentEntity->index,
 					m_pCurrentEntity->curstate.modelindex,
 					expectedModelIndex,
