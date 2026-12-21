@@ -1337,6 +1337,128 @@ static qboolean StudioCrowbarGetBladeSpan(
 			renderer, s_trail3dCrowbarTipProjection, bladeTip );
 }
 
+
+void CStudioModelRenderer::CaptureTrail3DPose( void )
+{
+	cl_entity_t *viewmodel;
+	int expectedModelIndex;
+	qboolean sameViewModelEntity;
+	qboolean isViewModel;
+	static qboolean s_reportedViewModelForCapture = false;
+
+	if( !Trail3D_CrowbarCapturePending() )
+	{
+		s_reportedViewModelForCapture = false;
+		return;
+	}
+
+	if( !m_pCurrentEntity || !m_pRenderModel || !m_pStudioHeader )
+		return;
+
+	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+	expectedModelIndex = Trail3D_CrowbarCaptureModelIndex();
+	sameViewModelEntity = viewmodel &&
+		( m_pCurrentEntity == viewmodel ||
+			m_pCurrentEntity->index == viewmodel->index );
+	isViewModel = sameViewModelEntity && expectedModelIndex > 0 &&
+		m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
+
+	if( !isViewModel )
+		return;
+
+	if( !s_reportedViewModelForCapture )
+	{
+		s_reportedViewModelForCapture = true;
+		gEngfuncs.Con_Printf(
+			"[Trail3D] Viewmodel pose source reached: entity %d, model %d, expected %d, bones %d.\\n",
+			m_pCurrentEntity->index,
+			m_pCurrentEntity->curstate.modelindex,
+			expectedModelIndex,
+			m_pStudioHeader->numbones );
+	}
+
+	if( m_pStudioHeader->numbones <= 0 ||
+		m_pStudioHeader->numbones > MAXSTUDIOBONES ||
+		!m_plighttransform )
+		return;
+
+	{
+		vec3_t bladeBase, bladeTip;
+		int sequence = m_pCurrentEntity->curstate.sequence;
+		float sequenceDuration = 0.45f;
+
+		if( !StudioCrowbarGetBladeSpan( this, bladeBase, bladeTip ) )
+		{
+			static model_t *s_lastCrowbarGeometryWarning = NULL;
+			if( s_lastCrowbarGeometryWarning != m_pRenderModel )
+			{
+				s_lastCrowbarGeometryWarning = m_pRenderModel;
+				gEngfuncs.Con_Printf(
+					"[Trail3D] Could not derive a blade span from %s Studio mesh data.\\n",
+					m_pRenderModel ? m_pRenderModel->name : "viewmodel" );
+			}
+			return;
+		}
+
+		if( sequence >= 0 && sequence < m_pStudioHeader->numseq &&
+			m_pStudioHeader->seqindex > 0 )
+		{
+			mstudioseqdesc_t *sequences = (mstudioseqdesc_t *)
+				( (byte *)m_pStudioHeader + m_pStudioHeader->seqindex );
+			mstudioseqdesc_t *sequenceDesc = &sequences[sequence];
+			float playbackRate = fabsf( m_pCurrentEntity->curstate.framerate );
+			if( playbackRate < 0.01f )
+				playbackRate = 1.0f;
+			if( sequenceDesc->fps > 0.0f && sequenceDesc->numframes > 1 )
+				sequenceDuration = (float)( sequenceDesc->numframes - 1 ) /
+					( sequenceDesc->fps * playbackRate );
+		}
+
+		Trail3D_CaptureCrowbarPose(
+			bladeBase, bladeTip, sequence, sequenceDuration,
+			m_nFrameCount, m_pCurrentEntity->curstate.modelindex,
+			m_pStudioHeader->numbones,
+			&(*m_plighttransform)[0][0][0] );
+	}
+}
+
+void CStudioModelRenderer::CaptureTrail3DFromBuiltInRenderer(
+	cl_entity_t *entity, model_t *model, studiohdr_t *studioHeader )
+{
+	cl_entity_t *savedEntity;
+	model_t *savedModel;
+	studiohdr_t *savedHeader;
+	int savedFrameCount;
+	double savedTime, savedOldTime;
+
+	if( !Trail3D_CrowbarCapturePending() || !entity || !model ||
+		!studioHeader || !m_plighttransform )
+		return;
+
+	savedEntity = m_pCurrentEntity;
+	savedModel = m_pRenderModel;
+	savedHeader = m_pStudioHeader;
+	savedFrameCount = m_nFrameCount;
+	savedTime = m_clTime;
+	savedOldTime = m_clOldTime;
+
+	m_pCurrentEntity = entity;
+	m_pRenderModel = model;
+	m_pStudioHeader = studioHeader;
+
+	if( IEngineStudio.GetTimes )
+		IEngineStudio.GetTimes( &m_nFrameCount, &m_clTime, &m_clOldTime );
+
+	CaptureTrail3DPose();
+
+	m_pCurrentEntity = savedEntity;
+	m_pRenderModel = savedModel;
+	m_pStudioHeader = savedHeader;
+	m_nFrameCount = savedFrameCount;
+	m_clTime = savedTime;
+	m_clOldTime = savedOldTime;
+}
+
 /*
 ====================
 Init
@@ -2423,11 +2545,8 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	int expectedModelIndex;
 	qboolean sameViewModelEntity;
 	qboolean isViewModel;
-	static qboolean s_reportedViewModelForCapture = false;
 
 	m_pCurrentEntity = IEngineStudio.GetCurrentEntity();
-	if( !Trail3D_CrowbarCapturePending() )
-		s_reportedViewModelForCapture = false;
 	IEngineStudio.GetTimes( &m_nFrameCount, &m_clTime, &m_clOldTime );
 	IEngineStudio.GetViewInfo( m_vRenderOrigin, m_vUp, m_vRight, m_vNormal );
 	IEngineStudio.GetAliasScale( &m_fSoftwareXScale, &m_fSoftwareYScale );
@@ -2524,64 +2643,8 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	}
 
 
-	// Capture the active crowbar viewmodel after its live Studio bones are built.
-	{
-		if( Trail3D_CrowbarCapturePending() && isViewModel &&
-			!s_reportedViewModelForCapture )
-		{
-			s_reportedViewModelForCapture = true;
-			gEngfuncs.Con_Printf(
-				"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\n",
-				m_pCurrentEntity->index,
-				m_pCurrentEntity->curstate.modelindex,
-				expectedModelIndex,
-				m_pStudioHeader ? m_pStudioHeader->numbones : 0 );
-		}
-		if( Trail3D_CrowbarCapturePending() && isViewModel &&
-			m_pStudioHeader && m_pStudioHeader->numbones > 0 &&
-			m_pStudioHeader->numbones <= MAXSTUDIOBONES &&
-			m_plighttransform )
-		{
-			vec3_t bladeBase, bladeTip;
-			int sequence = m_pCurrentEntity->curstate.sequence;
-			float sequenceDuration = 0.45f;
-
-			if( !StudioCrowbarGetBladeSpan( this, bladeBase, bladeTip ) )
-			{
-				static model_t *s_lastCrowbarGeometryWarning = NULL;
-				if( s_lastCrowbarGeometryWarning != m_pRenderModel )
-				{
-					s_lastCrowbarGeometryWarning = m_pRenderModel;
-					gEngfuncs.Con_Printf(
-						"[Trail3D] Could not derive a blade span from %s Studio mesh data.\n",
-						m_pRenderModel ? m_pRenderModel->name : "viewmodel" );
-				}
-			}
-			else
-			{
-				if( sequence >= 0 && sequence < m_pStudioHeader->numseq &&
-					m_pStudioHeader->seqindex > 0 )
-				{
-					mstudioseqdesc_t *sequences = (mstudioseqdesc_t *)
-						( (byte *)m_pStudioHeader + m_pStudioHeader->seqindex );
-					mstudioseqdesc_t *sequenceDesc = &sequences[sequence];
-					float playbackRate = fabsf( m_pCurrentEntity->curstate.framerate );
-					if( playbackRate < 0.01f )
-						playbackRate = 1.0f;
-					if( sequenceDesc->fps > 0.0f && sequenceDesc->numframes > 1 )
-						sequenceDuration = (float)( sequenceDesc->numframes - 1 ) /
-							( sequenceDesc->fps * playbackRate );
-				}
-
-				Trail3D_CaptureCrowbarPose(
-					bladeBase, bladeTip, sequence, sequenceDuration,
-					m_nFrameCount, m_pCurrentEntity->curstate.modelindex,
-					m_pStudioHeader->numbones,
-					&(*m_plighttransform)[0][0][0] );
-			}
-		}
-	}
-
+	// Sample the final pose regardless of which renderer owns Studio drawing.
+	CaptureTrail3DPose();
 	StudioSaveBones();
 
 	if( flags & STUDIO_EVENTS )
