@@ -2525,12 +2525,13 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 				( m_pCurrentEntity == viewmodel || sameViewModelModel ||
 					sameViewModelIndex ) );
 
-		if( Trail3D_CrowbarCapturePending() && sameViewModelEntity )
 		{
-			static int s_lastViewModelDiagnosticFrame = -1;
-			if( s_lastViewModelDiagnosticFrame != m_nFrameCount )
+			static qboolean s_reportedViewModelForCapture = false;
+			if( !Trail3D_CrowbarCapturePending() )
+				s_reportedViewModelForCapture = false;
+			else if( sameViewModelEntity && !s_reportedViewModelForCapture )
 			{
-				s_lastViewModelDiagnosticFrame = m_nFrameCount;
+				s_reportedViewModelForCapture = true;
 				gEngfuncs.Con_Printf(
 					"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\n",
 					m_pCurrentEntity->index,
@@ -2539,7 +2540,6 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 					m_pStudioHeader ? m_pStudioHeader->numbones : 0 );
 			}
 		}
-
 		if( Trail3D_CrowbarCapturePending() && isViewModel &&
 			m_pStudioHeader && m_pStudioHeader->numbones > 0 &&
 			m_pStudioHeader->numbones <= MAXSTUDIOBONES &&
