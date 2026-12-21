@@ -78,6 +78,14 @@ static int R_StudioHasRagdollPose( int entityIndex )
 		Ragdoll_HasFreshPose( entityIndex );
 }
 
+static void R_StudioCaptureTrail3D(
+	struct cl_entity_s *entity, struct model_s *model, void *studioHeader )
+{
+	g_StudioRenderer.CaptureTrail3DFromBuiltInRenderer(
+		(cl_entity_t *)entity, (model_t *)model, (studiohdr_t *)studioHeader );
+}
+
+
 /*
 ====================
 R_StudioInit
@@ -96,6 +104,16 @@ r_studio_interface_t studio =
 	R_StudioDrawModel,
 	R_StudioDrawPlayer,
 	R_StudioHasRagdollPose,
+	R_StudioCaptureTrail3D,
+};
+
+static r_studio_interface_t studioLegacy =
+{
+	STUDIO_INTERFACE_VERSION_LEGACY,
+	R_StudioDrawModel,
+	R_StudioDrawPlayer,
+	R_StudioHasRagdollPose,
+	NULL,
 };
 
 /*
@@ -107,11 +125,14 @@ Export this function for the engine to use the studio renderer class to render o
 */
 extern "C" int DLLEXPORT HUD_GetStudioModelInterface( int version, struct r_studio_interface_s **ppinterface, struct engine_studio_api_s *pstudio )
 {
-	if ( version != STUDIO_INTERFACE_VERSION )
+	if ( version == STUDIO_INTERFACE_VERSION )
+		*ppinterface = &studio;
+	else if ( version == STUDIO_INTERFACE_VERSION_LEGACY )
+		*ppinterface = &studioLegacy;
+	else
 		return 0;
 
-	// Point the engine to our callbacks
-	*ppinterface = &studio;
+	// Point the engine to the version-compatible callback table.
 
 	// Copy in engine helper functions
 	memcpy( &IEngineStudio, pstudio, sizeof( IEngineStudio ) );
