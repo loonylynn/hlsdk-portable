@@ -1023,6 +1023,21 @@ static qboolean StudioCrowbarBuildGeometry( CStudioModelRenderer *renderer )
 							(double)componentCount;
 			}
 
+			/*
+			 * Seed from the largest covariance diagonal. This avoids a fixed
+			 * starting vector accidentally being perpendicular to a straight,
+			 * axis-aligned replacement weapon.
+			 */
+			{
+				int seedAxis = 0;
+				if( covariance[1][1] > covariance[seedAxis][seedAxis] )
+					seedAxis = 1;
+				if( covariance[2][2] > covariance[seedAxis][seedAxis] )
+					seedAxis = 2;
+				axis[0] = axis[1] = axis[2] = 0.0f;
+				axis[seedAxis] = 1.0f;
+			}
+
 			/* Power iteration for the component's principal direction. */
 			for( sample = 0; sample < 32; ++sample )
 			{
