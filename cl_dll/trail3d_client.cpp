@@ -377,10 +377,10 @@ void Trail3D_ClientUpdate( float fallbackTime )
 		s_meleeFallbackEmitted = true;
 		if( Trail3D_EmitProceduralMeleeSlash() )
 			gEngfuncs.Con_Printf(
-				"[Trail3D] Viewmodel pose produced no moving blade samples; emitted the procedural crowbar fallback slash.\\n" );
+				"[Trail3D] Viewmodel pose produced no moving blade samples; emitted the procedural crowbar fallback slash.\n" );
 		else
 			gEngfuncs.Con_Printf(
-				"[Trail3D] Viewmodel pose produced no moving blade samples, and the fallback slash could not be created.\\n" );
+				"[Trail3D] Viewmodel pose produced no moving blade samples, and the fallback slash could not be created.\n" );
 		Trail3D_StopMeleeCapture();
 	}
 
@@ -542,7 +542,7 @@ void Trail3D_CaptureCrowbarPose( const float *base, const float *tip,
 	{
 		s_meleeCaptureLogged = true;
 		gEngfuncs.Con_Printf(
-			"[Trail3D] Capturing crowbar model %d sequence %d: base (%.1f %.1f %.1f), tip (%.1f %.1f %.1f).\\n",
+			"[Trail3D] Capturing crowbar model %d sequence %d: base (%.1f %.1f %.1f), tip (%.1f %.1f %.1f).\n",
 			modelIndex, sequence,
 			base[0], base[1], base[2], tip[0], tip[1], tip[2] );
 	}
@@ -561,7 +561,7 @@ void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 
 	if( !Trail3D_MeleeApiAvailable() )
 	{
-		gEngfuncs.Con_Printf( "[Trail3D] Melee pose trails require the matching Trail3D engine build.\\n" );
+		gEngfuncs.Con_Printf( "[Trail3D] Melee pose trails require the matching Trail3D engine build.\n" );
 		return;
 	}
 
@@ -581,7 +581,7 @@ void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 
 	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
 	gEngfuncs.Con_Printf(
-		"[Trail3D] Crowbar swing event received; sampling viewmodel %d / sequence %d.\\n",
+		"[Trail3D] Crowbar swing event received; sampling viewmodel %d / sequence %d.\n",
 		viewmodel ? viewmodel->curstate.modelindex : 0,
 		viewmodel ? viewmodel->curstate.sequence : -1 );
 }
@@ -801,10 +801,10 @@ static void Trail3D_TestSwing_f( void )
 {
 	if( Trail3D_EmitProceduralMeleeSlash() )
 		gEngfuncs.Con_Printf(
-			"[Trail3D] Emitted a 24-section procedural white slash.\\n" );
+			"[Trail3D] Emitted a 24-section procedural white slash.\n" );
 	else
 		gEngfuncs.Con_Printf(
-			"[Trail3D] Procedural slash test could not create a trail.\\n" );
+			"[Trail3D] Procedural slash test could not create a trail.\n" );
 }
 
 void Trail3D_ClientInit( void )
@@ -853,5 +853,4 @@ void Trail3D_ClientReset( void )
 	s_meleeStartTime = s_meleeStopTime = 0.0f;
 	memset( s_bulletProjectiles, 0, sizeof( s_bulletProjectiles ) );
 	s_trail3dSpriteIndex = 0;
-}
 }
