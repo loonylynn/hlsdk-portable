@@ -609,6 +609,7 @@ static int s_trail3dCrowbarParents[MAXSTUDIOVERTS];
 static byte s_trail3dCrowbarRanks[MAXSTUDIOVERTS];
 static byte s_trail3dCrowbarReferenced[MAXSTUDIOVERTS];
 static int s_trail3dCrowbarComponentCounts[MAXSTUDIOVERTS];
+static byte s_trail3dCrowbarRootProcessed[MAXSTUDIOVERTS];
 static double s_trail3dCrowbarComponentSums[MAXSTUDIOVERTS][3];
 static unsigned int s_trail3dCrowbarComponentBones[MAXSTUDIOVERTS][4];
 
@@ -877,6 +878,8 @@ static qboolean StudioCrowbarBuildGeometry( CStudioModelRenderer *renderer )
 
 		memset( s_trail3dCrowbarComponentCounts, 0,
 			sizeof( s_trail3dCrowbarComponentCounts ) );
+		memset( s_trail3dCrowbarRootProcessed, 0,
+			sizeof( s_trail3dCrowbarRootProcessed ) );
 		memset( s_trail3dCrowbarComponentSums, 0,
 			sizeof( s_trail3dCrowbarComponentSums ) );
 		memset( s_trail3dCrowbarComponentBones, 0,
@@ -950,9 +953,8 @@ static qboolean StudioCrowbarBuildGeometry( CStudioModelRenderer *renderer )
 		 */
 		for( vertex = 0; vertex < submodel->numverts; ++vertex )
 		{
-			int root = StudioCrowbarFindRoot(
-				s_trail3dCrowbarParents, vertex );
-			int componentCount = s_trail3dCrowbarComponentCounts[root];
+			int root;
+			int componentCount;
 			double covariance[3][3] = {
 				{ 0.0, 0.0, 0.0 },
 				{ 0.0, 0.0, 0.0 },
@@ -978,30 +980,17 @@ static qboolean StudioCrowbarBuildGeometry( CStudioModelRenderer *renderer )
 			float score;
 			int boneCount;
 
-			if( !s_trail3dCrowbarReferenced[vertex] ||
-				StudioCrowbarFindRoot(
-					s_trail3dCrowbarParents, vertex ) != root ||
-				componentCount < 8 )
+			if( !s_trail3dCrowbarReferenced[vertex] )
 				continue;
 
-			/* Process each root only once. */
-			if( vertex != root )
-			{
-				int earlier;
-				qboolean seen = false;
-				for( earlier = 0; earlier < vertex; ++earlier )
-				{
-					if( s_trail3dCrowbarReferenced[earlier] &&
-						StudioCrowbarFindRoot(
-							s_trail3dCrowbarParents, earlier ) == root )
-					{
-						seen = true;
-						break;
-					}
-				}
-				if( seen )
-					continue;
-			}
+			root = StudioCrowbarFindRoot(
+				s_trail3dCrowbarParents, vertex );
+			if( s_trail3dCrowbarRootProcessed[root] )
+				continue;
+			s_trail3dCrowbarRootProcessed[root] = 1;
+			componentCount = s_trail3dCrowbarComponentCounts[root];
+			if( componentCount < 8 )
+				continue;
 
 			{
 				double mean[3];
