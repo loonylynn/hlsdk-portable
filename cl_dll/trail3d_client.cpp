@@ -29,11 +29,20 @@ static TRAIL3D *s_npcTestTrail;
 static TRAIL3D *s_meleeTrail;
 static bool s_meleeCaptureActive;
 static bool s_meleeCaptureLogged;
+static bool s_meleeHasLastPose;
+static bool s_meleePoseMoved;
+static bool s_meleeFallbackEmitted;
+static float s_meleeFallbackAt;
+static float s_meleeLastBase[3];
+static float s_meleeLastTip[3];
 static int s_meleeSequence = -1;
 static int s_meleeModelIndex;
 static int s_meleeLastFrame = -1;
 static float s_meleeStartTime;
 static float s_meleeStopTime;
+
+static TRAIL3D *Trail3D_CreateMeleeSweep( void );
+static bool Trail3D_EmitProceduralMeleeSlash( void );
 
 #define TRAIL3D_MAX_BULLET_PROJECTILES 32
 
@@ -83,6 +92,12 @@ static void Trail3D_StopMeleeCapture( void )
 	s_meleeTrail = NULL;
 	s_meleeCaptureActive = false;
 	s_meleeCaptureLogged = false;
+	s_meleeHasLastPose = false;
+	s_meleePoseMoved = false;
+	s_meleeFallbackEmitted = false;
+	s_meleeFallbackAt = 0.0f;
+	memset( s_meleeLastBase, 0, sizeof( s_meleeLastBase ) );
+	memset( s_meleeLastTip, 0, sizeof( s_meleeLastTip ) );
 	s_meleeSequence = -1;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
@@ -352,6 +367,23 @@ void Trail3D_ClientUpdate( float fallbackTime )
 	if( !Trail3D_ApiAvailable() )
 		return;
 
+	// If the Studio viewmodel path never delivers moving blade endpoints,
+	// keep the attack visible with the same procedural EffectBlure-style arc
+	// used by cl_trail3d_test_swing.
+	if( s_meleeCaptureActive && CVAR_GET_FLOAT( "cl_trail3d_melee" ) >= 0.5f &&
+		!s_meleePoseMoved && !s_meleeFallbackEmitted &&
+		currentTime >= s_meleeFallbackAt )
+	{
+		s_meleeFallbackEmitted = true;
+		if( Trail3D_EmitProceduralMeleeSlash() )
+			gEngfuncs.Con_Printf(
+				"[Trail3D] Viewmodel pose produced no moving blade samples; emitted the procedural crowbar fallback slash.\\n" );
+		else
+			gEngfuncs.Con_Printf(
+				"[Trail3D] Viewmodel pose produced no moving blade samples, and the fallback slash could not be created.\\n" );
+		Trail3D_StopMeleeCapture();
+	}
+
 	if( s_meleeCaptureActive &&
 		( CVAR_GET_FLOAT( "cl_trail3d_melee" ) < 0.5f || currentTime > s_meleeStopTime ))
 		Trail3D_StopMeleeCapture();
@@ -459,12 +491,38 @@ void Trail3D_CaptureCrowbarPose( const float *base, const float *tip,
 		return;
 	}
 
-	// Sample every rendered pose during the event window. Do not wait for
-	// curstate.sequence to change: predicted GoldSrc viewmodel animations can
-	// update on another frame, and a sequence transition must not kill a sweep.
+	// Record at most once per rendered frame.
 	if( renderFrame == s_meleeLastFrame )
 		return;
 	s_meleeLastFrame = renderFrame;
+
+	// Do not treat a static or invalid fallback line as a working blade sweep.
+	if( s_meleeHasLastPose )
+	{
+		float baseDelta[3], tipDelta[3];
+		float baseMotion, tipMotion;
+
+		for( int axis = 0; axis < 3; ++axis )
+		{
+			baseDelta[axis] = base[axis] - s_meleeLastBase[axis];
+			tipDelta[axis] = tip[axis] - s_meleeLastTip[axis];
+		}
+
+		baseMotion = sqrtf( baseDelta[0] * baseDelta[0] +
+			baseDelta[1] * baseDelta[1] + baseDelta[2] * baseDelta[2] );
+		tipMotion = sqrtf( tipDelta[0] * tipDelta[0] +
+			tipDelta[1] * tipDelta[1] + tipDelta[2] * tipDelta[2] );
+
+		if( baseMotion > 0.10f || tipMotion > 0.10f )
+			s_meleePoseMoved = true;
+	}
+
+	for( int axis = 0; axis < 3; ++axis )
+	{
+		s_meleeLastBase[axis] = base[axis];
+		s_meleeLastTip[axis] = tip[axis];
+	}
+	s_meleeHasLastPose = true;
 
 	if( !s_meleeTrail )
 	{
@@ -484,7 +542,7 @@ void Trail3D_CaptureCrowbarPose( const float *base, const float *tip,
 	{
 		s_meleeCaptureLogged = true;
 		gEngfuncs.Con_Printf(
-			"[Trail3D] Capturing crowbar model %d sequence %d: base (%.1f %.1f %.1f), tip (%.1f %.1f %.1f).\n",
+			"[Trail3D] Capturing crowbar model %d sequence %d: base (%.1f %.1f %.1f), tip (%.1f %.1f %.1f).\\n",
 			modelIndex, sequence,
 			base[0], base[1], base[2], tip[0], tip[1], tip[2] );
 	}
@@ -503,7 +561,7 @@ void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 
 	if( !Trail3D_MeleeApiAvailable() )
 	{
-		gEngfuncs.Con_Printf( "[Trail3D] Melee pose trails require the matching Trail3D engine build.\n" );
+		gEngfuncs.Con_Printf( "[Trail3D] Melee pose trails require the matching Trail3D engine build.\\n" );
 		return;
 	}
 
@@ -511,15 +569,19 @@ void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 	currentTime = gEngfuncs.GetClientTime ? gEngfuncs.GetClientTime() : 0.0f;
 	s_meleeCaptureActive = true;
 	s_meleeCaptureLogged = false;
+	s_meleeHasLastPose = false;
+	s_meleePoseMoved = false;
+	s_meleeFallbackEmitted = false;
 	s_meleeSequence = -1;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
 	s_meleeStartTime = currentTime;
+	s_meleeFallbackAt = currentTime + 0.10f;
 	s_meleeStopTime = currentTime + 0.60f;
 
 	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
 	gEngfuncs.Con_Printf(
-		"[Trail3D] Crowbar swing event received; sampling viewmodel %d / sequence %d for 0.60 seconds.\n",
+		"[Trail3D] Crowbar swing event received; sampling viewmodel %d / sequence %d.\\n",
 		viewmodel ? viewmodel->curstate.modelindex : 0,
 		viewmodel ? viewmodel->curstate.sequence : -1 );
 }
@@ -686,7 +748,7 @@ static void Trail3D_TestBullet_f( void )
 		forward, right, up );
 }
 
-static void Trail3D_TestSwing_f( void )
+static bool Trail3D_EmitProceduralMeleeSlash( void )
 {
 	cl_entity_t *player;
 	float angles[3], forward[3], right[3], up[3];
@@ -695,25 +757,14 @@ static void Trail3D_TestSwing_f( void )
 	const int sections = 24;
 	TRAIL3D *trail;
 
-	if( !Trail3D_MeleeApiAvailable() )
-	{
-		gEngfuncs.Con_Printf( "[Trail3D] Procedural slash test requires the Trail3D segment API.\n" );
-		return;
-	}
-
-	if( !gEngfuncs.GetLocalPlayer || !gEngfuncs.GetViewAngles ||
+	if( !Trail3D_MeleeApiAvailable() ||
+		!gEngfuncs.GetLocalPlayer || !gEngfuncs.GetViewAngles ||
 		!gEngfuncs.pfnAngleVectors )
-	{
-		gEngfuncs.Con_Printf( "[Trail3D] Cannot obtain view orientation for slash test.\n" );
-		return;
-	}
+		return false;
 
 	player = gEngfuncs.GetLocalPlayer();
 	if( !player )
-	{
-		gEngfuncs.Con_Printf( "[Trail3D] Local player is unavailable.\n" );
-		return;
-	}
+		return false;
 
 	gEngfuncs.GetViewAngles( angles );
 	gEngfuncs.pfnAngleVectors( angles, forward, right, up );
@@ -726,7 +777,7 @@ static void Trail3D_TestSwing_f( void )
 
 	trail = Trail3D_CreateMeleeSweep();
 	if( !trail )
-		return;
+		return false;
 
 	for( int i = 0; i <= sections; ++i )
 	{
@@ -743,8 +794,17 @@ static void Trail3D_TestSwing_f( void )
 	}
 
 	gEngfuncs.pEfxAPI->R_Trail3DSetEmitting( trail, 0 );
-	gEngfuncs.Con_Printf(
-		"[Trail3D] Emitted a 24-section procedural white slash. This test uses no sprite or crowbar model.\n" );
+	return true;
+}
+
+static void Trail3D_TestSwing_f( void )
+{
+	if( Trail3D_EmitProceduralMeleeSlash() )
+		gEngfuncs.Con_Printf(
+			"[Trail3D] Emitted a 24-section procedural white slash.\\n" );
+	else
+		gEngfuncs.Con_Printf(
+			"[Trail3D] Procedural slash test could not create a trail.\\n" );
 }
 
 void Trail3D_ClientInit( void )
@@ -781,10 +841,17 @@ void Trail3D_ClientReset( void )
 	s_meleeTrail = NULL;
 	s_meleeCaptureActive = false;
 	s_meleeCaptureLogged = false;
+	s_meleeHasLastPose = false;
+	s_meleePoseMoved = false;
+	s_meleeFallbackEmitted = false;
+	s_meleeFallbackAt = 0.0f;
+	memset( s_meleeLastBase, 0, sizeof( s_meleeLastBase ) );
+	memset( s_meleeLastTip, 0, sizeof( s_meleeLastTip ) );
 	s_meleeSequence = -1;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
 	s_meleeStartTime = s_meleeStopTime = 0.0f;
 	memset( s_bulletProjectiles, 0, sizeof( s_bulletProjectiles ) );
 	s_trail3dSpriteIndex = 0;
+}
 }
