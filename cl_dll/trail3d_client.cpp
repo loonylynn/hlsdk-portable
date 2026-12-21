@@ -66,11 +66,10 @@ static bool Trail3D_ApiAvailable( void )
 
 static bool Trail3D_MeleeApiAvailable( void )
 {
-	// Query the engine before reading the appended EFX function-pointer slot.
-	// Older Render API v37 engines return zero for this unknown capability.
-	if( !Trail3D_ApiAvailable() || !gXashRenderAPI ||
-		!gXashRenderAPI->RenderGetParm ||
-		!gXashRenderAPI->RenderGetParm( XASH_RENDER_PARM_TRAIL3D_BLADE_SWEEP, 0 ))
+	// The appended EFX function pointer is the capability check. Do not query
+	// RenderGetParm(41): stock Xash renderers do not define that parameter and
+	// return zero for unknown values, which would reject every melee sweep.
+	if( !Trail3D_ApiAvailable() )
 		return false;
 
 	return gEngfuncs.pEfxAPI->R_Trail3DAddSegment != NULL;
