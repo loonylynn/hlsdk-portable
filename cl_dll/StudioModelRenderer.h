@@ -29,6 +29,9 @@ public:
 	// Public Interfaces
 	virtual int StudioDrawModel( int flags );
 	virtual int StudioDrawPlayer( int flags, struct entity_state_s *pplayer );
+	// Capture the current pose for either the SDK or engine built-in Studio renderer.
+	void CaptureTrail3DPose( void );
+	void CaptureTrail3DFromBuiltInRenderer( cl_entity_t *entity, model_t *model, studiohdr_t *studioHeader );
 
 public:
 	// Local interfaces
