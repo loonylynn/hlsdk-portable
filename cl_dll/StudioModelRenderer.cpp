@@ -700,7 +700,7 @@ static qboolean StudioCrowbarBuildGeometry( CStudioModelRenderer *renderer )
 			int bone = vertexBones[vertex];
 			int destination = s_trail3dCrowbarVertCount;
 
-			if( bone < 0 || bone >= header->numbones )
+			if( bone >= header->numbones )
 				continue;
 
 			VectorCopy( vertices[vertex], s_trail3dCrowbarVerts[destination] );
@@ -2121,9 +2121,10 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 		qboolean sameEventModelIndex = expectedModelIndex > 0 &&
 			m_pCurrentEntity &&
 			m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
-		qboolean isViewModel = viewmodel &&
-			( m_pCurrentEntity == viewmodel || sameViewModelModel ||
-				sameViewModelIndex || sameEventModelIndex );
+		qboolean isViewModel = sameEventModelIndex ||
+			( viewmodel &&
+				( m_pCurrentEntity == viewmodel || sameViewModelModel ||
+					sameViewModelIndex ) );
 
 		if( Trail3D_CrowbarCapturePending() && isViewModel &&
 			m_pStudioHeader && m_pStudioHeader->numbones > 0 &&
