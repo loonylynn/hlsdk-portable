@@ -1202,6 +1202,7 @@ int g_iSwing;
 void EV_Crowbar( event_args_t *args )
 {
 	int idx;
+	int swingSequence = CROWBAR_ATTACK1MISS;
 	vec3_t origin;
 	//vec3_t angles;
 	//vec3_t velocity;
@@ -1217,18 +1218,19 @@ void EV_Crowbar( event_args_t *args )
 		switch( (g_iSwing++) % 3 )
 		{
 			case 0:
-				gEngfuncs.pEventAPI->EV_WeaponAnimation( CROWBAR_ATTACK1MISS, 0 );
+				swingSequence = CROWBAR_ATTACK1MISS;
 				break;
 			case 1:
-				gEngfuncs.pEventAPI->EV_WeaponAnimation( CROWBAR_ATTACK2MISS, 0 );
+				swingSequence = CROWBAR_ATTACK2MISS;
 				break;
 			case 2:
-				gEngfuncs.pEventAPI->EV_WeaponAnimation( CROWBAR_ATTACK3MISS, 0 );
+				swingSequence = CROWBAR_ATTACK3MISS;
 				break;
 		}
+		gEngfuncs.pEventAPI->EV_WeaponAnimation( swingSequence, 0 );
 
-		// Arm pose sampling after the predicted viewmodel animation has been set.
-		Trail3D_StartCrowbarSwing( args->origin, args->angles );
+		// Pass the requested animation, not the possibly stale viewmodel state.
+		Trail3D_StartCrowbarSwing( args->origin, args->angles, swingSequence );
 	}
 }
 //======================
