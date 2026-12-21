@@ -1214,8 +1214,6 @@ void EV_Crowbar( event_args_t *args )
 
 	if( EV_IsLocal( idx ) )
 	{
-		Trail3D_StartCrowbarSwing( args->origin, args->angles );
-
 		switch( (g_iSwing++) % 3 )
 		{
 			case 0:
@@ -1228,6 +1226,9 @@ void EV_Crowbar( event_args_t *args )
 				gEngfuncs.pEventAPI->EV_WeaponAnimation( CROWBAR_ATTACK3MISS, 0 );
 				break;
 		}
+
+		// Arm pose sampling after the predicted viewmodel animation has been set.
+		Trail3D_StartCrowbarSwing( args->origin, args->angles );
 	}
 }
 //======================
