@@ -102,36 +102,43 @@ impact handling remain unchanged; only the client-side visual travels.
 
 ## Animated melee blade sweeps
 
-When `cl_trail3d_melee 1` is enabled, the local crowbar attack event arms pose
-capture. The client renderer records a blade base and tip after the viewmodel's
-Studio bones have been evaluated; the engine connects those paired poses into
-a textured strip. This replaces the former view-angle approximation.
-Hit detection and damage remain server-authoritative.
+When `cl_trail3d_melee 1` is enabled, the local crowbar swing event arms
+pose capture. After the viewmodel's Studio bones are evaluated, the SDK reads
+the active GoldSrc MDL geometry and derives a blade span automatically:
 
-The melee trail currently uses the same `sprites/laserbeam.spr` material as
-the other Trail3D effects. Its geometry is procedural; the sprite is still
-used as the strip texture. OpenGL and software renderers support the paired-pose
-path. Mild turns use Catmull-Rom interpolation, while turns above the corner
-threshold retain their sampled pose corners. Per-sample alpha decays by age
-and the trail continues to expire after pose capture stops.
+- It decodes the active bodygroup/submodel's triangle-strip and triangle-fan
+  command lists.
+- Connected mesh islands are identified from the actual triangle indices.
+- The most elongated, blade-like component is selected, with a preference
+  for components influenced by fewer bones than the hand/arm geometry.
+- Two points along that selected component are transformed through each
+  vertex's assigned, live Studio bone matrix. The sampled points are then
+  submitted to the engine as paired blade sections.
 
-The viewmodel can supply two Studio attachments for the blade base and tip.
-Attachment indices are one-based; both default to `0`, which disables
-attachment selection until the model's metadata has been inspected. If a
-configured pair is valid, it is used; otherwise the renderer falls back to
-configurable bone-local points. On the first fallback for a model, the console
-lists the viewmodel's bone and attachment names/indices so the correct points
-can be configured:
+This does not depend on a particular sequence name, bone name, or attachment
+index. It reads the evaluated pose and does not modify hand/arm animation,
+weapon animation, hit detection, or damage. The effect is client-side and
+visual-only.
 
-- `cl_trail3d_melee_base_attachment`, `cl_trail3d_melee_tip_attachment`
-- `cl_trail3d_melee_bone` (zero-based)
-- `cl_trail3d_melee_base_x/y/z`, `cl_trail3d_melee_tip_x/y/z`
+The component selection is geometry-driven rather than guaranteed for every
+possible custom MDL. Replacement models work best when the weapon is a
+separate connected mesh island from the hands. If the weapon and hand geometry
+are welded into a single connected surface, or the model has an unusual
+topology, the automatic blade candidate may be ambiguous. The console reports
+whether it isolated weapon geometry and how many sections were captured.
 
-The fallback defaults are bone 0, base (0, 0, 0), tip (32, 0, 0). The renderer
-prints a diagnostic when it uses that fallback. These values are generic
-starting points rather than verified coordinates for every custom viewmodel.
-Trail shape/lifetime are controlled by
-`cl_trail3d_melee_min_section` (default `0.05`) and
-`cl_trail3d_melee_lifetime`. The first phase captures only the local
-first-person viewmodel; third-person players and NPC melee are intentionally
-not sampled by this hook yet.
+The melee sweep is procedural vertex geometry and does not use
+`sprites/laserbeam.spr`. It is rendered by the engine's
+`TRAIL3D_F_BLADE_SWEEP` path, with additive white geometry and an age fade.
+The trail history is smoothed between successive sampled poses.
+
+Relevant controls:
+
+- `cl_trail3d_melee` (default `0`): enable capture for the local crowbar.
+- `cl_trail3d_melee_min_section` (default `0.05`): minimum distance between
+  accepted blade sections.
+- `cl_trail3d_melee_lifetime` (default `0.30`): lifetime of the rendered
+  sweep history.
+
+The capture is limited to the local first-person viewmodel. Third-person
+players and NPC melee are not sampled by this hook.
