@@ -1734,16 +1734,21 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 		StudioSetupBones();
 	}
 
-	// Capture the real, post-skinning first-person crowbar pose. The viewmodel
-	// can be exposed through a copied cl_entity_t in some render paths, so
-	// accept pointer identity or the same viewmodel entity/model pair.
+	// Capture the real, post-skinning first-person crowbar pose. Some render
+	// paths hand the Studio renderer a copied cl_entity_t, so use the viewmodel
+	// pointer, model pointer, or nonzero model-index identity.
 	cl_entity_t *viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+	qboolean sameViewModelModel = viewmodel && viewmodel->model &&
+		m_pRenderModel == viewmodel->model;
+	qboolean sameViewModelIndex = viewmodel && viewmodel->curstate.modelindex > 0 &&
+		m_pCurrentEntity && m_pCurrentEntity->curstate.modelindex ==
+			viewmodel->curstate.modelindex;
 	qboolean isViewModel = viewmodel &&
-		( m_pCurrentEntity == viewmodel ||
-			( m_pCurrentEntity && m_pCurrentEntity->index == viewmodel->index &&
-				m_pCurrentEntity->curstate.modelindex == viewmodel->curstate.modelindex ) );
+		( m_pCurrentEntity == viewmodel || sameViewModelModel || sameViewModelIndex );
 
-	if( ( flags & STUDIO_RENDER ) && m_pCurrentEntity && isViewModel &&
+	// StudioSetupBones() runs for both render and event-only submissions. The
+	// render flag is not required to sample the already-evaluated bone matrices.
+	if( m_pCurrentEntity && isViewModel &&
 		Trail3D_CrowbarCapturePending() && m_pStudioHeader &&
 		m_plighttransform && m_pStudioHeader->numbones > 0 )
 	{
