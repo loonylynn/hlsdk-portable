@@ -40,6 +40,8 @@ static int s_meleeLastBoneCount;
 static int s_meleeSampleCount;
 static int s_meleeMovingBoneSamples;
 static int s_meleeSequence = -1;
+static int s_meleeExpectedSequence = -1;
+static bool s_meleeSequenceStarted;
 static int s_meleeModelIndex;
 static int s_meleeLastFrame = -1;
 static float s_meleeStartTime;
@@ -105,6 +107,8 @@ static void Trail3D_StopMeleeCapture( void )
 	s_meleeSampleCount = 0;
 	s_meleeMovingBoneSamples = 0;
 	s_meleeSequence = -1;
+	s_meleeExpectedSequence = -1;
+	s_meleeSequenceStarted = false;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
 }
@@ -385,8 +389,8 @@ void Trail3D_ClientUpdate( float fallbackTime )
 		{
 			if( s_meleeSampleCount == 0 )
 				gEngfuncs.Con_Printf(
-					"[Trail3D] No matching Studio viewmodel samples received for crowbar model %d.\n",
-					s_meleeModelIndex );
+					"[Trail3D] No Studio samples received for crowbar model %d / requested sequence %d.\n",
+					s_meleeModelIndex, s_meleeExpectedSequence );
 			else
 				gEngfuncs.Con_Printf(
 					"[Trail3D] Crowbar sweep captured %d mesh sections; %d bone-motion samples.\n",
@@ -504,26 +508,46 @@ void Trail3D_CaptureCrowbarPose(
 		!Trail3D_MeleeApiAvailable() )
 		return;
 
-	/*
-	 * Derive the capture window from the active MDL sequence instead of
-	 * assuming every replacement crowbar has the stock animation length.
-	 * The value is recomputed from the sequence's frame count and FPS by the
-	 * Studio renderer and is stable throughout this capture.
-	 */
-	if( sequenceDuration != sequenceDuration ||
-		sequenceDuration < 0.08f )
-		sequenceDuration = 0.60f;
-	if( sequenceDuration < 0.12f )
-		sequenceDuration = 0.12f;
-	if( sequenceDuration > 1.20f )
-		sequenceDuration = 1.20f;
-	s_meleeStopTime = s_meleeStartTime + sequenceDuration;
-
 	currentTime = gEngfuncs.GetClientTime ?
 		gEngfuncs.GetClientTime() : s_meleeStartTime;
 	if( currentTime > s_meleeStopTime )
+		return;
+
+	/*
+	 * The event's requested sequence is authoritative. GetViewModel() can
+	 * still expose the previous frame's sequence immediately after
+	 * EV_WeaponAnimation(), so wait until Studio actually builds the requested
+	 * animation before starting the sweep.
+	 */
+	if( !s_meleeSequenceStarted )
 	{
-		Trail3D_StopMeleeCapture();
+		if( s_meleeExpectedSequence >= 0 &&
+			sequence != s_meleeExpectedSequence )
+			return;
+
+		if( s_meleeExpectedSequence < 0 )
+			s_meleeExpectedSequence = sequence;
+
+		if( sequenceDuration != sequenceDuration ||
+			sequenceDuration < 0.08f )
+			sequenceDuration = 0.60f;
+		if( sequenceDuration < 0.12f )
+			sequenceDuration = 0.12f;
+		if( sequenceDuration > 1.20f )
+			sequenceDuration = 1.20f;
+
+		s_meleeSequenceStarted = true;
+		s_meleeSequence = sequence;
+		s_meleeStopTime = currentTime + sequenceDuration;
+		gEngfuncs.Con_Printf(
+			"[Trail3D] Studio renderer matched crowbar sequence %d; capture window %.3f seconds.\n",
+			sequence, sequenceDuration );
+	}
+	else if( sequence != s_meleeExpectedSequence )
+	{
+		// The attack animation ended or the weapon changed sequence. Preserve
+		// the already captured sweep and let ClientUpdate finalize its stats.
+		s_meleeStopTime = currentTime - 0.001f;
 		return;
 	}
 
@@ -610,13 +634,13 @@ void Trail3D_CaptureCrowbarPose(
 	{
 		s_meleeCaptureLogged = true;
 		gEngfuncs.Con_Printf(
-			"[Trail3D] Capturing crowbar model %d sequence %d: %d bones; mesh blade section (%.1f %.1f %.1f) -> (%.1f %.1f %.1f).\n",
+			"[Trail3D] Capturing crowbar model %d, requested/rendered sequence %d: %d bones; mesh blade section (%.1f %.1f %.1f) -> (%.1f %.1f %.1f).\n",
 			modelIndex, sequence, boneCount,
 			base[0], base[1], base[2], tip[0], tip[1], tip[2] );
 	}
 }
 
-void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
+void Trail3D_StartCrowbarSwing( const float *origin, const float *angles, int expectedSequence )
 {
 	float currentTime;
 	cl_entity_t *viewmodel;
@@ -645,15 +669,16 @@ void Trail3D_StartCrowbarSwing( const float *origin, const float *angles )
 	s_meleeSampleCount = 0;
 	s_meleeMovingBoneSamples = 0;
 	s_meleeSequence = -1;
+	s_meleeExpectedSequence = expectedSequence;
+	s_meleeSequenceStarted = false;
 	s_meleeLastFrame = -1;
 	s_meleeStartTime = currentTime;
-	s_meleeStopTime = currentTime + 0.60f;
+	s_meleeStopTime = currentTime + 0.40f;
 	s_meleeModelIndex = viewmodel ? viewmodel->curstate.modelindex : 0;
 
 	gEngfuncs.Con_Printf(
-		"[Trail3D] Crowbar swing event received; tracking viewmodel %d / sequence %d across all bones.\n",
-		s_meleeModelIndex,
-		viewmodel ? viewmodel->curstate.sequence : -1 );
+		"[Trail3D] Crowbar swing event received; tracking viewmodel model %d / requested sequence %d.\n",
+		s_meleeModelIndex, s_meleeExpectedSequence );
 }
 
 static bool Trail3D_GetAimTrace( pmtrace_t *trace, float *start, float *end )
@@ -911,6 +936,8 @@ void Trail3D_ClientReset( void )
 	s_meleeSampleCount = 0;
 	s_meleeMovingBoneSamples = 0;
 	s_meleeSequence = -1;
+	s_meleeExpectedSequence = -1;
+	s_meleeSequenceStarted = false;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
 	s_meleeStartTime = s_meleeStopTime = 0.0f;
