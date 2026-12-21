@@ -166,16 +166,18 @@ static void Trail3D_ConfigureBulletRibbon( TRAIL3D *trail )
 	{
 		{ 0.00f, 1.00f },
 		{ 0.72f, 0.82f },
-		{ 1.00f, 0.28f }
+		{ 0.90f, 0.30f },
+		{ 1.00f, 0.00f }
 	};
 	static const trail3d_color_key_t colorKeys[] =
 	{
-		// Trail3D's normalized distance is 0 at the newest point/head
-		// and 1 at the oldest point/tail.
+		// 0 is the moving head; 1 is the oldest point at the ribbon tail.
+		// Fade both width and opacity to zero to avoid a hard cut/seam.
 		{ 0.00f, { 1.00f, 0.98f, 0.91f, 1.00f } },
 		{ 0.22f, { 1.00f, 0.88f, 0.66f, 0.98f } },
-		{ 0.62f, { 1.00f, 0.58f, 0.27f, 0.86f } },
-		{ 1.00f, { 1.00f, 0.30f, 0.08f, 0.16f } }
+		{ 0.62f, { 1.00f, 0.58f, 0.27f, 0.72f } },
+		{ 0.90f, { 1.00f, 0.30f, 0.08f, 0.18f } },
+		{ 1.00f, { 1.00f, 0.30f, 0.08f, 0.00f } }
 	};
 
 	if( !trail || !gEngfuncs.pEfxAPI )
