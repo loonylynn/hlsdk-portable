@@ -1370,7 +1370,7 @@ void CStudioModelRenderer::CaptureTrail3DPose( void )
 	{
 		s_reportedViewModelForCapture = true;
 		gEngfuncs.Con_Printf(
-			"[Trail3D] Viewmodel pose source reached: entity %d, model %d, expected %d, bones %d.\\n",
+			"[Trail3D] Viewmodel pose source reached: entity %d, model %d, expected %d, bones %d.\n",
 			m_pCurrentEntity->index,
 			m_pCurrentEntity->curstate.modelindex,
 			expectedModelIndex,
@@ -1394,7 +1394,7 @@ void CStudioModelRenderer::CaptureTrail3DPose( void )
 			{
 				s_lastCrowbarGeometryWarning = m_pRenderModel;
 				gEngfuncs.Con_Printf(
-					"[Trail3D] Could not derive a blade span from %s Studio mesh data.\\n",
+					"[Trail3D] Could not derive a blade span from %s Studio mesh data.\n",
 					m_pRenderModel ? m_pRenderModel->name : "viewmodel" );
 			}
 			return;
