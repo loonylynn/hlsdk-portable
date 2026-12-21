@@ -97,6 +97,7 @@ set (CLDLL_SOURCES
 	hud_vgui.cpp
 	hud.cpp
 	env_fog.cpp
+	env_fire_smoke.cpp
 	hud_msg.cpp
 	hud_redraw.cpp
 	hud_spectator.cpp

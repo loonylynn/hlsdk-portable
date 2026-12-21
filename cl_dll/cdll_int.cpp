@@ -36,6 +36,7 @@ extern "C"
 #include "vcs_info.h"
 #include "xash_render_api.h"
 #include "env_fog.h"
+#include "env_fire_smoke.h"
 #include "trail3d_client.h"
 
 cl_enginefunc_t gEngfuncs;
@@ -270,6 +271,7 @@ int DLLEXPORT HUD_VidInit( void )
 {
 	gHUD.VidInit();
 	EnvFog_Apply();
+	EnvFireSmoke_VidInit();
 
 	VGui_Startup();
 
@@ -292,6 +294,7 @@ void DLLEXPORT HUD_Init( void )
 	InitInput();
 	gHUD.Init();
 	EnvFog_Clear();
+	EnvFireSmoke_Clear();
 	Scheme_Init();
 }
 
@@ -343,6 +346,7 @@ Called at start and end of demos to restore to "non"HUD state.
 void DLLEXPORT HUD_Reset( void )
 {
 	Trail3D_ClientReset();
+	EnvFireSmoke_Clear();
 	gHUD.VidInit();
 }
 
@@ -358,6 +362,7 @@ void DLLEXPORT HUD_Frame( double time )
 {
 	Trail3D_ClientUpdate( (float)time );
 	GetClientVoiceMgr()->Frame(time);
+	EnvFireSmoke_Update();
 }
 
 /*
