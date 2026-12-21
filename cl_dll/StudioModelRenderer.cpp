@@ -2419,8 +2419,18 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 {
 	alight_t lighting;
 	vec3_t dir;
+	cl_entity_t *viewmodel;
+	int expectedModelIndex;
+	qboolean sameViewModelModel;
+	qboolean sameViewModelIndex;
+	qboolean sameEventModelIndex;
+	qboolean sameViewModelEntity;
+	qboolean isViewModel;
+	static qboolean s_reportedViewModelForCapture = false;
 
 	m_pCurrentEntity = IEngineStudio.GetCurrentEntity();
+	if( !Trail3D_CrowbarCapturePending() )
+		s_reportedViewModelForCapture = false;
 	IEngineStudio.GetTimes( &m_nFrameCount, &m_clTime, &m_clOldTime );
 	IEngineStudio.GetViewInfo( m_vRenderOrigin, m_vUp, m_vRight, m_vNormal );
 	IEngineStudio.GetAliasScale( &m_fSoftwareXScale, &m_fSoftwareYScale );
@@ -2462,6 +2472,26 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	IEngineStudio.StudioSetHeader( m_pStudioHeader );
 	IEngineStudio.SetRenderModel( m_pRenderModel );
 
+	/*
+	 * Resolve the active viewmodel before the ordinary bbox early-out. A
+	 * first-person weapon can be rejected by the world-space bbox test even
+	 * though its Studio pose is needed for the melee sweep capture.
+	 */
+	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+	expectedModelIndex = Trail3D_CrowbarCaptureModelIndex();
+	sameViewModelModel = viewmodel && viewmodel->model &&
+		m_pRenderModel == viewmodel->model;
+	sameViewModelIndex = viewmodel &&
+		viewmodel->curstate.modelindex > 0 &&
+		m_pCurrentEntity->curstate.modelindex == viewmodel->curstate.modelindex;
+	sameEventModelIndex = expectedModelIndex > 0 &&
+		m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
+	sameViewModelEntity = m_pCurrentEntity && m_pCurrentEntity->index == 0;
+	isViewModel = sameViewModelEntity || sameEventModelIndex ||
+		( viewmodel &&
+			( m_pCurrentEntity == viewmodel || sameViewModelModel ||
+				sameViewModelIndex ) );
+
 	StudioSetUpTransform( 0 );
 
 	if( flags & STUDIO_RENDER )
@@ -2477,7 +2507,9 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 			IEngineStudio.IsHardware() &&
 			Ragdoll_HasFreshPose( m_pCurrentEntity->index );
 
-		if( !hasFreshRagdollPose && !IEngineStudio.StudioCheckBBox() )
+		if( !hasFreshRagdollPose &&
+			!( Trail3D_CrowbarCapturePending() && isViewModel ) &&
+			!IEngineStudio.StudioCheckBBox() )
 			return 0;
 
 		( *m_pModelsDrawn )++;
@@ -2497,48 +2529,18 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	}
 
 
-	// Capture only the active crowbar viewmodel. Prefer the model index saved
-	// by the firing event because viewmodel submissions may be copied entities.
+	// Capture the active crowbar viewmodel after its live Studio bones are built.
 	{
-		cl_entity_t *viewmodel = gEngfuncs.GetViewModel ?
-			gEngfuncs.GetViewModel() : NULL;
-		int expectedModelIndex = Trail3D_CrowbarCaptureModelIndex();
-		qboolean sameViewModelModel = viewmodel && viewmodel->model &&
-			m_pRenderModel == viewmodel->model;
-		qboolean sameViewModelIndex = viewmodel &&
-			viewmodel->curstate.modelindex > 0 && m_pCurrentEntity &&
-			m_pCurrentEntity->curstate.modelindex == viewmodel->curstate.modelindex;
-		qboolean sameEventModelIndex = expectedModelIndex > 0 &&
-			m_pCurrentEntity &&
-			m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
-		/*
-		 * GoldSrc reserves entity slot zero for the local first-person
-		 * viewmodel. The Studio renderer may receive a copied cl_entity_t,
-		 * so pointer and model-index equality are not reliable identifiers.
-		 * StudioDrawModel only handles Studio models; the world itself is a
-		 * brush model and cannot be mistaken for this viewmodel here.
-		 */
-		qboolean sameViewModelEntity = m_pCurrentEntity &&
-			m_pCurrentEntity->index == 0;
-		qboolean isViewModel = sameViewModelEntity || sameEventModelIndex ||
-			( viewmodel &&
-				( m_pCurrentEntity == viewmodel || sameViewModelModel ||
-					sameViewModelIndex ) );
-
+		if( Trail3D_CrowbarCapturePending() && isViewModel &&
+			!s_reportedViewModelForCapture )
 		{
-			static qboolean s_reportedViewModelForCapture = false;
-			if( !Trail3D_CrowbarCapturePending() )
-				s_reportedViewModelForCapture = false;
-			else if( sameViewModelEntity && !s_reportedViewModelForCapture )
-			{
-				s_reportedViewModelForCapture = true;
-				gEngfuncs.Con_Printf(
-					"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\n",
-					m_pCurrentEntity->index,
-					m_pCurrentEntity->curstate.modelindex,
-					expectedModelIndex,
-					m_pStudioHeader ? m_pStudioHeader->numbones : 0 );
-			}
+			s_reportedViewModelForCapture = true;
+			gEngfuncs.Con_Printf(
+				"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\\n",
+				m_pCurrentEntity->index,
+				m_pCurrentEntity->curstate.modelindex,
+				expectedModelIndex,
+				m_pStudioHeader ? m_pStudioHeader->numbones : 0 );
 		}
 		if( Trail3D_CrowbarCapturePending() && isViewModel &&
 			m_pStudioHeader && m_pStudioHeader->numbones > 0 &&
