@@ -780,6 +780,7 @@ void Trail3D_ClientReset( void )
 	s_npcTestTrail = NULL;
 	s_meleeTrail = NULL;
 	s_meleeCaptureActive = false;
+	s_meleeCaptureLogged = false;
 	s_meleeSequence = -1;
 	s_meleeModelIndex = 0;
 	s_meleeLastFrame = -1;
