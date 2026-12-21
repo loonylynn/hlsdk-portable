@@ -32,9 +32,11 @@ cl_trail3d_melee 1
 - `cl_trail3d_melee`: draws a brief swept ribbon arc for the local player's
   crowbar attack event.
 
-The Trail3D extension and `sprites/laserbeam.spr` are required for all
-Trail3D ribbons in this SDK integration. The stock Half-Life weapon precache
-already loads this sprite; worldspawn also precaches it for consistency.
+The Trail3D engine extension is required for these effects.
+`sprites/laserbeam.spr` is used by the textured bullet and NPC attachment
+ribbons; the procedural melee blade sweep does not need a sprite. The stock
+Half-Life weapon precache already loads this sprite; worldspawn also precaches
+it for consistency.
 
 ## Test commands
 
