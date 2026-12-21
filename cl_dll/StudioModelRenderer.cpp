@@ -1734,11 +1734,16 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 		StudioSetupBones();
 	}
 
-	// Capture the real, post-skinning first-person crowbar pose. The swing
-	// event only arms capture; this point is reached after the current
-	// viewmodel sequence has been evaluated into the Studio bone matrices.
-	if( ( flags & STUDIO_RENDER ) && m_pCurrentEntity &&
-		gEngfuncs.GetViewModel && m_pCurrentEntity == gEngfuncs.GetViewModel() &&
+	// Capture the real, post-skinning first-person crowbar pose. The viewmodel
+	// can be exposed through a copied cl_entity_t in some render paths, so
+	// accept pointer identity or the same viewmodel entity/model pair.
+	cl_entity_t *viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+	qboolean isViewModel = viewmodel &&
+		( m_pCurrentEntity == viewmodel ||
+			( m_pCurrentEntity && m_pCurrentEntity->index == viewmodel->index &&
+				m_pCurrentEntity->curstate.modelindex == viewmodel->curstate.modelindex ) );
+
+	if( ( flags & STUDIO_RENDER ) && m_pCurrentEntity && isViewModel &&
 		Trail3D_CrowbarCapturePending() && m_pStudioHeader &&
 		m_plighttransform && m_pStudioHeader->numbones > 0 )
 	{
