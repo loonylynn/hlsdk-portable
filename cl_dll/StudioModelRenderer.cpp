@@ -2511,10 +2511,34 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 		qboolean sameEventModelIndex = expectedModelIndex > 0 &&
 			m_pCurrentEntity &&
 			m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
-		qboolean isViewModel = sameEventModelIndex ||
+		/*
+		 * GoldSrc reserves entity slot zero for the local first-person
+		 * viewmodel. The Studio renderer may receive a copied cl_entity_t,
+		 * so pointer and model-index equality are not reliable identifiers.
+		 * StudioDrawModel only handles Studio models; the world itself is a
+		 * brush model and cannot be mistaken for this viewmodel here.
+		 */
+		qboolean sameViewModelEntity = m_pCurrentEntity &&
+			m_pCurrentEntity->index == 0;
+		qboolean isViewModel = sameViewModelEntity || sameEventModelIndex ||
 			( viewmodel &&
 				( m_pCurrentEntity == viewmodel || sameViewModelModel ||
 					sameViewModelIndex ) );
+
+		if( Trail3D_CrowbarCapturePending() && sameViewModelEntity )
+		{
+			static int s_lastViewModelDiagnosticFrame = -1;
+			if( s_lastViewModelDiagnosticFrame != m_nFrameCount )
+			{
+				s_lastViewModelDiagnosticFrame = m_nFrameCount;
+				gEngfuncs.Con_Printf(
+					"[Trail3D] Viewmodel renderer reached: entity %d, model %d, expected %d, bones %d.\\n",
+					m_pCurrentEntity->index,
+					m_pCurrentEntity->curstate.modelindex,
+					expectedModelIndex,
+					m_pStudioHeader ? m_pStudioHeader->numbones : 0 );
+			}
+		}
 
 		if( Trail3D_CrowbarCapturePending() && isViewModel &&
 			m_pStudioHeader && m_pStudioHeader->numbones > 0 &&
