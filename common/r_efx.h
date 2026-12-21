@@ -114,6 +114,50 @@ typedef struct tempent_s
 
 typedef struct efx_api_s efx_api_t;
 
+/*
+ * Xash3D FWGS runtime ribbon trails. This extension is appended to the EFX
+ * table; legacy BEAM and TEMPENTITY entries keep their original offsets.
+ */
+#define TRAIL3D_MAX_POINTS 64
+#define TRAIL3D_MAX_KEYS   8
+
+#define TRAIL3D_F_FOLLOW_ENTITY (1 << 0)
+#define TRAIL3D_F_ADDITIVE      (1 << 1)
+#define TRAIL3D_F_LOCAL         (1 << 2)
+#define TRAIL3D_F_LIMIT_LENGTH  (1 << 3)
+#define TRAIL3D_F_TILE          (1 << 4)
+#define TRAIL3D_F_PIN_UV        (1 << 5)
+#define TRAIL3D_F_BLADE_SWEEP   (1 << 6) // samples are paired blade base/tip poses
+
+typedef struct trail3d_s TRAIL3D;
+
+typedef struct trail3d_curve_key_s
+{
+	float t;       // normalized distance from head (0) to tail (1)
+	float value;
+} trail3d_curve_key_t;
+
+typedef struct trail3d_color_key_s
+{
+	float t;       // normalized distance from head (0) to tail (1)
+	float color[4];
+} trail3d_color_key_t;
+
+typedef struct trail3d_params_s
+{
+	int entityIndex;        // 0 = explicit points; otherwise follow client entity
+	int attachment;         // 0 = entity origin; 1..4 = Studio attachment
+	int modelIndex;         // valid precached sprite model index (required)
+	int frame;
+	int flags;              // TRAIL3D_F_*
+	float width;            // world units
+	float lifetime;         // seconds; ignored with TRAIL3D_F_LIMIT_LENGTH
+	float max_length;       // world units; used with TRAIL3D_F_LIMIT_LENGTH
+	float min_section_length;
+	float tiling_multiplier;
+	float color[4];         // RGBA multiplier; all-zero input defaults to white
+} trail3d_params_t;
+
 struct efx_api_s
 {
 	particle_t	*(*R_AllocParticle)( void (*callback)( struct particle_s *particle, float frametime ));
@@ -190,6 +234,19 @@ struct efx_api_s
 	short		(*R_LookupColor)( unsigned char r, unsigned char g, unsigned char b );
 	void		(*R_DecalRemoveAll)( int textureIndex ); // textureIndex points to the decal index in the array, not the actual texture index.
 	void		(*R_FireCustomDecal)( int textureIndex, int entity, int modelIndex, float *position, int flags, float scale );
+	// Xash3D FWGS runtime Trail3D API. Existing beam functions above remain unchanged.
+	TRAIL3D *(*R_Trail3DCreate)( const trail3d_params_t *params );
+	void (*R_Trail3DAddPoint)( TRAIL3D *trail, const float *origin, const float *up );
+	void (*R_Trail3DSetEntity)( TRAIL3D *trail, int entityIndex, int attachment );
+	void (*R_Trail3DSetEmitting)( TRAIL3D *trail, int emitting );
+	void (*R_Trail3DSetWidth)( TRAIL3D *trail, float width );
+	void (*R_Trail3DSetColor)( TRAIL3D *trail, const float *color );
+	void (*R_Trail3DSetWidthCurve)( TRAIL3D *trail, const trail3d_curve_key_t *keys, int count );
+	void (*R_Trail3DSetColorGradient)( TRAIL3D *trail, const trail3d_color_key_t *keys, int count );
+	void (*R_Trail3DClear)( TRAIL3D *trail );
+	void (*R_Trail3DDestroy)( TRAIL3D *trail );
+	// Append-only extension: add a paired base/tip pose to a blade-sweep trail.
+	void (*R_Trail3DAddSegment)( TRAIL3D *trail, const float *base, const float *tip );
 };
 
 #endif//R_EFX_H

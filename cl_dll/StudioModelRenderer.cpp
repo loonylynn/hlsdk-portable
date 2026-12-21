@@ -32,6 +32,7 @@
 
 #include "StudioModelRenderer.h"
 #include "GameStudioModelRenderer.h"
+#include "trail3d_client.h"
 #include "ragdoll.h"
 
 // Global engine <-> studio model rendering code interface
@@ -573,6 +574,890 @@ const char *legs_bones[] =
 	"Bip01 R Leg1",
 	"Bip01 R Foot" 
 };
+
+
+/*
+ * Trail3D melee weapon geometry sampling.
+ *
+ * GoldSrc MDLs store vertex/mesh/triangle-command offsets relative to the
+ * studio header. The sampler parses the active bodygroup's triangle strips
+ * and fans, splits the mesh into connected components, then selects the most
+ * weapon-like component (long, narrow, and attached to relatively few bones).
+ *
+ * No bone names, sequence names, sockets, or animation edits are required.
+ * The selected component's vertices are transformed through their own live
+ * Studio bone matrices every rendered frame.
+ */
+#define TRAIL3D_CROWBAR_MAX_VERTS MAXSTUDIOVERTS
+
+static vec3_t s_trail3dCrowbarVerts[TRAIL3D_CROWBAR_MAX_VERTS];
+static byte s_trail3dCrowbarVertBones[TRAIL3D_CROWBAR_MAX_VERTS];
+static int s_trail3dCrowbarVertCount;
+static model_t *s_trail3dCrowbarGeometryModel;
+static studiohdr_t *s_trail3dCrowbarGeometryHeader;
+static int s_trail3dCrowbarGeometryModelIndex = -1;
+static int s_trail3dCrowbarGeometryBody = -1;
+static qboolean s_trail3dCrowbarGeometryAttempted;
+static qboolean s_trail3dCrowbarGeometryReady;
+static float s_trail3dCrowbarAxis[3];
+static float s_trail3dCrowbarBaseProjection;
+static float s_trail3dCrowbarTipProjection;
+static float s_trail3dCrowbarSliceWidth;
+
+/* Scratch storage is static to avoid large per-frame stack allocations. */
+static int s_trail3dCrowbarParents[MAXSTUDIOVERTS];
+static byte s_trail3dCrowbarRanks[MAXSTUDIOVERTS];
+static byte s_trail3dCrowbarReferenced[MAXSTUDIOVERTS];
+static int s_trail3dCrowbarComponentCounts[MAXSTUDIOVERTS];
+static byte s_trail3dCrowbarRootProcessed[MAXSTUDIOVERTS];
+static double s_trail3dCrowbarComponentSums[MAXSTUDIOVERTS][3];
+static unsigned int s_trail3dCrowbarComponentBones[MAXSTUDIOVERTS][4];
+
+static qboolean StudioCrowbarHeaderRangeValid(
+	const studiohdr_t *header, int offset, unsigned int bytes )
+{
+	if( !header || header->length <= 0 || offset <= 0 ||
+		offset > header->length )
+		return false;
+
+	return bytes <= (unsigned int)( header->length - offset );
+}
+
+static int StudioCrowbarFindRoot( int *parents, int vertex )
+{
+	int root = vertex;
+
+	while( parents[root] != root )
+		root = parents[root];
+
+	while( parents[vertex] != vertex )
+	{
+		int next = parents[vertex];
+		parents[vertex] = root;
+		vertex = next;
+	}
+
+	return root;
+}
+
+static void StudioCrowbarUnion(
+	int *parents, byte *ranks, int first, int second )
+{
+	int rootFirst = StudioCrowbarFindRoot( parents, first );
+	int rootSecond = StudioCrowbarFindRoot( parents, second );
+
+	if( rootFirst == rootSecond )
+		return;
+
+	if( ranks[rootFirst] < ranks[rootSecond] )
+		parents[rootFirst] = rootSecond;
+	else if( ranks[rootFirst] > ranks[rootSecond] )
+		parents[rootSecond] = rootFirst;
+	else
+	{
+		parents[rootSecond] = rootFirst;
+		++ranks[rootFirst];
+	}
+}
+
+/*
+ * GoldSrc triangle commands are signed counts followed by
+ * mstudiotrivert_t entries and a zero terminator. Positive counts are strips;
+ * negative counts are fans. All vertices in one primitive belong to the same
+ * connected surface component, so joining them to the first index is enough
+ * to recover connectivity without rebuilding triangle winding.
+ */
+static qboolean StudioCrowbarConnectMesh(
+	const studiohdr_t *header,
+	const mstudiomesh_t *mesh,
+	int vertexCount,
+	int *parents,
+	byte *ranks,
+	byte *referenced )
+{
+	const byte *headerBytes;
+	int offset;
+	int triangleCount = 0;
+	int commandCount = 0;
+
+	if( !header || !mesh || vertexCount <= 0 ||
+		mesh->numtris <= 0 || mesh->numtris > MAXSTUDIOTRIANGLES ||
+		mesh->triindex <= 0 )
+		return false;
+
+	headerBytes = (const byte *)header;
+	offset = mesh->triindex;
+
+	for( ;; )
+	{
+		short signedCount;
+		int primitiveVertexCount;
+		int firstVertex;
+		int vertex;
+		unsigned int primitiveBytes;
+		const mstudiotrivert_t *triangleVertices;
+
+		if( !StudioCrowbarHeaderRangeValid(
+				header, offset, sizeof( short ) ) )
+			return false;
+
+		memcpy( &signedCount, headerBytes + offset, sizeof( signedCount ) );
+		offset += sizeof( short );
+
+		if( signedCount == 0 )
+			break;
+
+		primitiveVertexCount = signedCount < 0 ?
+			-(int)signedCount : (int)signedCount;
+
+		if( primitiveVertexCount < 3 ||
+			primitiveVertexCount > MAXSTUDIOTRIANGLES * 3 )
+			return false;
+
+		primitiveBytes = (unsigned int)primitiveVertexCount *
+			(unsigned int)sizeof( mstudiotrivert_t );
+		if( !StudioCrowbarHeaderRangeValid(
+				header, offset, primitiveBytes ) )
+			return false;
+
+		triangleVertices = (const mstudiotrivert_t *)( headerBytes + offset );
+		firstVertex = triangleVertices[0].vertindex;
+		if( firstVertex < 0 || firstVertex >= vertexCount )
+			return false;
+
+		for( vertex = 0; vertex < primitiveVertexCount; ++vertex )
+		{
+			int vertexIndex = triangleVertices[vertex].vertindex;
+
+			if( vertexIndex < 0 || vertexIndex >= vertexCount )
+				return false;
+
+			referenced[vertexIndex] = 1;
+			if( vertex != 0 )
+				StudioCrowbarUnion(
+					parents, ranks, firstVertex, vertexIndex );
+		}
+
+		triangleCount += primitiveVertexCount - 2;
+		if( triangleCount > mesh->numtris )
+			return false;
+
+		offset += (int)primitiveBytes;
+		++commandCount;
+		if( commandCount > MAXSTUDIOTRIANGLES )
+			return false;
+	}
+
+	return triangleCount == mesh->numtris;
+}
+
+static int StudioCrowbarCountBones( const unsigned int mask[4] )
+{
+	int count = 0;
+	int word;
+
+	for( word = 0; word < 4; ++word )
+	{
+		unsigned int bits = mask[word];
+		while( bits )
+		{
+			bits &= bits - 1;
+			++count;
+		}
+	}
+
+	return count;
+}
+
+static qboolean StudioCrowbarBuildGeometry( CStudioModelRenderer *renderer )
+{
+	studiohdr_t *header;
+	const byte *headerBytes;
+	int bodypart;
+	int bodyValue;
+	float bestScore = -1.0f;
+
+	if( !renderer || !renderer->m_pStudioHeader ||
+		!renderer->m_pRenderModel || !renderer->m_pCurrentEntity ||
+		!renderer->m_plighttransform || !IEngineStudio.StudioSetupModel )
+		return false;
+
+	header = renderer->m_pStudioHeader;
+	headerBytes = (const byte *)header;
+	bodyValue = renderer->m_pCurrentEntity->curstate.body;
+
+	s_trail3dCrowbarGeometryAttempted = true;
+	s_trail3dCrowbarGeometryReady = false;
+	s_trail3dCrowbarVertCount = 0;
+	s_trail3dCrowbarGeometryModel = renderer->m_pRenderModel;
+	s_trail3dCrowbarGeometryHeader = header;
+	s_trail3dCrowbarGeometryModelIndex =
+		renderer->m_pCurrentEntity->curstate.modelindex;
+	s_trail3dCrowbarGeometryBody = bodyValue;
+
+	if( header->numbones <= 0 || header->numbones > MAXSTUDIOBONES ||
+		header->numbodyparts <= 0 ||
+		header->numbodyparts > MAXSTUDIOBODYPARTS ||
+		!StudioCrowbarHeaderRangeValid(
+			header, header->bodypartindex,
+			(unsigned int)header->numbodyparts *
+				(unsigned int)sizeof( mstudiobodyparts_t ) ) )
+		return false;
+
+	for( bodypart = 0; bodypart < header->numbodyparts; ++bodypart )
+	{
+		mstudiomodel_t *submodel = NULL;
+		mstudiobodyparts_t *body = NULL;
+		const vec3_t *vertices;
+		const byte *vertexBones;
+		mstudiomesh_t *meshes;
+		const byte *bodypartsBytes = headerBytes + header->bodypartindex;
+		long bodyOffset;
+		long modelArrayOffset;
+		long submodelOffset;
+		unsigned int vertexBytes;
+		int vertex;
+		int mesh;
+		int totalReferenced = 0;
+		double totalSum[3] = { 0.0, 0.0, 0.0 };
+
+		IEngineStudio.StudioSetupModel(
+			bodypart, (void **)&body, (void **)&submodel );
+
+		if( !body || !submodel )
+			continue;
+
+		bodyOffset = (long)((const byte *)body - bodypartsBytes);
+		if( bodyOffset < 0 ||
+			(unsigned long)bodyOffset >=
+				(unsigned long)header->numbodyparts *
+					sizeof( mstudiobodyparts_t ) )
+			continue;
+
+		if( body->nummodels <= 0 ||
+			body->nummodels > MAXSTUDIOMODELS ||
+			body->modelindex <= 0 ||
+			!StudioCrowbarHeaderRangeValid(
+				header, body->modelindex,
+				(unsigned int)body->nummodels *
+					(unsigned int)sizeof( mstudiomodel_t ) ) )
+			continue;
+
+		modelArrayOffset = (long)body->modelindex;
+		submodelOffset = (long)((const byte *)submodel - headerBytes);
+		if( submodelOffset < modelArrayOffset ||
+			submodelOffset >= modelArrayOffset +
+				(long)body->nummodels * (long)sizeof( mstudiomodel_t ) ||
+			( submodelOffset - modelArrayOffset ) %
+				(long)sizeof( mstudiomodel_t ) != 0 )
+			continue;
+
+		if( submodel->numverts < 8 ||
+			submodel->numverts > TRAIL3D_CROWBAR_MAX_VERTS ||
+			submodel->nummesh <= 0 ||
+			submodel->nummesh > MAXSTUDIOMESHES )
+			continue;
+
+		vertexBytes = (unsigned int)submodel->numverts *
+			(unsigned int)sizeof( vec3_t );
+		if( !StudioCrowbarHeaderRangeValid(
+				header, submodel->vertindex, vertexBytes ) ||
+			!StudioCrowbarHeaderRangeValid(
+				header, submodel->vertinfoindex,
+				(unsigned int)submodel->numverts *
+					(unsigned int)sizeof( byte ) ) ||
+			!StudioCrowbarHeaderRangeValid(
+				header, submodel->meshindex,
+				(unsigned int)submodel->nummesh *
+					(unsigned int)sizeof( mstudiomesh_t ) ) )
+			continue;
+
+		vertices = (const vec3_t *)( headerBytes + submodel->vertindex );
+		vertexBones = (const byte *)( headerBytes + submodel->vertinfoindex );
+		meshes = (mstudiomesh_t *)( headerBytes + submodel->meshindex );
+
+		memset( s_trail3dCrowbarComponentCounts, 0,
+			sizeof( s_trail3dCrowbarComponentCounts ) );
+		memset( s_trail3dCrowbarRootProcessed, 0,
+			sizeof( s_trail3dCrowbarRootProcessed ) );
+		memset( s_trail3dCrowbarComponentSums, 0,
+			sizeof( s_trail3dCrowbarComponentSums ) );
+		memset( s_trail3dCrowbarComponentBones, 0,
+			sizeof( s_trail3dCrowbarComponentBones ) );
+
+		for( vertex = 0; vertex < submodel->numverts; ++vertex )
+		{
+			if( vertexBones[vertex] >= header->numbones )
+				break;
+
+			s_trail3dCrowbarParents[vertex] = vertex;
+			s_trail3dCrowbarRanks[vertex] = 0;
+			s_trail3dCrowbarReferenced[vertex] = 0;
+		}
+		if( vertex != submodel->numverts )
+			continue;
+
+		for( mesh = 0; mesh < submodel->nummesh; ++mesh )
+		{
+			if( meshes[mesh].numtris <= 0 )
+				continue;
+
+			if( !StudioCrowbarConnectMesh(
+					header, &meshes[mesh], submodel->numverts,
+					s_trail3dCrowbarParents, s_trail3dCrowbarRanks,
+					s_trail3dCrowbarReferenced ) )
+			{
+				// Do not build a trail from partially decoded topology.
+				totalReferenced = 0;
+				break;
+			}
+		}
+		if( mesh < submodel->nummesh )
+			continue;
+
+		/*
+		 * Build component statistics. Vertices not referenced by triangles
+		 * are ignored, so loose exporter/helper points cannot become a blade.
+		 */
+		for( vertex = 0; vertex < submodel->numverts; ++vertex )
+		{
+			int root;
+			int bone;
+
+			if( !s_trail3dCrowbarReferenced[vertex] )
+				continue;
+
+			root = StudioCrowbarFindRoot(
+				s_trail3dCrowbarParents, vertex );
+			bone = vertexBones[vertex];
+
+			++s_trail3dCrowbarComponentCounts[root];
+			for( int axis = 0; axis < 3; ++axis )
+			{
+				s_trail3dCrowbarComponentSums[root][axis] +=
+					(double)vertices[vertex][axis];
+				totalSum[axis] += (double)vertices[vertex][axis];
+			}
+			s_trail3dCrowbarComponentBones[root][bone >> 5] |=
+				( 1U << ( bone & 31 ) );
+			++totalReferenced;
+		}
+
+		if( totalReferenced < 8 )
+			continue;
+
+		/*
+		 * A weapon component is usually more elongated and attached to fewer
+		 * bones than the first-person arms. Score every connected component;
+		 * do not assume the largest component or the first mesh is the weapon.
+		 */
+		for( vertex = 0; vertex < submodel->numverts; ++vertex )
+		{
+			int root;
+			int componentCount;
+			double covariance[3][3] = {
+				{ 0.0, 0.0, 0.0 },
+				{ 0.0, 0.0, 0.0 },
+				{ 0.0, 0.0, 0.0 }
+			};
+			float axis[3] = { 1.0f, 0.731f, 0.417f };
+			float minimum = 1.0e30f;
+			float maximum = -1.0e30f;
+			float minCenter[3] = { 0.0f, 0.0f, 0.0f };
+			float maxCenter[3] = { 0.0f, 0.0f, 0.0f };
+			int minCount = 0;
+			int maxCount = 0;
+			int row, column, sample;
+			float range;
+			float principalVariance;
+			float totalVariance;
+			float transverseVariance;
+			float aspect;
+			float otherCenter[3];
+			float minDistance;
+			float maxDistance;
+			float sliceWidth;
+			float score;
+			int boneCount;
+
+			if( !s_trail3dCrowbarReferenced[vertex] )
+				continue;
+
+			root = StudioCrowbarFindRoot(
+				s_trail3dCrowbarParents, vertex );
+			if( s_trail3dCrowbarRootProcessed[root] )
+				continue;
+			s_trail3dCrowbarRootProcessed[root] = 1;
+			componentCount = s_trail3dCrowbarComponentCounts[root];
+			if( componentCount < 8 )
+				continue;
+
+			{
+				double mean[3];
+				for( row = 0; row < 3; ++row )
+					mean[row] =
+						s_trail3dCrowbarComponentSums[root][row] /
+						(double)componentCount;
+
+				for( sample = 0; sample < submodel->numverts; ++sample )
+				{
+					double delta[3];
+					if( !s_trail3dCrowbarReferenced[sample] ||
+						StudioCrowbarFindRoot(
+							s_trail3dCrowbarParents, sample ) != root )
+						continue;
+
+					for( row = 0; row < 3; ++row )
+						delta[row] = (double)vertices[sample][row] -
+							mean[row];
+
+					for( row = 0; row < 3; ++row )
+						for( column = 0; column < 3; ++column )
+							covariance[row][column] +=
+								delta[row] * delta[column];
+				}
+
+				for( row = 0; row < 3; ++row )
+					for( column = 0; column < 3; ++column )
+						covariance[row][column] /=
+							(double)componentCount;
+			}
+
+			/*
+			 * Seed from the largest covariance diagonal. This avoids a fixed
+			 * starting vector accidentally being perpendicular to a straight,
+			 * axis-aligned replacement weapon.
+			 */
+			{
+				int seedAxis = 0;
+				if( covariance[1][1] > covariance[seedAxis][seedAxis] )
+					seedAxis = 1;
+				if( covariance[2][2] > covariance[seedAxis][seedAxis] )
+					seedAxis = 2;
+				axis[0] = axis[1] = axis[2] = 0.0f;
+				axis[seedAxis] = 1.0f;
+			}
+
+			/* Power iteration for the component's principal direction. */
+			for( sample = 0; sample < 32; ++sample )
+			{
+				float next[3];
+				float length;
+
+				for( row = 0; row < 3; ++row )
+					next[row] = (float)(
+						covariance[row][0] * axis[0] +
+						covariance[row][1] * axis[1] +
+						covariance[row][2] * axis[2] );
+
+				length = sqrtf(
+					next[0] * next[0] +
+					next[1] * next[1] +
+					next[2] * next[2] );
+				if( length < 0.0001f )
+					break;
+
+				for( row = 0; row < 3; ++row )
+					axis[row] = next[row] / length;
+			}
+
+			principalVariance = 0.0f;
+			for( row = 0; row < 3; ++row )
+				for( column = 0; column < 3; ++column )
+					principalVariance += (float)(
+						axis[row] * covariance[row][column] *
+						axis[column] );
+
+			totalVariance = (float)(
+				covariance[0][0] + covariance[1][1] +
+				covariance[2][2] );
+			transverseVariance = totalVariance - principalVariance;
+			if( principalVariance <= 0.0001f ||
+				transverseVariance < 0.0f )
+				continue;
+
+			for( sample = 0; sample < submodel->numverts; ++sample )
+			{
+				float projection;
+				if( !s_trail3dCrowbarReferenced[sample] ||
+					StudioCrowbarFindRoot(
+						s_trail3dCrowbarParents, sample ) != root )
+					continue;
+
+				projection =
+					vertices[sample][0] * axis[0] +
+					vertices[sample][1] * axis[1] +
+					vertices[sample][2] * axis[2];
+				if( projection < minimum ) minimum = projection;
+				if( projection > maximum ) maximum = projection;
+			}
+
+			range = maximum - minimum;
+			if( range < 3.0f )
+				continue;
+
+			aspect = sqrtf(
+				principalVariance /
+				( transverseVariance * 0.5f + 0.0001f ) );
+			boneCount = StudioCrowbarCountBones(
+				s_trail3dCrowbarComponentBones[root] );
+			if( boneCount < 1 )
+				continue;
+
+			/* Prefer a long, slender object with a small bone footprint. */
+			score = range * ( aspect / ( aspect + 1.0f ) ) /
+				sqrtf( (float)boneCount );
+
+			sliceWidth = range * 0.065f;
+			if( sliceWidth < 1.0f )
+				sliceWidth = 1.0f;
+
+			for( sample = 0; sample < submodel->numverts; ++sample )
+			{
+				float projection;
+				if( !s_trail3dCrowbarReferenced[sample] ||
+					StudioCrowbarFindRoot(
+						s_trail3dCrowbarParents, sample ) != root )
+					continue;
+
+				projection =
+					vertices[sample][0] * axis[0] +
+					vertices[sample][1] * axis[1] +
+					vertices[sample][2] * axis[2];
+
+				if( projection <= minimum + sliceWidth )
+				{
+					for( row = 0; row < 3; ++row )
+						minCenter[row] += vertices[sample][row];
+					++minCount;
+				}
+				if( projection >= maximum - sliceWidth )
+				{
+					for( row = 0; row < 3; ++row )
+						maxCenter[row] += vertices[sample][row];
+					++maxCount;
+				}
+			}
+
+			if( minCount <= 0 || maxCount <= 0 )
+				continue;
+
+			for( row = 0; row < 3; ++row )
+			{
+				minCenter[row] /= (float)minCount;
+				maxCenter[row] /= (float)maxCount;
+			}
+
+			/*
+			 * The end nearest the rest of the viewmodel is treated as the
+			 * grip-side base. If the model contains no other geometry, use
+			 * the MDL origin as the fallback reference.
+			 */
+			if( totalReferenced > componentCount )
+			{
+				for( row = 0; row < 3; ++row )
+					otherCenter[row] = (float)(
+						( totalSum[row] -
+							s_trail3dCrowbarComponentSums[root][row] ) /
+						(double)( totalReferenced - componentCount ) );
+			}
+			else
+			{
+				otherCenter[0] = 0.0f;
+				otherCenter[1] = 0.0f;
+				otherCenter[2] = 0.0f;
+			}
+
+			minDistance =
+				( minCenter[0] - otherCenter[0] ) *
+					( minCenter[0] - otherCenter[0] ) +
+				( minCenter[1] - otherCenter[1] ) *
+					( minCenter[1] - otherCenter[1] ) +
+				( minCenter[2] - otherCenter[2] ) *
+					( minCenter[2] - otherCenter[2] );
+			maxDistance =
+				( maxCenter[0] - otherCenter[0] ) *
+					( maxCenter[0] - otherCenter[0] ) +
+				( maxCenter[1] - otherCenter[1] ) *
+					( maxCenter[1] - otherCenter[1] ) +
+				( maxCenter[2] - otherCenter[2] ) *
+					( maxCenter[2] - otherCenter[2] );
+
+			if( score > bestScore )
+			{
+				int selected = 0;
+				const qboolean baseAtMinimum =
+					minDistance <= maxDistance;
+				const float proximal = baseAtMinimum ? minimum : maximum;
+				const float distal = baseAtMinimum ? maximum : minimum;
+
+				for( sample = 0; sample < submodel->numverts; ++sample )
+				{
+					if( !s_trail3dCrowbarReferenced[sample] ||
+						StudioCrowbarFindRoot(
+							s_trail3dCrowbarParents, sample ) != root )
+						continue;
+
+					VectorCopy( vertices[sample],
+						s_trail3dCrowbarVerts[selected] );
+					s_trail3dCrowbarVertBones[selected] =
+						vertexBones[sample];
+					++selected;
+				}
+
+				if( selected < 8 )
+					continue;
+
+				s_trail3dCrowbarVertCount = selected;
+				for( row = 0; row < 3; ++row )
+					s_trail3dCrowbarAxis[row] =
+						baseAtMinimum ? axis[row] : -axis[row];
+
+				/*
+				 * Keep the near-grip quarter out of the effect and sample
+				 * almost to the far end. The result is a two-point blade span.
+				 */
+				s_trail3dCrowbarBaseProjection =
+					proximal + ( distal - proximal ) * 0.22f;
+				s_trail3dCrowbarTipProjection =
+					distal - ( distal - proximal ) * 0.035f;
+				s_trail3dCrowbarSliceWidth = sliceWidth;
+				bestScore = score;
+			}
+		}
+	}
+
+	if( bestScore < 0.0f || s_trail3dCrowbarVertCount < 8 )
+		return false;
+
+	s_trail3dCrowbarGeometryReady = true;
+	gEngfuncs.Con_Printf(
+		"[Trail3D] Isolated replacement weapon geometry: %d connected vertices; automatic blade axis; no bone-name requirements.\n",
+		s_trail3dCrowbarVertCount );
+
+	return true;
+}
+
+static qboolean StudioCrowbarSampleSlice(
+	CStudioModelRenderer *renderer,
+	float projection,
+	float output[3] )
+{
+	float sum[3] = { 0.0f, 0.0f, 0.0f };
+	int count = 0;
+	int vertex;
+	int nearest = -1;
+	float nearestDistance = 1.0e30f;
+
+	for( vertex = 0; vertex < s_trail3dCrowbarVertCount; ++vertex )
+	{
+		const vec3_t *local = &s_trail3dCrowbarVerts[vertex];
+		int bone = s_trail3dCrowbarVertBones[vertex];
+		float currentProjection =
+			(*local)[0] * s_trail3dCrowbarAxis[0] +
+			(*local)[1] * s_trail3dCrowbarAxis[1] +
+			(*local)[2] * s_trail3dCrowbarAxis[2];
+		float distance = fabsf( currentProjection - projection );
+
+		if( distance < nearestDistance )
+		{
+			nearestDistance = distance;
+			nearest = vertex;
+		}
+
+		if( distance > s_trail3dCrowbarSliceWidth )
+			continue;
+
+		{
+			vec3_t world;
+			VectorTransform(
+				*local, (*renderer->m_plighttransform)[bone], world );
+			sum[0] += world[0];
+			sum[1] += world[1];
+			sum[2] += world[2];
+			++count;
+		}
+	}
+
+	if( count == 0 && nearest >= 0 )
+	{
+		vec3_t world;
+		int bone = s_trail3dCrowbarVertBones[nearest];
+		VectorTransform(
+			s_trail3dCrowbarVerts[nearest],
+			(*renderer->m_plighttransform)[bone], world );
+		VectorCopy( world, output );
+		return true;
+	}
+
+	if( count <= 0 )
+		return false;
+
+	output[0] = sum[0] / (float)count;
+	output[1] = sum[1] / (float)count;
+	output[2] = sum[2] / (float)count;
+	return true;
+}
+
+static qboolean StudioCrowbarGetBladeSpan(
+	CStudioModelRenderer *renderer,
+	float bladeBase[3],
+	float bladeTip[3] )
+{
+	model_t *model;
+	studiohdr_t *header;
+	int modelIndex;
+	int bodyValue;
+
+	if( !renderer || !renderer->m_pCurrentEntity ||
+		!renderer->m_pRenderModel || !renderer->m_pStudioHeader )
+		return false;
+
+	model = renderer->m_pRenderModel;
+	header = renderer->m_pStudioHeader;
+	modelIndex = renderer->m_pCurrentEntity->curstate.modelindex;
+	bodyValue = renderer->m_pCurrentEntity->curstate.body;
+
+	if( !s_trail3dCrowbarGeometryAttempted ||
+		s_trail3dCrowbarGeometryModel != model ||
+		s_trail3dCrowbarGeometryHeader != header ||
+		s_trail3dCrowbarGeometryModelIndex != modelIndex ||
+		s_trail3dCrowbarGeometryBody != bodyValue )
+	{
+		if( !StudioCrowbarBuildGeometry( renderer ) )
+			return false;
+	}
+
+	if( !s_trail3dCrowbarGeometryReady )
+		return false;
+
+	return StudioCrowbarSampleSlice(
+			renderer, s_trail3dCrowbarBaseProjection, bladeBase ) &&
+		StudioCrowbarSampleSlice(
+			renderer, s_trail3dCrowbarTipProjection, bladeTip );
+}
+
+
+void CStudioModelRenderer::CaptureTrail3DPose( void )
+{
+	cl_entity_t *viewmodel;
+	int expectedModelIndex;
+	qboolean sameViewModelEntity;
+	qboolean isViewModel;
+	static qboolean s_reportedViewModelForCapture = false;
+
+	if( !Trail3D_CrowbarCapturePending() )
+	{
+		s_reportedViewModelForCapture = false;
+		return;
+	}
+
+	if( !m_pCurrentEntity || !m_pRenderModel || !m_pStudioHeader )
+		return;
+
+	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+	expectedModelIndex = Trail3D_CrowbarCaptureModelIndex();
+	sameViewModelEntity = viewmodel &&
+		( m_pCurrentEntity == viewmodel ||
+			m_pCurrentEntity->index == viewmodel->index );
+	isViewModel = sameViewModelEntity && expectedModelIndex > 0 &&
+		m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
+
+	if( !isViewModel )
+		return;
+
+	if( !s_reportedViewModelForCapture )
+	{
+		s_reportedViewModelForCapture = true;
+		gEngfuncs.Con_Printf(
+			"[Trail3D] Viewmodel pose source reached: entity %d, model %d, expected %d, bones %d.\n",
+			m_pCurrentEntity->index,
+			m_pCurrentEntity->curstate.modelindex,
+			expectedModelIndex,
+			m_pStudioHeader->numbones );
+	}
+
+	if( m_pStudioHeader->numbones <= 0 ||
+		m_pStudioHeader->numbones > MAXSTUDIOBONES ||
+		!m_plighttransform )
+		return;
+
+	{
+		vec3_t bladeBase, bladeTip;
+		int sequence = m_pCurrentEntity->curstate.sequence;
+		float sequenceDuration = 0.45f;
+
+		if( !StudioCrowbarGetBladeSpan( this, bladeBase, bladeTip ) )
+		{
+			static model_t *s_lastCrowbarGeometryWarning = NULL;
+			if( s_lastCrowbarGeometryWarning != m_pRenderModel )
+			{
+				s_lastCrowbarGeometryWarning = m_pRenderModel;
+				gEngfuncs.Con_Printf(
+					"[Trail3D] Could not derive a blade span from %s Studio mesh data.\n",
+					m_pRenderModel ? m_pRenderModel->name : "viewmodel" );
+			}
+			return;
+		}
+
+		if( sequence >= 0 && sequence < m_pStudioHeader->numseq &&
+			m_pStudioHeader->seqindex > 0 )
+		{
+			mstudioseqdesc_t *sequences = (mstudioseqdesc_t *)
+				( (byte *)m_pStudioHeader + m_pStudioHeader->seqindex );
+			mstudioseqdesc_t *sequenceDesc = &sequences[sequence];
+			float playbackRate = fabsf( m_pCurrentEntity->curstate.framerate );
+			if( playbackRate < 0.01f )
+				playbackRate = 1.0f;
+			if( sequenceDesc->fps > 0.0f && sequenceDesc->numframes > 1 )
+				sequenceDuration = (float)( sequenceDesc->numframes - 1 ) /
+					( sequenceDesc->fps * playbackRate );
+		}
+
+		Trail3D_CaptureCrowbarPose(
+			bladeBase, bladeTip, sequence, sequenceDuration,
+			m_nFrameCount, m_pCurrentEntity->curstate.modelindex,
+			m_pStudioHeader->numbones,
+			&(*m_plighttransform)[0][0][0] );
+	}
+}
+
+void CStudioModelRenderer::CaptureTrail3DFromBuiltInRenderer(
+	cl_entity_t *entity, model_t *model, studiohdr_t *studioHeader )
+{
+	cl_entity_t *savedEntity;
+	model_t *savedModel;
+	studiohdr_t *savedHeader;
+	int savedFrameCount;
+	double savedTime, savedOldTime;
+
+	if( !Trail3D_CrowbarCapturePending() || !entity || !model ||
+		!studioHeader || !m_plighttransform )
+		return;
+
+	savedEntity = m_pCurrentEntity;
+	savedModel = m_pRenderModel;
+	savedHeader = m_pStudioHeader;
+	savedFrameCount = m_nFrameCount;
+	savedTime = m_clTime;
+	savedOldTime = m_clOldTime;
+
+	m_pCurrentEntity = entity;
+	m_pRenderModel = model;
+	m_pStudioHeader = studioHeader;
+
+	if( IEngineStudio.GetTimes )
+		IEngineStudio.GetTimes( &m_nFrameCount, &m_clTime, &m_clOldTime );
+
+	CaptureTrail3DPose();
+
+	m_pCurrentEntity = savedEntity;
+	m_pRenderModel = savedModel;
+	m_pStudioHeader = savedHeader;
+	m_nFrameCount = savedFrameCount;
+	m_clTime = savedTime;
+	m_clOldTime = savedOldTime;
+}
 
 /*
 ====================
@@ -1656,6 +2541,10 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 {
 	alight_t lighting;
 	vec3_t dir;
+	cl_entity_t *viewmodel;
+	int expectedModelIndex;
+	qboolean sameViewModelEntity;
+	qboolean isViewModel;
 
 	m_pCurrentEntity = IEngineStudio.GetCurrentEntity();
 	IEngineStudio.GetTimes( &m_nFrameCount, &m_clTime, &m_clOldTime );
@@ -1699,6 +2588,24 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	IEngineStudio.StudioSetHeader( m_pStudioHeader );
 	IEngineStudio.SetRenderModel( m_pRenderModel );
 
+	/*
+	 * Resolve the active viewmodel before the ordinary bbox early-out. A
+	 * first-person weapon can be rejected by the world-space bbox test even
+	 * though its Studio pose is needed for the melee sweep capture.
+	 */
+	viewmodel = gEngfuncs.GetViewModel ? gEngfuncs.GetViewModel() : NULL;
+	expectedModelIndex = Trail3D_CrowbarCaptureModelIndex();
+	/*
+	 * Identify the actual viewmodel entity. Matching only its model index can
+	 * accidentally accept another Studio entity that happens to use the same
+	 * model; the viewmodel entity index is local-player-index + 1, not zero.
+	 */
+	sameViewModelEntity = viewmodel && m_pCurrentEntity &&
+		( m_pCurrentEntity == viewmodel ||
+			m_pCurrentEntity->index == viewmodel->index );
+	isViewModel = sameViewModelEntity && expectedModelIndex > 0 &&
+		m_pCurrentEntity->curstate.modelindex == expectedModelIndex;
+
 	StudioSetUpTransform( 0 );
 
 	if( flags & STUDIO_RENDER )
@@ -1714,7 +2621,9 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 			IEngineStudio.IsHardware() &&
 			Ragdoll_HasFreshPose( m_pCurrentEntity->index );
 
-		if( !hasFreshRagdollPose && !IEngineStudio.StudioCheckBBox() )
+		if( !hasFreshRagdollPose &&
+			!( Trail3D_CrowbarCapturePending() && isViewModel ) &&
+			!IEngineStudio.StudioCheckBBox() )
 			return 0;
 
 		( *m_pModelsDrawn )++;
@@ -1732,6 +2641,10 @@ int CStudioModelRenderer::StudioDrawModel( int flags )
 	{
 		StudioSetupBones();
 	}
+
+
+	// Sample the final pose regardless of which renderer owns Studio drawing.
+	CaptureTrail3DPose();
 	StudioSaveBones();
 
 	if( flags & STUDIO_EVENTS )
