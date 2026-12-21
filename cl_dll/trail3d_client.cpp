@@ -393,8 +393,8 @@ void Trail3D_ClientUpdate( float fallbackTime )
 					s_meleeModelIndex, s_meleeExpectedSequence );
 			else
 				gEngfuncs.Con_Printf(
-					"[Trail3D] Crowbar sweep captured %d mesh sections; %d bone-motion samples.\n",
-					s_meleeSampleCount, s_meleeMovingBoneSamples );
+					"[Trail3D] Crowbar sweep captured %d mesh sections from sequence %d; %d bone-motion samples.\n",
+					s_meleeSampleCount, s_meleeSequence, s_meleeMovingBoneSamples );
 		}
 		Trail3D_StopMeleeCapture();
 	}
