@@ -498,13 +498,26 @@ void Trail3D_CaptureCrowbarPose(
 {
 	float currentTime;
 
-	(void)sequenceDuration;
-
 	if( !base || !tip || !boneTransforms ||
 		boneCount <= 0 || boneCount > TRAIL3D_MAX_CAPTURE_BONES ||
 		!Trail3D_CrowbarCapturePending() ||
 		!Trail3D_MeleeApiAvailable() )
 		return;
+
+	/*
+	 * Derive the capture window from the active MDL sequence instead of
+	 * assuming every replacement crowbar has the stock animation length.
+	 * The value is recomputed from the sequence's frame count and FPS by the
+	 * Studio renderer and is stable throughout this capture.
+	 */
+	if( sequenceDuration != sequenceDuration ||
+		sequenceDuration < 0.08f )
+		sequenceDuration = 0.60f;
+	if( sequenceDuration < 0.12f )
+		sequenceDuration = 0.12f;
+	if( sequenceDuration > 1.20f )
+		sequenceDuration = 1.20f;
+	s_meleeStopTime = s_meleeStartTime + sequenceDuration;
 
 	currentTime = gEngfuncs.GetClientTime ?
 		gEngfuncs.GetClientTime() : s_meleeStartTime;
