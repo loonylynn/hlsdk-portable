@@ -294,6 +294,7 @@ int CHudAmmo::Init( void )
 
 	CVAR_CREATE( "hud_drawhistory_time", HISTORY_DRAW_TIME, 0 );
 	CVAR_CREATE( "hud_fastswitch", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_weapon_carousel", "0", FCVAR_ARCHIVE );
 
 	m_iFlags |= HUD_ACTIVE; //!!!
 
@@ -1204,8 +1205,207 @@ void DrawAmmoBar( WEAPON *p, int x, int y, int width, int height )
 //
 // Draw Weapon Menu
 //
+int CHudAmmo::DrawWeaponCarousel( float flTime )
+{
+	(void)flTime;
+
+	static bool s_bInitialized = false;
+	static int s_iLastWeaponId = -1;
+	static int s_iWeaponCount = 0;
+	static float s_flVisualIndex = 0.0f;
+	static float s_flTargetIndex = 0.0f;
+
+	WEAPON *weapons[MAX_WEAPONS];
+	int weaponCount = 0;
+
+	if( !gpActiveSel )
+	{
+		s_bInitialized = false;
+		return 0;
+	}
+
+	// Preserve the SDK's canonical slot/position ordering and selectable
+	// weapon rules. The server still owns the actual weapon switch.
+	for( int slot = 0; slot < MAX_WEAPON_SLOTS; ++slot )
+	{
+		for( int pos = 0; pos < MAX_WEAPON_POSITIONS; ++pos )
+		{
+			WEAPON *weapon = gWR.GetWeaponSlot( slot, pos );
+			if( weapon && weapon->iId > 0 && gWR.HasAmmo( weapon ) &&
+				weaponCount < MAX_WEAPONS )
+				weapons[weaponCount++] = weapon;
+		}
+	}
+
+	if( weaponCount <= 0 )
+	{
+		s_bInitialized = false;
+		return 0;
+	}
+
+	WEAPON *selected = ( gpActiveSel != (WEAPON *)1 ) ? gpActiveSel : m_pWeapon;
+	int targetIndex = -1;
+	for( int i = 0; i < weaponCount; ++i )
+	{
+		if( weapons[i] == selected )
+		{
+			targetIndex = i;
+			break;
+		}
+	}
+
+	// A weapon can disappear from the selectable list while the menu is open.
+	// Fall back to the current weapon instead of dereferencing stale selection.
+	if( targetIndex < 0 && m_pWeapon )
+	{
+		selected = m_pWeapon;
+		for( int i = 0; i < weaponCount; ++i )
+		{
+			if( weapons[i] == selected )
+			{
+				targetIndex = i;
+				break;
+			}
+		}
+	}
+
+	if( targetIndex < 0 )
+	{
+		s_bInitialized = false;
+		return 0;
+	}
+
+	if( !s_bInitialized || s_iWeaponCount != weaponCount )
+	{
+		s_flVisualIndex = s_flTargetIndex = (float)targetIndex;
+		s_iLastWeaponId = selected->iId;
+		s_iWeaponCount = weaponCount;
+		s_bInitialized = true;
+	}
+	else if( s_iLastWeaponId != selected->iId )
+	{
+		// Track an unwrapped index so crossing the end of the inventory takes
+		// the short path and rapid repeated input does not restart the motion.
+		float wrappedTarget = fmodf( s_flTargetIndex, (float)weaponCount );
+		if( wrappedTarget < 0.0f )
+			wrappedTarget += (float)weaponCount;
+
+		float step = (float)targetIndex - wrappedTarget;
+		const float halfCount = (float)weaponCount * 0.5f;
+		if( step > halfCount )
+			step -= (float)weaponCount;
+		else if( step < -halfCount )
+			step += (float)weaponCount;
+
+		s_flTargetIndex += step;
+		s_iLastWeaponId = selected->iId;
+	}
+
+	float frameTime = gHUD.m_flTimeDelta;
+	if( frameTime < 0.0f )
+		frameTime = 0.0f;
+	if( frameTime > 0.10f )
+		frameTime = 0.10f;
+
+	// Exponential easing is frame-rate independent and naturally accumulates
+	// multiple quick next/previous inputs into one continuous scroll.
+	const float blend = 1.0f - expf( -frameTime / 0.060f );
+	s_flVisualIndex += ( s_flTargetIndex - s_flVisualIndex ) * blend;
+	if( fabsf( s_flTargetIndex - s_flVisualIndex ) < 0.005f )
+		s_flVisualIndex = s_flTargetIndex;
+
+	const int centerX = ScreenWidth - XRES( 90 );
+	const int centerY = ScreenHeight / 2;
+	const int itemSpacing = YRES( 56 );
+
+	// Draw the outer icons first so the icon nearest the center is on top.
+	for( int pass = 0; pass < 2; ++pass )
+	{
+		for( int i = 0; i < weaponCount; ++i )
+		{
+			float offset = (float)i - s_flVisualIndex;
+			while( offset > (float)weaponCount * 0.5f )
+				offset -= (float)weaponCount;
+			while( offset < -(float)weaponCount * 0.5f )
+				offset += (float)weaponCount;
+
+			const float distance = fabsf( offset );
+			if( distance > 1.25f )
+				continue;
+			if( ( pass == 0 && distance < 0.50f ) ||
+				( pass == 1 && distance >= 0.50f ) )
+				continue;
+
+			WEAPON *weapon = weapons[i];
+			const bool isSelected = ( weapon == selected );
+			HSPRITE sprite = ( isSelected && weapon->hActive ) ?
+				weapon->hActive : weapon->hInactive;
+			const wrect_t *rect = ( isSelected && weapon->hActive ) ?
+				&weapon->rcActive : &weapon->rcInactive;
+
+			if( !sprite || rect->right <= rect->left || rect->bottom <= rect->top )
+			{
+				sprite = weapon->hActive;
+				rect = &weapon->rcActive;
+			}
+			if( !sprite || rect->right <= rect->left || rect->bottom <= rect->top )
+				continue;
+
+			float normalizedDistance = distance;
+			if( normalizedDistance > 1.0f )
+				normalizedDistance = 1.0f;
+
+			// The center item reaches full size and opacity; the two flanking
+			// items settle at roughly 74% size and 145/255 opacity.
+			const float scale = 1.0f - 0.26f * normalizedDistance;
+			const int alpha = 255 - (int)( 110.0f * normalizedDistance );
+			const int sourceWidth = rect->right - rect->left;
+			const int sourceHeight = rect->bottom - rect->top;
+			int drawWidth = (int)( sourceWidth * scale + 0.5f );
+			int drawHeight = (int)( sourceHeight * scale + 0.5f );
+			if( drawWidth < 1 ) drawWidth = 1;
+			if( drawHeight < 1 ) drawHeight = 1;
+
+			const int drawX = centerX - drawWidth / 2;
+			const int drawY = centerY + (int)( offset * itemSpacing ) - drawHeight / 2;
+
+			SPR_Set( sprite, 255, 255, 255 );
+			if( gEngfuncs.pfnSPR_DrawGeneric )
+			{
+				// GL_SRC_ALPHA / GL_ONE_MINUS_SRC_ALPHA. These are the blend
+				// factors used for ordinary translucent HUD sprites.
+				if( gEngfuncs.pfnSPR_SetAlpha )
+					gEngfuncs.pfnSPR_SetAlpha( alpha );
+				else
+					SPR_Set( sprite, alpha, alpha, alpha );
+
+				gEngfuncs.pfnSPR_DrawGeneric( 0, HUD_AdjustX( drawX ),
+					HUD_AdjustY( drawY ), rect, 0x0302, 0x0303,
+					HUD_AdjustWidth( drawX, drawWidth ),
+					HUD_AdjustHeight( drawY, drawHeight ) );
+
+				if( gEngfuncs.pfnSPR_SetAlpha )
+					gEngfuncs.pfnSPR_SetAlpha( 255 );
+			}
+			else
+			{
+				// GoldSrc-compatible fallback: native sprite dimensions and
+				// RGB dimming. Xash3D takes the scaled/alpha path above.
+				SPR_Set( sprite, alpha, alpha, alpha );
+				SPR_DrawAdditive( 0, drawX, drawY, rect );
+			}
+		}
+	}
+
+	return 1;
+}
+
+// Draw the original PC weapon list unless the Xash3D carousel is enabled.
 int CHudAmmo::DrawWList( float flTime )
 {
+	if( CVAR_GET_FLOAT( "hud_weapon_carousel" ) != 0.0f )
+		return DrawWeaponCarousel( flTime );
+
 	int r, g, b, x, y, a, i;
 
 	if( !gpActiveSel )
