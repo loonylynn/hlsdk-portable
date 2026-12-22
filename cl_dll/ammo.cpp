@@ -38,7 +38,9 @@ extern void HUD_SetClientWeaponItemFlags( int iId, int iFlags );
 extern float HUD_GetDynamicCrosshairSpread( void );
 extern void HUD_ResetDynamicCrosshairSpread( void );
 
-static qboolean s_bCrosshairOnTarget = qfalse;
+static qboolean s_bCrosshairOnTarget = FALSE;
+static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
+	qboolean onTarget, HSPRITE *sprite, wrect_t *rect );
 
 #include "ammohistory.h"
 #include "vgui_TeamFortressViewport.h"
@@ -326,7 +328,7 @@ void CHudAmmo::Reset( void )
 	wrect_t nullrc = {0,};
 	SetCrosshair( 0, nullrc, 0, 0, 0 ); // reset crosshair
 	m_pWeapon = NULL; // reset last weapon
-	s_bCrosshairOnTarget = qfalse;
+	s_bCrosshairOnTarget = FALSE;
 	HUD_ResetDynamicCrosshairSpread();
 }
 
@@ -630,7 +632,7 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 
 	if( iId < 1 )
 	{
-		s_bCrosshairOnTarget = qfalse;
+		s_bCrosshairOnTarget = FALSE;
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 		// Clear out the weapon so we don't keep drawing the last active weapon's ammo. - Solokiller
 		m_pWeapon = 0;
@@ -663,7 +665,7 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 		return 1;
 
 	m_pWeapon = pWeapon;
-	s_bCrosshairOnTarget = fOnTarget ? qtrue : qfalse;
+	s_bCrosshairOnTarget = fOnTarget ? TRUE : FALSE;
 
 	if( IsFreeAimWeapon() || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
