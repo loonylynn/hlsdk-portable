@@ -3112,6 +3112,7 @@ void CBasePlayer::UpdateStatusBar()
 			pCrosshairTarget->pev->max_health > 0.0f )
 		{
 			BOOL bEnemy = FALSE;
+			BOOL bFriendlyNPC = FALSE;
 			if( pCrosshairTarget->Classify() == CLASS_PLAYER )
 			{
 				bEnemy = ( g_pGameRules->PlayerRelationship( this,
@@ -3120,6 +3121,16 @@ void CBasePlayer::UpdateStatusBar()
 			else
 			{
 				bEnemy = ( IRelationship( pCrosshairTarget ) >= R_DL );
+
+				// Ask the NPC how it regards this player. Only an explicit
+				// ally relationship selects the friendly reticle; neutral and
+				// fearful entities keep the ordinary crosshair.
+				if( !bEnemy )
+				{
+					CBaseMonster *pTargetMonster = pCrosshairTarget->MyMonsterPointer();
+					bFriendlyNPC = ( pTargetMonster &&
+						pTargetMonster->IRelationship( this ) == R_AL );
+				}
 			}
 
 			if( bEnemy )
@@ -3129,6 +3140,10 @@ void CBasePlayer::UpdateStatusBar()
 				if( healthFraction < 0.0f ) healthFraction = 0.0f;
 				if( healthFraction > 1.0f ) healthFraction = 1.0f;
 				crosshairHealth = (int)( healthFraction * 100.0f + 0.5f );
+			}
+			else if( bFriendlyNPC )
+			{
+				crosshairHealth = 254; // Friendly NPC reticle state.
 			}
 		}
 	}
