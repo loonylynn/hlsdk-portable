@@ -163,7 +163,7 @@ static double s_flDynamicCrosshairLastTime = -1.0;
 static float s_flDynamicCrosshairLastYaw = 0.0f;
 static float s_flDynamicCrosshairLastPitch = 0.0f;
 static int s_iDynamicCrosshairLastWeapon = 0;
-static qboolean s_bDynamicCrosshairHasAngles = qfalse;
+static qboolean s_bDynamicCrosshairHasAngles = FALSE;
 
 void HUD_ResetDynamicCrosshairSpread( void )
 {
@@ -172,7 +172,7 @@ void HUD_ResetDynamicCrosshairSpread( void )
 	s_flDynamicCrosshairLastYaw = 0.0f;
 	s_flDynamicCrosshairLastPitch = 0.0f;
 	s_iDynamicCrosshairLastWeapon = 0;
-	s_bDynamicCrosshairHasAngles = qfalse;
+	s_bDynamicCrosshairHasAngles = FALSE;
 }
 
 float HUD_GetDynamicCrosshairSpread( void )
@@ -249,7 +249,7 @@ static void HUD_UpdateDynamicCrosshairSpread( const local_state_s *to,
 		s_flDynamicCrosshairLastPitch = cmd->viewangles[0];
 		s_iDynamicCrosshairLastWeapon = weaponId;
 		s_flDynamicCrosshairLastTime = time;
-		s_bDynamicCrosshairHasAngles = qtrue;
+		s_bDynamicCrosshairHasAngles = TRUE;
 		return;
 	}
 
@@ -272,7 +272,7 @@ static void HUD_UpdateDynamicCrosshairSpread( const local_state_s *to,
 	// RealRTCW only adds player velocity to the movement term for scoped
 	// weapons. GoldSrc exposes the corresponding zoom state in weapondata.
 	zoomed = ( to->weapondata[weaponId].m_iId == weaponId &&
-		to->weapondata[weaponId].m_fInZoom ) ? qtrue : qfalse;
+		to->weapondata[weaponId].m_fInZoom ) ? TRUE : FALSE;
 	if( zoomed )
 	{
 		viewChange += (float)fabs( to->client.velocity[0] ) +
