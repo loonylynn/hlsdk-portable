@@ -380,19 +380,19 @@ int CHudAmmo::VidInit( void )
 	memset( &s_rcDynamicCrosshairTGA, 0, sizeof( s_rcDynamicCrosshairTGA ) );
 	if( IsXashFWGS() )
 	{
-		HSPRITE sprite = SPR_Load( "sprites/crosshair_dynamic.tga" );
+		HSPRITE sprite = SPR_Load( "gfx/2d/dyna_crossh1.tga" );
 		if( sprite )
 		{
 			const int width = SPR_Width( sprite, 0 );
 			const int height = SPR_Height( sprite, 0 );
-			if( width == 128 && height == 128 )
+			if( width == 512 && height == 512 )
 			{
 				s_hDynamicCrosshairTGA = sprite;
-				// Crop to the centered 40x40 reticle inside the 128x128 POT image.
-				s_rcDynamicCrosshairTGA.left = 44;
-				s_rcDynamicCrosshairTGA.top = 44;
-				s_rcDynamicCrosshairTGA.right = 84;
-				s_rcDynamicCrosshairTGA.bottom = 84;
+				// Use the complete 512x512 image as the texture source.
+				s_rcDynamicCrosshairTGA.left = 0;
+				s_rcDynamicCrosshairTGA.top = 0;
+				s_rcDynamicCrosshairTGA.right = 512;
+				s_rcDynamicCrosshairTGA.bottom = 512;
 			}
 		}
 	}
@@ -1018,8 +1018,14 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 
 	if( scale < 1.0f ) scale = 1.0f;
 	if( scale > 3.0f ) scale = 3.0f;
-	drawWidth = (int)( width * scale + 0.5f );
-	drawHeight = (int)( height * scale + 0.5f );
+
+	// The shared 512x512 TGA is a full-canvas image, not a 512-pixel
+	// on-screen reticle. Keep its normal HUD footprint at 40x40 and scale
+	// that destination size with the RealRTCW spread response.
+	const int baseWidth = ( sprite == s_hDynamicCrosshairTGA ) ? 40 : width;
+	const int baseHeight = ( sprite == s_hDynamicCrosshairTGA ) ? 40 : height;
+	drawWidth = (int)( baseWidth * scale + 0.5f );
+	drawHeight = (int)( baseHeight * scale + 0.5f );
 	if( drawWidth < 1 ) drawWidth = 1;
 	if( drawHeight < 1 ) drawHeight = 1;
 
