@@ -1006,14 +1006,14 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 
 	// Use Xash's generic HUD-sprite path to preserve the original weapon
 	// texture/UV rectangle while changing only its on-screen dimensions.
-	if( gEngfuncs.pTriAPI && gEngfuncs.pfnSPR_DrawGeneric )
+	if( gEngfuncs.pfnSPR_DrawGeneric )
 	{
-		gEngfuncs.pTriAPI->RenderMode( kRenderTransColor );
+		// Xash sets the proper 2D HUD transparency mode inside this extended
+		// sprite entry point. TriAPI::RenderMode only affects TriAPI geometry.
 		gEngfuncs.pfnSPR_DrawGeneric( 0,
 			HUD_AdjustX( x ), HUD_AdjustY( y ), rect, 0, 0,
 			HUD_AdjustWidth( x, drawWidth ),
 			HUD_AdjustHeight( y, drawHeight ) );
-		gEngfuncs.pTriAPI->RenderMode( kRenderNormal );
 	}
 	else
 	{
