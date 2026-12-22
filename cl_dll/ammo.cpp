@@ -294,7 +294,7 @@ int CHudAmmo::Init( void )
 
 	CVAR_CREATE( "hud_drawhistory_time", HISTORY_DRAW_TIME, 0 );
 	CVAR_CREATE( "hud_fastswitch", "0", FCVAR_ARCHIVE );
-	CVAR_CREATE( "hud_weapon_slots", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_wpncarrousel", "0", FCVAR_ARCHIVE );
 
 	m_iFlags |= HUD_ACTIVE; //!!!
 
@@ -1429,7 +1429,7 @@ int CHudAmmo::DrawVerticalWeaponSlots( float flTime )
 // Draw the original PC weapon list unless the Xash3D carousel is enabled.
 int CHudAmmo::DrawWList( float flTime )
 {
-	if( CVAR_GET_FLOAT( "hud_weapon_slots" ) != 0.0f )
+	if( CVAR_GET_FLOAT( "hud_wpncarrousel" ) != 0.0f )
 		return DrawVerticalWeaponSlots( flTime );
 
 	int r, g, b, x, y, a, i;
