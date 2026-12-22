@@ -129,6 +129,7 @@ public:
 	void Think( void );
 	void Reset( void );
 	int DrawWList( float flTime );
+	int DrawWeaponCarousel( float flTime );
 	bool IsFreeAimWeapon( void ) const;
 	void DrawFreeAimCrosshair( void );
 	int MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf );
