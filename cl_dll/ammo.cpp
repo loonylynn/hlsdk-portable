@@ -39,6 +39,9 @@ extern float HUD_GetDynamicCrosshairSpread( void );
 extern void HUD_ResetDynamicCrosshairSpread( void );
 
 static qboolean s_bCrosshairOnTarget = FALSE;
+// Server-reported hostile target health. 255 means no enemy under the crosshair.
+static int s_iCrosshairTargetHealth = 100;
+static qboolean s_bCrosshairTargetActive = FALSE;
 // Shared Xash TGA reticle used by the dynamic path for every weapon.
 // A weapon's original HL1 .spr remains the fallback if this image is unavailable.
 static HSPRITE s_hDynamicCrosshairTGA = 0;
@@ -255,6 +258,7 @@ DECLARE_MESSAGE( m_Ammo, AmmoPickup )	// flashes an ammo pickup record
 DECLARE_MESSAGE( m_Ammo, WeapPickup )    // flashes a weapon pickup record
 DECLARE_MESSAGE( m_Ammo, HideWeapon )	// hides the weapon, ammo, and crosshair displays temporarily
 DECLARE_MESSAGE( m_Ammo, ItemPickup )
+DECLARE_MESSAGE( m_Ammo, CrosshairTarget )
 
 DECLARE_COMMAND( m_Ammo, Slot1 )
 DECLARE_COMMAND( m_Ammo, Slot2 )
@@ -285,6 +289,7 @@ int CHudAmmo::Init( void )
 	HOOK_MESSAGE( AmmoPickup );
 	HOOK_MESSAGE( WeapPickup );
 	HOOK_MESSAGE( ItemPickup );
+	HOOK_MESSAGE( CrosshairTarget );
 	HOOK_MESSAGE( HideWeapon );
 	HOOK_MESSAGE( AmmoX );
 
@@ -333,6 +338,8 @@ void CHudAmmo::Reset( void )
 	SetCrosshair( 0, nullrc, 0, 0, 0 ); // reset crosshair
 	m_pWeapon = NULL; // reset last weapon
 	s_bCrosshairOnTarget = FALSE;
+	s_iCrosshairTargetHealth = 100;
+	s_bCrosshairTargetActive = FALSE;
 	HUD_ResetDynamicCrosshairSpread();
 }
 
@@ -599,6 +606,26 @@ int CHudAmmo::MsgFunc_ItemPickup( const char *pszName, int iSize, void *pbuf )
 
 	// Add the weapon to the history
 	gHR.AddToHistory( HISTSLOT_ITEM, szName );
+
+	return 1;
+}
+
+int CHudAmmo::MsgFunc_CrosshairTarget( const char *pszName, int iSize, void *pbuf )
+{
+	BEGIN_READ( pbuf, iSize );
+	const int health = READ_BYTE();
+
+	if( health > 100 )
+	{
+		// No hostile target is under the reticle; restore the neutral white tint.
+		s_bCrosshairTargetActive = FALSE;
+		s_iCrosshairTargetHealth = 100;
+	}
+	else
+	{
+		s_bCrosshairTargetActive = TRUE;
+		s_iCrosshairTargetHealth = health;
+	}
 
 	return 1;
 }
@@ -1003,7 +1030,7 @@ static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
 }
 
 static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
-	int centerX, int centerY, float scale, int alpha )
+	int centerX, int centerY, float scale, int alpha, int red, int green, int blue )
 {
 	int width, height, drawWidth, drawHeight;
 	int x, y;
@@ -1032,7 +1059,13 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 	x = centerX - drawWidth / 2;
 	y = centerY - drawHeight / 2;
 
-	SPR_Set( sprite, 255, 255, 255 );
+	if( red < 0 ) red = 0;
+	if( red > 255 ) red = 255;
+	if( green < 0 ) green = 0;
+	if( green > 255 ) green = 255;
+	if( blue < 0 ) blue = 0;
+	if( blue > 255 ) blue = 255;
+	SPR_Set( sprite, red, green, blue );
 	if( alpha < 0 ) alpha = 0;
 	if( alpha > 255 ) alpha = 255;
 	if( gEngfuncs.pfnSPR_SetAlpha )
@@ -1157,7 +1190,22 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	if( crosshairAlpha < 0.0f ) crosshairAlpha = 0.0f;
 	if( crosshairAlpha > 1.0f ) crosshairAlpha = 1.0f;
 	alpha = (int)( crosshairAlpha * 255.0f + 0.5f );
-	HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale, alpha );
+	int red = 255;
+	int green = 255;
+	int blue = 255;
+
+	if( s_bCrosshairTargetActive )
+	{
+		// Full-health enemies are red. As health falls, green/blue rise
+		// linearly until the reticle returns to white at zero health.
+		const float healthFraction = s_iCrosshairTargetHealth / 100.0f;
+		const int white = (int)( ( 1.0f - healthFraction ) * 255.0f + 0.5f );
+		green = white;
+		blue = white;
+	}
+
+	HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale,
+		alpha, red, green, blue );
 }
 
 int CHudAmmo::Draw( float flTime )
