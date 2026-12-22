@@ -590,7 +590,7 @@ int CHudAmmo::MsgFunc_HideWeapon( const char *pszName, int iSize, void *pbuf )
 		gpActiveSel = NULL;
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
-	else if( IsFreeAimWeapon() || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
+	else if( ( IsFreeAimWeapon() && IN_FreeAimIsActive() ) || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
@@ -667,7 +667,7 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 	m_pWeapon = pWeapon;
 	s_bCrosshairOnTarget = fOnTarget ? TRUE : FALSE;
 
-	if( IsFreeAimWeapon() || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
+	if( ( IsFreeAimWeapon() && IN_FreeAimIsActive() ) || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
 		// The client HUD draws free-aim and dynamically scaled crosshairs.
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
@@ -1024,7 +1024,7 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 
 void CHudAmmo::DrawFreeAimCrosshair( void )
 {
-	const bool freeAim = IsFreeAimWeapon();
+	const bool freeAim = IsFreeAimWeapon() && IN_FreeAimIsActive();
 	const bool dynamicCrosshair = ( CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f );
 	const bool useClientCrosshair = freeAim || dynamicCrosshair;
 	const bool hudHidden = ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) != 0;
