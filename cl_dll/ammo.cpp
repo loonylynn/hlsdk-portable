@@ -1055,6 +1055,102 @@ static void HUD_DrawScaledCrosshairPass( HSPRITE sprite, const wrect_t *rect,
 	}
 }
 
+static void HUD_DrawVerticalHealthMeter( HSPRITE sprite, const wrect_t *rect,
+	int x, int y, int drawWidth, int drawHeight, int alpha,
+	float healthFraction, float animationTime )
+{
+	const int sourceWidth = rect->right - rect->left;
+	const int sourceHeight = rect->bottom - rect->top;
+	if( sourceWidth <= 0 || sourceHeight <= 0 )
+		return;
+
+	// The reticle remains white underneath the red health fill.
+	HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+		drawWidth, drawHeight, alpha, 255, 255, 255 );
+
+	if( healthFraction <= 0.0f )
+		return;
+
+	if( healthFraction >= 1.0f )
+	{
+		HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+			drawWidth, drawHeight, alpha, 255, 0, 0 );
+		return;
+	}
+
+	// Older renderers without generic scaled sprite drawing retain the
+	// straight-edged meter rather than receiving incorrectly-sized slices.
+	if( !gEngfuncs.pfnSPR_DrawGeneric )
+	{
+		int fillSourceHeight = (int)( sourceHeight * healthFraction + 0.5f );
+		int fillDrawHeight = (int)( drawHeight * healthFraction + 0.5f );
+		if( fillSourceHeight < 1 ) fillSourceHeight = 1;
+		if( fillDrawHeight < 1 ) fillDrawHeight = 1;
+		if( fillSourceHeight > sourceHeight ) fillSourceHeight = sourceHeight;
+		if( fillDrawHeight > drawHeight ) fillDrawHeight = drawHeight;
+
+		wrect_t fillRect = *rect;
+		fillRect.top = rect->bottom - fillSourceHeight;
+		HUD_DrawScaledCrosshairPass( sprite, &fillRect, x,
+			y + drawHeight - fillDrawHeight, drawWidth, fillDrawHeight,
+			alpha, 255, 0, 0 );
+		return;
+	}
+
+	// A handful of thin vertical slices lets the red fill follow a smooth,
+	// animated liquid surface instead of one straight horizontal boundary.
+	// The wave has zero average offset, so its centre remains tied to health.
+	int segments = drawWidth;
+	if( segments > sourceWidth ) segments = sourceWidth;
+	if( segments > 64 ) segments = 64;
+	if( segments < 1 ) return;
+
+	const float edgeEnvelope = fminf( 1.0f,
+		fminf( healthFraction * 8.0f, ( 1.0f - healthFraction ) * 8.0f ) );
+	const float wavePhase = animationTime * 1.7f;
+
+	for( int i = 0; i < segments; ++i )
+	{
+		const int sourceLeft = rect->left + ( sourceWidth * i ) / segments;
+		const int sourceRight = rect->left + ( sourceWidth * ( i + 1 ) ) / segments;
+		const int destLeft = x + ( drawWidth * i ) / segments;
+		const int destRight = x + ( drawWidth * ( i + 1 ) ) / segments;
+		const int columnSourceWidth = sourceRight - sourceLeft;
+		const int columnDrawWidth = destRight - destLeft;
+
+		if( columnSourceWidth <= 0 || columnDrawWidth <= 0 )
+			continue;
+
+		const float normalizedX = ( (float)i + 0.5f ) / (float)segments;
+		const float phase = normalizedX * 6.28318530718f;
+		const float wave =
+			( 0.035f * sinf( phase + wavePhase ) +
+			  0.012f * sinf( phase * 2.0f - wavePhase * 0.67f ) ) *
+			edgeEnvelope;
+
+		float columnHealth = healthFraction + wave;
+		if( columnHealth < 0.0f ) columnHealth = 0.0f;
+		if( columnHealth > 1.0f ) columnHealth = 1.0f;
+
+		int fillSourceHeight = (int)( sourceHeight * columnHealth + 0.5f );
+		int fillDrawHeight = (int)( drawHeight * columnHealth + 0.5f );
+		if( fillSourceHeight < 1 || fillDrawHeight < 1 )
+			continue;
+		if( fillSourceHeight > sourceHeight ) fillSourceHeight = sourceHeight;
+		if( fillDrawHeight > drawHeight ) fillDrawHeight = drawHeight;
+
+		wrect_t columnRect = *rect;
+		columnRect.left = sourceLeft;
+		columnRect.right = sourceRight;
+		columnRect.top = rect->bottom - fillSourceHeight;
+
+		const int fillY = y + drawHeight - fillDrawHeight;
+		HUD_DrawScaledCrosshairPass( sprite, &columnRect,
+			destLeft, fillY, columnDrawWidth, fillDrawHeight,
+			alpha, 255, 0, 0 );
+	}
+}
+
 static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 	int centerX, int centerY, float scale, int alpha, int red, int green, int blue,
 	float healthMeterFraction )
@@ -1091,31 +1187,12 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 
 	if( healthMeterFraction >= 0.0f )
 	{
-		// Draw the complete reticle in white, then overlay only the bottom
-		// portion in red. As target health falls, the red section shrinks
-		// upward-to-downward: its upper edge travels toward the bottom.
 		if( healthMeterFraction > 1.0f )
 			healthMeterFraction = 1.0f;
 
-		HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
-			drawWidth, drawHeight, alpha, 255, 255, 255 );
-
-		if( healthMeterFraction > 0.0f )
-		{
-			int fillSourceHeight = (int)( height * healthMeterFraction + 0.5f );
-			int fillDrawHeight = (int)( drawHeight * healthMeterFraction + 0.5f );
-			if( fillSourceHeight < 1 ) fillSourceHeight = 1;
-			if( fillDrawHeight < 1 ) fillDrawHeight = 1;
-			if( fillSourceHeight > height ) fillSourceHeight = height;
-			if( fillDrawHeight > drawHeight ) fillDrawHeight = drawHeight;
-
-			wrect_t fillRect = *rect;
-			fillRect.top = rect->bottom - fillSourceHeight;
-			const int fillY = y + drawHeight - fillDrawHeight;
-
-			HUD_DrawScaledCrosshairPass( sprite, &fillRect, x, fillY,
-				drawWidth, fillDrawHeight, alpha, 255, 0, 0 );
-		}
+		HUD_DrawVerticalHealthMeter( sprite, rect, x, y,
+			drawWidth, drawHeight, alpha, healthMeterFraction,
+			gHUD.m_flTime );
 		return;
 	}
 
