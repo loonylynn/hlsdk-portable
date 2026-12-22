@@ -215,11 +215,6 @@ else()
 			WORLD_READ WORLD_EXECUTE)
 endif()
 
-# Install the shared transparent TGA reticle alongside the game's HUD sprites.
-install(FILES "${CMAKE_SOURCE_DIR}/resources/sprites/crosshair_dynamic.tga"
-	DESTINATION "${GAMEDIR}/sprites"
-	PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
-
 if(CMAKE_BUILD_TYPE MATCHES "Release" AND NOT WIN32 AND NOT XASH_PS4)
 	if(APPLE)
 		# Apple strip treats -s as a symbol list file, -x keeps exported symbols
