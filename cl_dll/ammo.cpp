@@ -313,6 +313,8 @@ int CHudAmmo::Init( void )
 	CVAR_CREATE( "hud_fastswitch", "0", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_dynamiccrosshair", "1", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_crosshairalpha", "1", FCVAR_ARCHIVE );
+	// 0: red-to-white health tint; 1: vertical red health meter.
+	CVAR_CREATE( "cl_crosshairhealthmode", "0", FCVAR_ARCHIVE );
 
 	m_iFlags |= HUD_ACTIVE; //!!!
 
@@ -1029,8 +1031,33 @@ static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
 	}
 }
 
+static void HUD_DrawScaledCrosshairPass( HSPRITE sprite, const wrect_t *rect,
+	int x, int y, int drawWidth, int drawHeight, int alpha,
+	int red, int green, int blue )
+{
+	SPR_Set( sprite, red, green, blue );
+	if( gEngfuncs.pfnSPR_SetAlpha )
+		gEngfuncs.pfnSPR_SetAlpha( alpha );
+
+	// Use Xash's generic HUD-sprite path to preserve the source UV rectangle
+	// while drawing either the full reticle or a vertically cropped section.
+	if( gEngfuncs.pfnSPR_DrawGeneric )
+	{
+		gEngfuncs.pfnSPR_DrawGeneric( 0,
+			HUD_AdjustX( x ), HUD_AdjustY( y ), rect, 0, 0,
+			HUD_AdjustWidth( x, drawWidth ),
+			HUD_AdjustHeight( y, drawHeight ) );
+	}
+	else
+	{
+		// Compatibility fallback retains the sprite's native dimensions.
+		SPR_DrawHoles( 0, x, y, rect );
+	}
+}
+
 static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
-	int centerX, int centerY, float scale, int alpha, int red, int green, int blue )
+	int centerX, int centerY, float scale, int alpha, int red, int green, int blue,
+	float healthMeterFraction )
 {
 	int width, height, drawWidth, drawHeight;
 	int x, y;
@@ -1059,34 +1086,48 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 	x = centerX - drawWidth / 2;
 	y = centerY - drawHeight / 2;
 
+	if( alpha < 0 ) alpha = 0;
+	if( alpha > 255 ) alpha = 255;
+
+	if( healthMeterFraction >= 0.0f )
+	{
+		// Draw the complete reticle in white, then overlay only the bottom
+		// portion in red. As target health falls, the red section shrinks
+		// upward-to-downward: its upper edge travels toward the bottom.
+		if( healthMeterFraction > 1.0f )
+			healthMeterFraction = 1.0f;
+
+		HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+			drawWidth, drawHeight, alpha, 255, 255, 255 );
+
+		if( healthMeterFraction > 0.0f )
+		{
+			int fillSourceHeight = (int)( height * healthMeterFraction + 0.5f );
+			int fillDrawHeight = (int)( drawHeight * healthMeterFraction + 0.5f );
+			if( fillSourceHeight < 1 ) fillSourceHeight = 1;
+			if( fillDrawHeight < 1 ) fillDrawHeight = 1;
+			if( fillSourceHeight > height ) fillSourceHeight = height;
+			if( fillDrawHeight > drawHeight ) fillDrawHeight = drawHeight;
+
+			wrect_t fillRect = *rect;
+			fillRect.top = rect->bottom - fillSourceHeight;
+			const int fillY = y + drawHeight - fillDrawHeight;
+
+			HUD_DrawScaledCrosshairPass( sprite, &fillRect, x, fillY,
+				drawWidth, fillDrawHeight, alpha, 255, 0, 0 );
+		}
+		return;
+	}
+
 	if( red < 0 ) red = 0;
 	if( red > 255 ) red = 255;
 	if( green < 0 ) green = 0;
 	if( green > 255 ) green = 255;
 	if( blue < 0 ) blue = 0;
 	if( blue > 255 ) blue = 255;
-	SPR_Set( sprite, red, green, blue );
-	if( alpha < 0 ) alpha = 0;
-	if( alpha > 255 ) alpha = 255;
-	if( gEngfuncs.pfnSPR_SetAlpha )
-		gEngfuncs.pfnSPR_SetAlpha( alpha );
 
-	// Use Xash's generic HUD-sprite path to preserve the original weapon
-	// texture/UV rectangle while changing only its on-screen dimensions.
-	if( gEngfuncs.pfnSPR_DrawGeneric )
-	{
-		// Xash sets the proper 2D HUD transparency mode inside this extended
-		// sprite entry point. TriAPI::RenderMode only affects TriAPI geometry.
-		gEngfuncs.pfnSPR_DrawGeneric( 0,
-			HUD_AdjustX( x ), HUD_AdjustY( y ), rect, 0, 0,
-			HUD_AdjustWidth( x, drawWidth ),
-			HUD_AdjustHeight( y, drawHeight ) );
-	}
-	else
-	{
-		// Compatibility fallback: retain the weapon's original sprite size.
-		SPR_DrawHoles( 0, x, y, rect );
-	}
+	HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+		drawWidth, drawHeight, alpha, red, green, blue );
 }
 
 void CHudAmmo::DrawFreeAimCrosshair( void )
@@ -1193,19 +1234,30 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	int red = 255;
 	int green = 255;
 	int blue = 255;
+	float healthMeterFraction = -1.0f;
+	const bool verticalHealthMeter =
+		( CVAR_GET_FLOAT( "cl_crosshairhealthmode" ) != 0.0f );
 
 	if( s_bCrosshairTargetActive )
 	{
-		// Full-health enemies are red. As health falls, green/blue rise
-		// linearly until the reticle returns to white at zero health.
 		const float healthFraction = s_iCrosshairTargetHealth / 100.0f;
-		const int white = (int)( ( 1.0f - healthFraction ) * 255.0f + 0.5f );
-		green = white;
-		blue = white;
+		if( verticalHealthMeter )
+		{
+			// Mode 1 uses a bottom-anchored red fill instead of color blending.
+			healthMeterFraction = healthFraction;
+		}
+		else
+		{
+			// Default mode: full-health enemies are red, fading toward white
+			// as their health approaches zero.
+			const int white = (int)( ( 1.0f - healthFraction ) * 255.0f + 0.5f );
+			green = white;
+			blue = white;
+		}
 	}
 
 	HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale,
-		alpha, red, green, blue );
+		alpha, red, green, blue, healthMeterFraction );
 }
 
 int CHudAmmo::Draw( float flTime )
