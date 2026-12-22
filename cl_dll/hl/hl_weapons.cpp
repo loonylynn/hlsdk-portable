@@ -215,10 +215,9 @@ static float HUD_CrosshairWeaponScale( int weaponId )
 static void HUD_UpdateDynamicCrosshairSpread( const local_state_s *to,
 	const usercmd_s *cmd, double time )
 {
-	float dt, yawDelta, pitchDelta, turnRate;
-	float speed, maxSpeed, movementLoad, movementRate;
-	float effectiveRate, instability, weaponScale;
+	float dt, viewChange, weaponScale, increase, decrease;
 	int weaponId;
+	qboolean zoomed;
 
 	if( !to || !cmd )
 		return;
@@ -235,7 +234,7 @@ static void HUD_UpdateDynamicCrosshairSpread( const local_state_s *to,
 		return;
 
 	weaponId = to->client.m_iId;
-	if( weaponId <= 0 )
+	if( weaponId <= 0 || weaponId >= MAX_WEAPONS )
 	{
 		HUD_ResetDynamicCrosshairSpread();
 		s_flDynamicCrosshairLastTime = time;
@@ -264,41 +263,38 @@ static void HUD_UpdateDynamicCrosshairSpread( const local_state_s *to,
 	if( dt > 0.1f )
 		dt = 0.1f;
 
-	yawDelta = HUD_CrosshairAngleDelta( cmd->viewangles[1], s_flDynamicCrosshairLastYaw );
-	pitchDelta = HUD_CrosshairAngleDelta( cmd->viewangles[0], s_flDynamicCrosshairLastPitch );
-	turnRate = ( yawDelta + pitchDelta ) / dt;
+	// Port the RealRTCW response curve: camera rotation destabilizes aim;
+	// the 200/800 response rates and 30/120 degree thresholds are retained.
+	viewChange =
+		HUD_CrosshairAngleDelta( cmd->viewangles[1], s_flDynamicCrosshairLastYaw ) +
+		HUD_CrosshairAngleDelta( cmd->viewangles[0], s_flDynamicCrosshairLastPitch );
 
-	// Movement contributes to instability as well as camera rotation. Scale it
-	// against the player's current max speed and soften the effect while ducking.
-	speed = sqrtf( to->client.velocity[0] * to->client.velocity[0] +
-		to->client.velocity[1] * to->client.velocity[1] );
-	maxSpeed = to->client.maxspeed;
-	if( maxSpeed < 1.0f )
-		maxSpeed = 320.0f;
-	movementLoad = speed / maxSpeed;
-	if( movementLoad > 1.0f )
-		movementLoad = 1.0f;
-	if( movementLoad < 0.0f )
-		movementLoad = 0.0f;
-	if( to->client.bInDuck )
-		movementLoad *= 0.55f;
-	movementRate = movementLoad * 90.0f;
+	// RealRTCW only adds player velocity to the movement term for scoped
+	// weapons. GoldSrc exposes the corresponding zoom state in weapondata.
+	zoomed = ( to->weapondata[weaponId].m_iId == weaponId &&
+		to->weapondata[weaponId].m_fInZoom ) ? qtrue : qfalse;
+	if( zoomed )
+	{
+		viewChange += (float)fabs( to->client.velocity[0] ) +
+			(float)fabs( to->client.velocity[1] );
+	}
 
-	effectiveRate = turnRate + movementRate;
-	instability = ( effectiveRate - 30.0f ) / 120.0f;
-	if( instability < 0.0f )
-		instability = 0.0f;
-	if( instability > 1.0f )
-		instability = 1.0f;
-
+	viewChange /= dt;
 	weaponScale = HUD_CrosshairWeaponScale( weaponId );
 	if( weaponScale < 0.1f )
 		weaponScale = 0.1f;
 
-	// RealRTCW's reference rates are 800 units/sec while destabilizing and
-	// 200 units/sec while recovering, both normalized by weapon response.
-	s_flDynamicCrosshairSpread += dt *
-		( ( 800.0f * instability / weaponScale ) - ( 200.0f / weaponScale ) );
+	viewChange -= 30.0f / weaponScale;
+	if( viewChange < 0.0f )
+		viewChange = 0.0f;
+	else if( viewChange > ( 120.0f / weaponScale ) )
+		viewChange = 120.0f / weaponScale;
+
+	viewChange /= ( 120.0f / weaponScale );
+	increase = dt * viewChange * 800.0f;
+	decrease = ( dt * 200.0f ) / weaponScale;
+
+	s_flDynamicCrosshairSpread += increase - decrease;
 	if( s_flDynamicCrosshairSpread < 0.0f )
 		s_flDynamicCrosshairSpread = 0.0f;
 	if( s_flDynamicCrosshairSpread > 255.0f )
