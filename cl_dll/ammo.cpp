@@ -39,6 +39,10 @@ extern float HUD_GetDynamicCrosshairSpread( void );
 extern void HUD_ResetDynamicCrosshairSpread( void );
 
 static qboolean s_bCrosshairOnTarget = FALSE;
+// Shared Xash TGA reticle used by the dynamic path for every weapon.
+// A weapon's original HL1 .spr remains the fallback if this image is unavailable.
+static HSPRITE s_hDynamicCrosshairTGA = 0;
+static wrect_t s_rcDynamicCrosshairTGA = { 0, };
 static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
 	qboolean onTarget, HSPRITE *sprite, wrect_t *rect );
 
@@ -368,6 +372,30 @@ int CHudAmmo::VidInit( void )
 
 	// If we've already loaded weapons, let's get new sprites
 	gWR.LoadAllWeaponSprites();
+
+	// Prefer one shared transparent TGA reticle for all dynamic crosshairs.
+	// Xash loads TGA images as HUD sprites; other engines and missing assets
+	// naturally fall back to the weapon's original sprite list.
+	s_hDynamicCrosshairTGA = 0;
+	memset( &s_rcDynamicCrosshairTGA, 0, sizeof( s_rcDynamicCrosshairTGA ) );
+	if( IsXashFWGS() )
+	{
+		HSPRITE sprite = SPR_Load( "sprites/crosshair_dynamic.tga" );
+		if( sprite )
+		{
+			const int width = SPR_Width( sprite, 0 );
+			const int height = SPR_Height( sprite, 0 );
+			if( width >= 84 && height >= 84 )
+			{
+				s_hDynamicCrosshairTGA = sprite;
+				// Crop to the centered 40x40 reticle inside the 128x128 POT image.
+				s_rcDynamicCrosshairTGA.left = 44;
+				s_rcDynamicCrosshairTGA.top = 44;
+				s_rcDynamicCrosshairTGA.right = 84;
+				s_rcDynamicCrosshairTGA.bottom = 84;
+			}
+		}
+	}
 
 	const int res = GetSpriteRes( ScreenWidth, ScreenHeight );
 	int factor;
@@ -1066,8 +1094,17 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	{
 		if( !IN_FreeAimIsActive() )
 			return;
-		sprite = m_pWeapon->hCrosshair;
-		rect = m_pWeapon->rcCrosshair;
+
+		if( s_hDynamicCrosshairTGA )
+		{
+			sprite = s_hDynamicCrosshairTGA;
+			rect = s_rcDynamicCrosshairTGA;
+		}
+		else
+		{
+			sprite = m_pWeapon->hCrosshair;
+			rect = m_pWeapon->rcCrosshair;
+		}
 
 		float flFov = IN_FreeAimGetRenderFov();
 		if( flFov < 1.0f ) flFov = 1.0f;
@@ -1087,8 +1124,16 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	}
 	else
 	{
-		HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
-			s_bCrosshairOnTarget, &sprite, &rect );
+		if( s_hDynamicCrosshairTGA )
+		{
+			sprite = s_hDynamicCrosshairTGA;
+			rect = s_rcDynamicCrosshairTGA;
+		}
+		else
+		{
+			HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+				s_bCrosshairOnTarget, &sprite, &rect );
+		}
 		centerX = ScreenWidth / 2;
 		centerY = ScreenHeight / 2;
 	}
