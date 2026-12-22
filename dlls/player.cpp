@@ -3107,29 +3107,54 @@ void CBasePlayer::UpdateStatusBar()
 	if( crosshairTrace.flFraction < 1.0f && !FNullEnt( crosshairTrace.pHit ) )
 	{
 		CBaseEntity *pCrosshairTarget = CBaseEntity::Instance( crosshairTrace.pHit );
-		if( pCrosshairTarget && pCrosshairTarget->pev->takedamage == DAMAGE_AIM &&
-			pCrosshairTarget->pev->health > 0.0f &&
-			pCrosshairTarget->pev->max_health > 0.0f )
+		if( pCrosshairTarget && pCrosshairTarget->pev->health > 0.0f )
 		{
 			BOOL bEnemy = FALSE;
 			BOOL bFriendlyNPC = FALSE;
+
 			if( pCrosshairTarget->Classify() == CLASS_PLAYER )
 			{
-				bEnemy = ( g_pGameRules->PlayerRelationship( this,
-					pCrosshairTarget ) != GR_TEAMMATE );
+				// Player health reporting still requires a valid damageable target.
+				if( pCrosshairTarget->pev->takedamage == DAMAGE_AIM &&
+					pCrosshairTarget->pev->max_health > 0.0f )
+				{
+					bEnemy = ( g_pGameRules->PlayerRelationship( this,
+						pCrosshairTarget ) != GR_TEAMMATE );
+				}
 			}
 			else
 			{
-				bEnemy = ( IRelationship( pCrosshairTarget ) >= R_DL );
-
-				// Ask the NPC how it regards this player. Only an explicit
-				// ally relationship selects the friendly reticle; neutral and
-				// fearful entities keep the ordinary crosshair.
-				if( !bEnemy )
+				CBaseMonster *pTargetMonster = pCrosshairTarget->MyMonsterPointer();
+				if( pTargetMonster && pTargetMonster->IsAlive() )
 				{
-					CBaseMonster *pTargetMonster = pCrosshairTarget->MyMonsterPointer();
-					bFriendlyNPC = ( pTargetMonster &&
-						pTargetMonster->IRelationship( this ) == R_AL );
+					// Resolve NPC allegiance before checking damageability. Some
+					// friendly map NPCs (notably sitting pre-disaster scientists)
+					// do not run MonsterInit and never receive its DAMAGE_AIM or
+					// max_health initialization.
+					int targetRelationship = pTargetMonster->IRelationship( this );
+					bFriendlyNPC = ( targetRelationship == R_AL ) ||
+						FBitSet( pTargetMonster->pev->spawnflags, SF_MONSTER_PRISONER );
+
+					// The specialty flag is also used by other entity classes;
+					// restrict this case to alien military NPCs, which implement
+					// the unprovoked R_NO -> hostile relationship transition.
+					if( !bFriendlyNPC &&
+						pTargetMonster->Classify() == CLASS_ALIEN_MILITARY &&
+						FBitSet( pTargetMonster->pev->spawnflags, SF_MONSTER_WAIT_UNTIL_PROVOKED ) &&
+						targetRelationship == R_NO )
+					{
+						bFriendlyNPC = TRUE;
+					}
+				}
+
+				// Preserve the existing hostile-health behavior for genuinely
+				// hostile, damageable NPCs. Non-damageable NPCs cannot be enemies
+				// for this health-meter protocol.
+				if( !bFriendlyNPC &&
+					pCrosshairTarget->pev->takedamage == DAMAGE_AIM &&
+					pCrosshairTarget->pev->max_health > 0.0f )
+				{
+					bEnemy = ( IRelationship( pCrosshairTarget ) >= R_DL );
 				}
 			}
 
