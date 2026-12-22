@@ -416,8 +416,9 @@ int CHudAmmo::VidInit( void )
 	// If we've already loaded weapons, let's get new sprites
 	gWR.LoadAllWeaponSprites();
 
-	// Shared transparent TGA reticles for the normal and friendly paths.
-	// Both use a full 512x512 source canvas and fixed HUD-size destinations.
+	// Keep source-image dimensions separate from the HUD destination size.
+	// Xash builds each texture's mip chain once during upload; the draw path
+	// scales the full source rectangle as spread changes.
 	s_hDynamicCrosshairTGA = 0;
 	memset( &s_rcDynamicCrosshairTGA, 0, sizeof( s_rcDynamicCrosshairTGA ) );
 	s_hFriendlyCrosshairTGA = 0;
@@ -429,13 +430,13 @@ int CHudAmmo::VidInit( void )
 		{
 			const int width = SPR_Width( sprite, 0 );
 			const int height = SPR_Height( sprite, 0 );
-			if( width == 512 && height == 512 )
+			if( width > 0 && height > 0 )
 			{
 				s_hDynamicCrosshairTGA = sprite;
 				s_rcDynamicCrosshairTGA.left = 0;
 				s_rcDynamicCrosshairTGA.top = 0;
-				s_rcDynamicCrosshairTGA.right = 512;
-				s_rcDynamicCrosshairTGA.bottom = 512;
+				s_rcDynamicCrosshairTGA.right = width;
+				s_rcDynamicCrosshairTGA.bottom = height;
 			}
 		}
 
@@ -444,13 +445,13 @@ int CHudAmmo::VidInit( void )
 		{
 			const int width = SPR_Width( friendlySprite, 0 );
 			const int height = SPR_Height( friendlySprite, 0 );
-			if( width == 512 && height == 512 )
+			if( width > 0 && height > 0 )
 			{
 				s_hFriendlyCrosshairTGA = friendlySprite;
 				s_rcFriendlyCrosshairTGA.left = 0;
 				s_rcFriendlyCrosshairTGA.top = 0;
-				s_rcFriendlyCrosshairTGA.right = 512;
-				s_rcFriendlyCrosshairTGA.bottom = 512;
+				s_rcFriendlyCrosshairTGA.right = width;
+				s_rcFriendlyCrosshairTGA.bottom = height;
 			}
 		}
 	}
@@ -1231,9 +1232,9 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 	if( scale < 1.0f ) scale = 1.0f;
 	if( scale > 3.0f ) scale = 3.0f;
 
-	// The shared 512x512 TGA is a full-canvas image, not a 512-pixel
-	// on-screen reticle. Keep its normal HUD footprint at 40x40 and scale
-	// that destination size with the RealRTCW spread response.
+	// The shared TGA is a full-canvas image, not its on-screen dimensions.
+	// Keep its normal HUD footprint at 40x40 and scale that destination
+	// size with the RealRTCW spread response.
 	const int baseWidth = ( sprite == s_hDynamicCrosshairTGA ) ? 40 : width;
 	const int baseHeight = ( sprite == s_hDynamicCrosshairTGA ) ? 40 : height;
 	drawWidth = (int)( baseWidth * scale + 0.5f );
