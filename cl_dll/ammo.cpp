@@ -1040,7 +1040,7 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	if( !useClientCrosshair )
 	{
 		if( !m_pWeapon || hudHidden || gHUD.m_fPlayerDead ||
-			CVAR_GET_FLOAT( "cl_crosshair" ) == 0.0f )
+			CVAR_GET_FLOAT( "crosshair" ) == 0.0f )
 		{
 			SetCrosshair( 0, nullRect, 0, 0, 0 );
 		}
@@ -1058,7 +1058,7 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	SetCrosshair( 0, nullRect, 0, 0, 0 );
 
 	if( !m_pWeapon || hudHidden || gHUD.m_fPlayerDead ||
-		CVAR_GET_FLOAT( "cl_crosshair" ) == 0.0f ||
+		CVAR_GET_FLOAT( "crosshair" ) == 0.0f ||
 		ScreenWidth <= 0 || ScreenHeight <= 0 )
 		return;
 
