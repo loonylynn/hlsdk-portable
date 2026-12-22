@@ -432,6 +432,7 @@ int gmsgInstructorEvent = 0;
 int gmsgInjuryState = 0;
 int gmsgBloodLossState = 0;
 int gmsgStudioImpact = 0;
+int gmsgCrosshairTarget = 0;
 
 void LinkUserMessages( void )
 {
@@ -483,6 +484,7 @@ void LinkUserMessages( void )
 	gmsgInjuryState = REG_USER_MSG( "InjuryState", 1 );
 	gmsgBloodLossState = REG_USER_MSG( "BloodLossState", 1 );
 	gmsgStudioImpact = REG_USER_MSG( "StudioImpact", -1 );
+	gmsgCrosshairTarget = REG_USER_MSG( "CrosshairTarget", 1 );
 }
 
 LINK_ENTITY_TO_CLASS( player, CBasePlayer )
@@ -3077,6 +3079,67 @@ void CBasePlayer::UpdateStatusBar()
 
 	strcpy( sbuf0, m_SbarString0 );
 	strcpy( sbuf1, m_SbarString1 );
+
+#ifndef CLIENT_DLL
+	// Report the health of the hostile entity directly beneath the actual
+	// crosshair. Manual free-aim angles are authoritative on the server.
+	int crosshairHealth = 255; // 255 means no hostile target.
+	Vector crosshairAngles;
+	if( m_bFreeAimActive && m_pActiveItem &&
+		( m_pActiveItem->iFlags() & ITEM_FLAG_FREE_AIM ) )
+	{
+		// Server PMove already includes punchangle in pev->v_angle.
+		crosshairAngles = pev->v_angle +
+			Vector( m_flFreeAimPitch, m_flFreeAimYaw, 0.0f );
+	}
+	else
+	{
+		crosshairAngles = pev->v_angle + pev->punchangle + m_vecAutoAim;
+	}
+
+	UTIL_MakeVectors( crosshairAngles );
+	Vector crosshairStart = EyePosition();
+	Vector crosshairEnd = crosshairStart + gpGlobals->v_forward * 8192.0f;
+	TraceResult crosshairTrace;
+	UTIL_TraceLine( crosshairStart, crosshairEnd,
+		dont_ignore_monsters, edict(), &crosshairTrace );
+
+	if( crosshairTrace.flFraction < 1.0f && !FNullEnt( crosshairTrace.pHit ) )
+	{
+		CBaseEntity *pCrosshairTarget = CBaseEntity::Instance( crosshairTrace.pHit );
+		if( pCrosshairTarget && pCrosshairTarget->pev->takedamage == DAMAGE_AIM &&
+			pCrosshairTarget->pev->health > 0.0f &&
+			pCrosshairTarget->pev->max_health > 0.0f )
+		{
+			BOOL bEnemy = FALSE;
+			if( pCrosshairTarget->Classify() == CLASS_PLAYER )
+			{
+				bEnemy = ( g_pGameRules->PlayerRelationship( this,
+					pCrosshairTarget ) != GR_TEAMMATE );
+			}
+			else
+			{
+				bEnemy = ( IRelationship( pCrosshairTarget ) >= R_DL );
+			}
+
+			if( bEnemy )
+			{
+				float healthFraction = pCrosshairTarget->pev->health /
+					pCrosshairTarget->pev->max_health;
+				if( healthFraction < 0.0f ) healthFraction = 0.0f;
+				if( healthFraction > 1.0f ) healthFraction = 1.0f;
+				crosshairHealth = (int)( healthFraction * 100.0f + 0.5f );
+			}
+		}
+	}
+
+	if( gmsgCrosshairTarget )
+	{
+		MESSAGE_BEGIN( MSG_ONE, gmsgCrosshairTarget, NULL, pev );
+			WRITE_BYTE( crosshairHealth );
+		MESSAGE_END();
+	}
+#endif
 
 	// Find an ID Target
 	TraceResult tr;
