@@ -39,13 +39,42 @@ extern float HUD_GetDynamicCrosshairSpread( void );
 extern void HUD_ResetDynamicCrosshairSpread( void );
 
 static qboolean s_bCrosshairOnTarget = FALSE;
-// Server-reported hostile target health. 255 means no enemy under the crosshair.
+// Server target state: 0-100 is hostile health, 254 is a friendly NPC,
+// and 255 means no qualifying target is under the crosshair.
 static int s_iCrosshairTargetHealth = 100;
 static qboolean s_bCrosshairTargetActive = FALSE;
-// Shared Xash TGA reticle used by the dynamic path for every weapon.
-// A weapon's original HL1 .spr remains the fallback if this image is unavailable.
+static qboolean s_bCrosshairFriendlyTargetActive = FALSE;
+static float s_flFriendlyCrosshairBlendFrom = 0.0f;
+static float s_flFriendlyCrosshairBlendTarget = 0.0f;
+static float s_flFriendlyCrosshairTransitionStart = -1.0f;
+static float s_flFriendlyCrosshairPulseStart = -1.0f;
+// Shared Xash TGA reticles. The weapon .spr remains the ordinary fallback.
 static HSPRITE s_hDynamicCrosshairTGA = 0;
 static wrect_t s_rcDynamicCrosshairTGA = { 0, };
+static HSPRITE s_hFriendlyCrosshairTGA = 0;
+static wrect_t s_rcFriendlyCrosshairTGA = { 0, };
+
+static float HUD_GetFriendlyCrosshairBlend( float currentTime )
+{
+	const float fadeDuration = 0.12f;
+	if( s_flFriendlyCrosshairTransitionStart < 0.0f )
+		return s_flFriendlyCrosshairBlendTarget;
+
+	float fraction = ( currentTime - s_flFriendlyCrosshairTransitionStart ) /
+		fadeDuration;
+	if( fraction <= 0.0f )
+		return s_flFriendlyCrosshairBlendFrom;
+	if( fraction >= 1.0f )
+	{
+		s_flFriendlyCrosshairTransitionStart = -1.0f;
+		s_flFriendlyCrosshairBlendFrom = s_flFriendlyCrosshairBlendTarget;
+		return s_flFriendlyCrosshairBlendTarget;
+	}
+
+	return s_flFriendlyCrosshairBlendFrom +
+		( s_flFriendlyCrosshairBlendTarget - s_flFriendlyCrosshairBlendFrom ) *
+		fraction;
+}
 static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
 	qboolean onTarget, HSPRITE *sprite, wrect_t *rect );
 
@@ -342,6 +371,11 @@ void CHudAmmo::Reset( void )
 	s_bCrosshairOnTarget = FALSE;
 	s_iCrosshairTargetHealth = 100;
 	s_bCrosshairTargetActive = FALSE;
+	s_bCrosshairFriendlyTargetActive = FALSE;
+	s_flFriendlyCrosshairBlendFrom = 0.0f;
+	s_flFriendlyCrosshairBlendTarget = 0.0f;
+	s_flFriendlyCrosshairTransitionStart = -1.0f;
+	s_flFriendlyCrosshairPulseStart = -1.0f;
 	HUD_ResetDynamicCrosshairSpread();
 }
 
@@ -382,11 +416,12 @@ int CHudAmmo::VidInit( void )
 	// If we've already loaded weapons, let's get new sprites
 	gWR.LoadAllWeaponSprites();
 
-	// Prefer one shared transparent TGA reticle for all dynamic crosshairs.
-	// Xash loads TGA images as HUD sprites; other engines and missing assets
-	// naturally fall back to the weapon's original sprite list.
+	// Shared transparent TGA reticles for the normal and friendly paths.
+	// Both use a full 512x512 source canvas and fixed HUD-size destinations.
 	s_hDynamicCrosshairTGA = 0;
 	memset( &s_rcDynamicCrosshairTGA, 0, sizeof( s_rcDynamicCrosshairTGA ) );
+	s_hFriendlyCrosshairTGA = 0;
+	memset( &s_rcFriendlyCrosshairTGA, 0, sizeof( s_rcFriendlyCrosshairTGA ) );
 	if( IsXashFWGS() )
 	{
 		HSPRITE sprite = SPR_Load( "gfx/2d/dyna_crossh1.tga" );
@@ -397,11 +432,25 @@ int CHudAmmo::VidInit( void )
 			if( width == 512 && height == 512 )
 			{
 				s_hDynamicCrosshairTGA = sprite;
-				// Use the complete 512x512 image as the texture source.
 				s_rcDynamicCrosshairTGA.left = 0;
 				s_rcDynamicCrosshairTGA.top = 0;
 				s_rcDynamicCrosshairTGA.right = 512;
 				s_rcDynamicCrosshairTGA.bottom = 512;
+			}
+		}
+
+		HSPRITE friendlySprite = SPR_Load( "gfx/2d/dyna_friendlych.tga" );
+		if( friendlySprite )
+		{
+			const int width = SPR_Width( friendlySprite, 0 );
+			const int height = SPR_Height( friendlySprite, 0 );
+			if( width == 512 && height == 512 )
+			{
+				s_hFriendlyCrosshairTGA = friendlySprite;
+				s_rcFriendlyCrosshairTGA.left = 0;
+				s_rcFriendlyCrosshairTGA.top = 0;
+				s_rcFriendlyCrosshairTGA.right = 512;
+				s_rcFriendlyCrosshairTGA.bottom = 512;
 			}
 		}
 	}
@@ -615,18 +664,31 @@ int CHudAmmo::MsgFunc_ItemPickup( const char *pszName, int iSize, void *pbuf )
 int CHudAmmo::MsgFunc_CrosshairTarget( const char *pszName, int iSize, void *pbuf )
 {
 	BEGIN_READ( pbuf, iSize );
-	const int health = READ_BYTE();
+	const int targetState = READ_BYTE();
+	const qboolean friendlyTarget = ( targetState == 254 );
 
-	if( health > 100 )
+	if( friendlyTarget != s_bCrosshairFriendlyTargetActive )
 	{
-		// No hostile target is under the reticle; restore the neutral white tint.
-		s_bCrosshairTargetActive = FALSE;
-		s_iCrosshairTargetHealth = 100;
+		const float currentBlend = HUD_GetFriendlyCrosshairBlend( gHUD.m_flTime );
+		s_flFriendlyCrosshairBlendFrom = currentBlend;
+		s_flFriendlyCrosshairBlendTarget = friendlyTarget ? 1.0f : 0.0f;
+		s_flFriendlyCrosshairTransitionStart = gHUD.m_flTime;
+		if( friendlyTarget )
+			s_flFriendlyCrosshairPulseStart = gHUD.m_flTime;
+		else
+			s_flFriendlyCrosshairPulseStart = -1.0f;
+		s_bCrosshairFriendlyTargetActive = friendlyTarget;
+	}
+
+	if( targetState <= 100 )
+	{
+		s_bCrosshairTargetActive = TRUE;
+		s_iCrosshairTargetHealth = targetState;
 	}
 	else
 	{
-		s_bCrosshairTargetActive = TRUE;
-		s_iCrosshairTargetHealth = health;
+		s_bCrosshairTargetActive = FALSE;
+		s_iCrosshairTargetHealth = 100;
 	}
 
 	return 1;
@@ -1211,7 +1273,11 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 {
 	const bool freeAim = IsFreeAimWeapon() && IN_FreeAimIsActive();
 	const bool dynamicCrosshair = ( CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f );
-	const bool useClientCrosshair = freeAim || dynamicCrosshair;
+	const float friendlyBlendAtFrameStart = HUD_GetFriendlyCrosshairBlend( gHUD.m_flTime );
+	const bool friendlyCrosshairActive = s_hFriendlyCrosshairTGA &&
+		( s_bCrosshairFriendlyTargetActive || friendlyBlendAtFrameStart > 0.0f );
+	const bool useClientCrosshair = freeAim || dynamicCrosshair ||
+		friendlyCrosshairActive;
 	const bool hudHidden = ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) != 0;
 	wrect_t nullRect = { 0, };
 	HSPRITE sprite = 0;
@@ -1333,8 +1399,51 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 		}
 	}
 
-	HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale,
-		alpha, red, green, blue, healthMeterFraction );
+	float friendlyBlend = friendlyCrosshairActive ?
+		friendlyBlendAtFrameStart : 0.0f;
+	// A smoothstep gives the short crossfade a soft, unobtrusive start/end.
+	friendlyBlend = friendlyBlend * friendlyBlend *
+		( 3.0f - 2.0f * friendlyBlend );
+	const int normalAlpha = (int)( alpha * ( 1.0f - friendlyBlend ) + 0.5f );
+
+	if( normalAlpha > 0 )
+	{
+		HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale,
+			normalAlpha, red, green, blue, healthMeterFraction );
+	}
+
+	if( friendlyCrosshairActive && friendlyBlend > 0.0f )
+	{
+		float pulseScale = 1.0f;
+		if( s_flFriendlyCrosshairPulseStart >= 0.0f )
+		{
+			const float pulseDuration = 0.22f;
+			const float pulseTime = gHUD.m_flTime - s_flFriendlyCrosshairPulseStart;
+			if( pulseTime >= 0.0f && pulseTime < pulseDuration )
+			{
+				pulseScale += 0.075f * sinf( pulseTime *
+					3.14159265359f / pulseDuration );
+			}
+			else if( pulseTime >= pulseDuration )
+			{
+				s_flFriendlyCrosshairPulseStart = -1.0f;
+			}
+		}
+
+		// Friendly reticle is fixed-size after its single entry pulse.
+		const int friendlyWidth = (int)( 40.0f * pulseScale + 0.5f );
+		const int friendlyHeight = (int)( 40.0f * pulseScale + 0.5f );
+		const int friendlyAlpha = (int)( alpha * friendlyBlend + 0.5f );
+		if( friendlyAlpha > 0 )
+		{
+			HUD_DrawScaledCrosshairPass( s_hFriendlyCrosshairTGA,
+				&s_rcFriendlyCrosshairTGA,
+				centerX - friendlyWidth / 2,
+				centerY - friendlyHeight / 2,
+				friendlyWidth, friendlyHeight, friendlyAlpha,
+				255, 255, 255 );
+		}
+	}
 }
 
 int CHudAmmo::Draw( float flTime )
