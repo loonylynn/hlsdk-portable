@@ -385,7 +385,7 @@ int CHudAmmo::VidInit( void )
 		{
 			const int width = SPR_Width( sprite, 0 );
 			const int height = SPR_Height( sprite, 0 );
-			if( width >= 84 && height >= 84 )
+			if( width == 128 && height == 128 )
 			{
 				s_hDynamicCrosshairTGA = sprite;
 				// Crop to the centered 40x40 reticle inside the 128x128 POT image.
