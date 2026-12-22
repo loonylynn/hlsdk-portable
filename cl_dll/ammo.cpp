@@ -1277,10 +1277,36 @@ int CHudAmmo::DrawWeaponCarousel( float flTime )
 
 	if( !s_bInitialized || s_iWeaponCount != weaponCount )
 	{
-		s_flVisualIndex = s_flTargetIndex = (float)targetIndex;
+		// When the selector first opens from invnext/invprev, begin at the
+		// weapon currently in hand so the first step is animated too.
+		int startIndex = targetIndex;
+		if( m_pWeapon && m_pWeapon != selected )
+		{
+			for( int i = 0; i < weaponCount; ++i )
+			{
+				if( weapons[i] == m_pWeapon )
+				{
+					startIndex = i;
+					break;
+				}
+			}
+		}
+
+		s_flVisualIndex = s_flTargetIndex = (float)startIndex;
 		s_iLastWeaponId = selected->iId;
 		s_iWeaponCount = weaponCount;
 		s_bInitialized = true;
+
+		if( startIndex != targetIndex )
+		{
+			float step = (float)targetIndex - (float)startIndex;
+			const float halfCount = (float)weaponCount * 0.5f;
+			if( step > halfCount )
+				step -= (float)weaponCount;
+			else if( step < -halfCount )
+				step += (float)weaponCount;
+			s_flTargetIndex += step;
+		}
 	}
 	else if( s_iLastWeaponId != selected->iId )
 	{
