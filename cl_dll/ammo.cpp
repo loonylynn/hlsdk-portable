@@ -24,6 +24,7 @@
 #include "hud_digital.h"
 #include "parsemsg.h"
 #include "pm_shared.h"
+#include "triangleapi.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -33,6 +34,10 @@ extern "C" int IN_FreeAimIsActive( void );
 extern "C" float IN_FreeAimGetYaw( void );
 extern "C" float IN_FreeAimGetPitch( void );
 extern void HUD_SetClientWeaponItemFlags( int iId, int iFlags );
+extern float HUD_GetDynamicCrosshairSpread( void );
+extern void HUD_ResetDynamicCrosshairSpread( void );
+
+static qboolean s_bCrosshairOnTarget = qfalse;
 
 #include "ammohistory.h"
 #include "vgui_TeamFortressViewport.h"
@@ -294,6 +299,8 @@ int CHudAmmo::Init( void )
 
 	CVAR_CREATE( "hud_drawhistory_time", HISTORY_DRAW_TIME, 0 );
 	CVAR_CREATE( "hud_fastswitch", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_dynamiccrosshair", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_crosshairalpha", "1", FCVAR_ARCHIVE );
 
 	m_iFlags |= HUD_ACTIVE; //!!!
 
@@ -318,6 +325,8 @@ void CHudAmmo::Reset( void )
 	wrect_t nullrc = {0,};
 	SetCrosshair( 0, nullrc, 0, 0, 0 ); // reset crosshair
 	m_pWeapon = NULL; // reset last weapon
+	s_bCrosshairOnTarget = qfalse;
+	HUD_ResetDynamicCrosshairSpread();
 }
 
 int CHudAmmo::VidInit( void )
@@ -578,13 +587,20 @@ int CHudAmmo::MsgFunc_HideWeapon( const char *pszName, int iSize, void *pbuf )
 		gpActiveSel = NULL;
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
-	else
+	else if( IsFreeAimWeapon() || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
-		if( IsFreeAimWeapon() )
-			SetCrosshair( 0, nullrc, 0, 0, 0 );
-		else if( m_pWeapon )
-			SetCrosshair( m_pWeapon->hCrosshair, m_pWeapon->rcCrosshair, 255, 255, 255 );
+		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
+	else if( m_pWeapon )
+	{
+		HSPRITE sprite = 0;
+		wrect_t rect;
+		HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+			s_bCrosshairOnTarget, &sprite, &rect );
+		SetCrosshair( sprite, rect, 255, 255, 255 );
+	}
+	else
+		SetCrosshair( 0, nullrc, 0, 0, 0 );
 
 	return 1;
 }
@@ -613,6 +629,7 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 
 	if( iId < 1 )
 	{
+		s_bCrosshairOnTarget = qfalse;
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 		// Clear out the weapon so we don't keep drawing the last active weapon's ammo. - Solokiller
 		m_pWeapon = 0;
@@ -645,30 +662,20 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 		return 1;
 
 	m_pWeapon = pWeapon;
+	s_bCrosshairOnTarget = fOnTarget ? qtrue : qfalse;
 
-	if( IsFreeAimWeapon() )
+	if( IsFreeAimWeapon() || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
-		// Free-aim weapons never expose the fixed center crosshair.
+		// The client HUD draws free-aim and dynamically scaled crosshairs.
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
 	else if( !( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) )
 	{
-		if( !gHUD.m_inScope )
-		{
-			// normal crosshairs
-			if( fOnTarget && m_pWeapon->hAutoaim )
-				SetCrosshair( m_pWeapon->hAutoaim, m_pWeapon->rcAutoaim, 255, 255, 255 );
-			else
-				SetCrosshair( m_pWeapon->hCrosshair, m_pWeapon->rcCrosshair, 255, 255, 255 );
-		}
-		else
-		{
-			// zoomed crosshairs
-			if( fOnTarget && m_pWeapon->hZoomedAutoaim )
-				SetCrosshair( m_pWeapon->hZoomedAutoaim, m_pWeapon->rcZoomedAutoaim, 255, 255, 255 );
-			else
-				SetCrosshair( m_pWeapon->hZoomedCrosshair, m_pWeapon->rcZoomedCrosshair, 255, 255, 255 );
-		}
+		HSPRITE sprite = 0;
+		wrect_t rect;
+		HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+			s_bCrosshairOnTarget, &sprite, &rect );
+		SetCrosshair( sprite, rect, 255, 255, 255 );
 	}
 
 	m_fFade = 200.0f; //!!!
@@ -928,38 +935,170 @@ bool CHudAmmo::IsFreeAimWeapon( void ) const
 
 float IN_FreeAimGetRenderFov( void );
 
-void CHudAmmo::DrawFreeAimCrosshair( void )
+static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
+	qboolean onTarget, HSPRITE *sprite, wrect_t *rect )
 {
-	if( !IsFreeAimWeapon() || !IN_FreeAimIsActive() || !m_pWeapon ||
-		!m_pWeapon->hCrosshair ||
-		( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) ||
-		ScreenWidth <= 0 || ScreenHeight <= 0 )
+	if( sprite )
+		*sprite = 0;
+	if( rect )
+		memset( rect, 0, sizeof( *rect ) );
+
+	if( !weapon || !sprite || !rect )
 		return;
 
-	float flFov = IN_FreeAimGetRenderFov();
-	if( flFov < 1.0f ) flFov = 1.0f;
-	if( flFov > 179.0f ) flFov = 179.0f;
-	const float flHalfFovTan = tanf( flFov * 0.008726646259971648f );
-	if( flHalfFovTan <= 0.0001f )
+	if( zoomed )
+	{
+		if( onTarget && weapon->hZoomedAutoaim )
+		{
+			*sprite = weapon->hZoomedAutoaim;
+			*rect = weapon->rcZoomedAutoaim;
+		}
+		else
+		{
+			*sprite = weapon->hZoomedCrosshair;
+			*rect = weapon->rcZoomedCrosshair;
+		}
+	}
+	else if( onTarget && weapon->hAutoaim )
+	{
+		*sprite = weapon->hAutoaim;
+		*rect = weapon->rcAutoaim;
+	}
+	else
+	{
+		*sprite = weapon->hCrosshair;
+		*rect = weapon->rcCrosshair;
+	}
+}
+
+static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
+	int centerX, int centerY, float scale, int alpha )
+{
+	int width, height, drawWidth, drawHeight;
+	int x, y;
+
+	if( !sprite || !rect )
 		return;
 
-	// GoldSrc's FOV is horizontal. Equal pixel scaling follows from the
-	// perspective projection for square pixels, including non-4:3 screens.
-	const float flPixelsPerTangent = ( ScreenWidth * 0.5f ) / flHalfFovTan;
-	const float flYaw = IN_FreeAimGetYaw() * 0.017453292519943295f;
-	const float flPitch = IN_FreeAimGetPitch() * 0.017453292519943295f;
-	const int centerX = ScreenWidth / 2 - (int)( tanf( flYaw ) * flPixelsPerTangent );
-	const float flCosYaw = Q_max( 0.001f, cosf( flYaw ) );
-	const int centerY = ScreenHeight / 2 + (int)( tanf( flPitch ) / flCosYaw * flPixelsPerTangent );
-
-	const wrect_t *rect = &m_pWeapon->rcCrosshair;
-	const int width = rect->right - rect->left;
-	const int height = rect->bottom - rect->top;
+	width = rect->right - rect->left;
+	height = rect->bottom - rect->top;
 	if( width <= 0 || height <= 0 )
 		return;
 
-	SPR_Set( m_pWeapon->hCrosshair, 255, 255, 255 );
-	SPR_DrawAdditive( 0, centerX - width / 2, centerY - height / 2, rect );
+	if( scale < 1.0f ) scale = 1.0f;
+	if( scale > 3.0f ) scale = 3.0f;
+	drawWidth = (int)( width * scale + 0.5f );
+	drawHeight = (int)( height * scale + 0.5f );
+	if( drawWidth < 1 ) drawWidth = 1;
+	if( drawHeight < 1 ) drawHeight = 1;
+
+	x = centerX - drawWidth / 2;
+	y = centerY - drawHeight / 2;
+
+	SPR_Set( sprite, 255, 255, 255 );
+	if( gEngfuncs.pfnSPR_SetAlpha )
+		gEngfuncs.pfnSPR_SetAlpha( bound( 0, alpha, 255 ) );
+
+	// Use Xash's generic HUD-sprite path to preserve the original weapon
+	// texture/UV rectangle while changing only its on-screen dimensions.
+	if( gEngfuncs.pTriAPI && gEngfuncs.pfnSPR_DrawGeneric )
+	{
+		gEngfuncs.pTriAPI->RenderMode( kRenderTransColor );
+		gEngfuncs.pfnSPR_DrawGeneric( 0,
+			HUD_AdjustX( x ), HUD_AdjustY( y ), rect, 0, 0,
+			HUD_AdjustWidth( x, drawWidth ),
+			HUD_AdjustHeight( y, drawHeight ) );
+		gEngfuncs.pTriAPI->RenderMode( kRenderNormal );
+	}
+	else
+	{
+		// Compatibility fallback: retain the weapon's original sprite size.
+		SPR_DrawHoles( 0, x, y, rect );
+	}
+}
+
+void CHudAmmo::DrawFreeAimCrosshair( void )
+{
+	const bool freeAim = IsFreeAimWeapon();
+	const bool dynamicCrosshair = ( CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f );
+	const bool useClientCrosshair = freeAim || dynamicCrosshair;
+	const bool hudHidden = ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) != 0;
+	wrect_t nullRect = { 0, };
+	HSPRITE sprite = 0;
+	wrect_t rect;
+	int centerX, centerY;
+	float scale = 1.0f;
+	int alpha;
+
+	// When dynamic sizing is disabled, return ordinary weapons to Xash's
+	// native crosshair renderer. Free-aim keeps its existing off-centre path.
+	if( !useClientCrosshair )
+	{
+		if( !m_pWeapon || hudHidden || gHUD.m_fPlayerDead ||
+			CVAR_GET_FLOAT( "cl_crosshair" ) == 0.0f )
+		{
+			SetCrosshair( 0, nullRect, 0, 0, 0 );
+		}
+		else
+		{
+			HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+				s_bCrosshairOnTarget, &sprite, &rect );
+			SetCrosshair( sprite, rect, 255, 255, 255 );
+		}
+		return;
+	}
+
+	// The engine crosshair must be disabled while the HUD draws its scaled
+	// replacement, otherwise the fixed-size engine sprite would be doubled.
+	SetCrosshair( 0, nullRect, 0, 0, 0 );
+
+	if( !m_pWeapon || hudHidden || gHUD.m_fPlayerDead ||
+		CVAR_GET_FLOAT( "cl_crosshair" ) == 0.0f ||
+		ScreenWidth <= 0 || ScreenHeight <= 0 )
+		return;
+
+	if( freeAim )
+	{
+		if( !IN_FreeAimIsActive() )
+			return;
+		sprite = m_pWeapon->hCrosshair;
+		rect = m_pWeapon->rcCrosshair;
+
+		float flFov = IN_FreeAimGetRenderFov();
+		if( flFov < 1.0f ) flFov = 1.0f;
+		if( flFov > 179.0f ) flFov = 179.0f;
+		const float flHalfFovTan = tanf( flFov * 0.008726646259971648f );
+		if( flHalfFovTan <= 0.0001f )
+			return;
+
+		// GoldSrc's FOV is horizontal. Equal pixel scaling follows from the
+		// perspective projection for square pixels, including non-4:3 screens.
+		const float flPixelsPerTangent = ( ScreenWidth * 0.5f ) / flHalfFovTan;
+		const float flYaw = IN_FreeAimGetYaw() * 0.017453292519943295f;
+		const float flPitch = IN_FreeAimGetPitch() * 0.017453292519943295f;
+		centerX = ScreenWidth / 2 - (int)( tanf( flYaw ) * flPixelsPerTangent );
+		const float flCosYaw = Q_max( 0.001f, cosf( flYaw ) );
+		centerY = ScreenHeight / 2 + (int)( tanf( flPitch ) / flCosYaw * flPixelsPerTangent );
+	}
+	else
+	{
+		HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+			s_bCrosshairOnTarget, &sprite, &rect );
+		centerX = ScreenWidth / 2;
+		centerY = ScreenHeight / 2;
+	}
+
+	if( !sprite )
+		return;
+
+	// RealRTCW scales a normal reticle by 1 + 2 * normalized aim spread.
+	// Keep dedicated zoom/scope graphics fixed, but retain the same response
+	// for ordinary weapons and the already-offset free-aim reticle.
+	if( dynamicCrosshair && !gHUD.m_inScope )
+		scale = 1.0f + 2.0f * HUD_GetDynamicCrosshairSpread();
+
+	alpha = (int)( bound( 0.0f, CVAR_GET_FLOAT( "cl_crosshairalpha" ), 1.0f ) * 255.0f + 0.5f );
+	HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale, alpha );
 }
 
 int CHudAmmo::Draw( float flTime )
