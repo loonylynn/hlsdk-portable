@@ -24,6 +24,7 @@
 #include "hud_digital.h"
 #include "parsemsg.h"
 #include "pm_shared.h"
+#include "const.h"
 #include "triangleapi.h"
 
 #include <string.h>
@@ -996,8 +997,10 @@ static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
 	y = centerY - drawHeight / 2;
 
 	SPR_Set( sprite, 255, 255, 255 );
+	if( alpha < 0 ) alpha = 0;
+	if( alpha > 255 ) alpha = 255;
 	if( gEngfuncs.pfnSPR_SetAlpha )
-		gEngfuncs.pfnSPR_SetAlpha( bound( 0, alpha, 255 ) );
+		gEngfuncs.pfnSPR_SetAlpha( alpha );
 
 	// Use Xash's generic HUD-sprite path to preserve the original weapon
 	// texture/UV rectangle while changing only its on-screen dimensions.
@@ -1097,7 +1100,10 @@ void CHudAmmo::DrawFreeAimCrosshair( void )
 	if( dynamicCrosshair && !gHUD.m_inScope )
 		scale = 1.0f + 2.0f * HUD_GetDynamicCrosshairSpread();
 
-	alpha = (int)( bound( 0.0f, CVAR_GET_FLOAT( "cl_crosshairalpha" ), 1.0f ) * 255.0f + 0.5f );
+	float crosshairAlpha = CVAR_GET_FLOAT( "cl_crosshairalpha" );
+	if( crosshairAlpha < 0.0f ) crosshairAlpha = 0.0f;
+	if( crosshairAlpha > 1.0f ) crosshairAlpha = 1.0f;
+	alpha = (int)( crosshairAlpha * 255.0f + 0.5f );
 	HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale, alpha );
 }
 
