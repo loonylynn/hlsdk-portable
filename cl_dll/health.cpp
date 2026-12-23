@@ -76,7 +76,7 @@ static void HUD_DrawBitmapHealthFluid( int x, int y, int width, int height,
 	int fillHeight, float flTime )
 {
 	if( !s_hBitmapHealthBar || width <= 0 || height <= 0 ||
-		fillHeight <= 0 || !gEngfuncs.pfnFillRGBA )
+		fillHeight <= 0 )
 		return;
 
 	if( fillHeight > height )
@@ -120,8 +120,9 @@ static void HUD_DrawBitmapHealthFluid( int x, int y, int width, int height,
 		int highlightAlpha = 88 + (int)( ( shimmer + 1.0f ) * 27.0f );
 		if( highlightAlpha < 70 ) highlightAlpha = 70;
 		if( highlightAlpha > 145 ) highlightAlpha = 145;
-		HUD_FillRGBA( x + i, surfaceY, 1, 1,
-			255, 118, 100, highlightAlpha );
+		if( gEngfuncs.pfnFillRGBA )
+			HUD_FillRGBA( x + i, surfaceY, 1, 1,
+				255, 118, 100, highlightAlpha );
 	}
 }
 
