@@ -70,6 +70,94 @@ static void HUD_DrawBitmapSprite( HSPRITE sprite, const wrect_t *rect,
 		gEngfuncs.pfnSPR_SetAlpha( 255 );
 }
 
+// Draw the reference ECG trace over the active portion of the bitmap health bar.
+// It follows the fill's top edge and is kept separate from the bar texture so the
+// bar continues to work at every health value and with the original artwork intact.
+static void HUD_DrawHealthWaveSegment( int x0, int y0, int x1, int y1, int clipTop, int clipBottom )
+{
+	int dx = abs( x1 - x0 );
+	int sx = ( x0 < x1 ) ? 1 : -1;
+	int dy = -abs( y1 - y0 );
+	int sy = ( y0 < y1 ) ? 1 : -1;
+	int error = dx + dy;
+
+	for( ;; )
+	{
+		if( y0 >= clipTop && y0 < clipBottom )
+		{
+			// A restrained red halo keeps the trace legible without obscuring the
+			// underlying gradient. Use the alpha-blended fill when available.
+			if( gEngfuncs.pfnFillRGBABlend &&
+				y0 > clipTop && y0 < clipBottom - 1 )
+			{
+				HUD_FillRGBABlend( x0 - 1, y0 - 1, 3, 3, 255, 28, 16, 48 );
+			}
+
+			HUD_FillRGBA( x0, y0, 1, 1, 255, 112, 72, 235 );
+		}
+
+		if( x0 == x1 && y0 == y1 )
+			break;
+
+		int twiceError = 2 * error;
+		if( twiceError >= dy )
+		{
+			error += dy;
+			x0 += sx;
+		}
+		if( twiceError <= dx )
+		{
+			error += dx;
+			y0 += sy;
+		}
+	}
+}
+
+static void HUD_DrawBitmapHealthWaveform( int x, int fillTop, int width, int fillHeight )
+{
+	// One compact ECG cycle matching the supplied reference: a small lead-in,
+	// sharp QRS spike, recovery dip, and a softer T wave.
+	static const float s_flWave[] =
+	{
+		0.00f, 0.00f, -0.08f, 0.12f, -0.13f,
+		-0.06f, -1.00f, 0.72f, 0.20f, 0.04f,
+		-0.10f, -0.22f, -0.12f, 0.06f, 0.00f
+	};
+	const int sampleCount = (int)( sizeof( s_flWave ) / sizeof( s_flWave[0] ) );
+
+	if( !gEngfuncs.pfnFillRGBA || width < 16 || fillHeight < 3 )
+		return;
+
+	// Keep the signal near the top of the live fill. Its scale contracts for
+	// very low health so it never spills into the empty portion of the meter.
+	const int traceHeight = Q_min( fillHeight, 14 );
+	int amplitude = ( traceHeight - 2 ) / 2;
+	if( amplitude < 1 )
+		amplitude = 1;
+	if( amplitude > 6 )
+		amplitude = 6;
+
+	const int baseline = fillTop + traceHeight / 2;
+	const int clipBottom = fillTop + fillHeight;
+	const int waveX = x + 3;
+	const int waveWidth = width - 6;
+
+	for( int i = 0; i < sampleCount - 1; ++i )
+	{
+		const float x0f = (float)waveX +
+			(float)( waveWidth - 1 ) * (float)i / (float)( sampleCount - 1 );
+		const float x1f = (float)waveX +
+			(float)( waveWidth - 1 ) * (float)( i + 1 ) / (float)( sampleCount - 1 );
+		const float y0f = (float)baseline + s_flWave[i] * (float)amplitude;
+		const float y1f = (float)baseline + s_flWave[i + 1] * (float)amplitude;
+
+		HUD_DrawHealthWaveSegment(
+			(int)( x0f + 0.5f ), (int)( y0f + 0.5f ),
+			(int)( x1f + 0.5f ), (int)( y1f + 0.5f ),
+			fillTop, clipBottom );
+	}
+}
+
 #define PAIN_NAME "sprites/%d_pain.spr"
 #define DAMAGE_NAME "sprites/%d_dmg.spr"
 
@@ -1070,6 +1158,12 @@ int CHudHealth::Draw( float flTime )
 				HUD_DrawBitmapSprite( s_hBitmapHealthBar, &fillRect,
 					healthX + barOffsetX, healthY + barHeight - fillHeight,
 					barWidth, fillHeight, 255 );
+
+				// The ECG trace is a separate overlay, drawn above the gradient
+				// but below the glass/bezel layer.
+				HUD_DrawBitmapHealthWaveform(
+					healthX + barOffsetX, healthY + barHeight - fillHeight,
+					barWidth, fillHeight );
 			}
 
 			HUD_DrawBitmapSprite( s_hBitmapHealthDisplay, &s_rcBitmapHealthDisplay,
