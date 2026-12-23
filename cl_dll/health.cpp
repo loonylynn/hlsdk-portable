@@ -70,6 +70,62 @@ static void HUD_DrawBitmapSprite( HSPRITE sprite, const wrect_t *rect,
 		gEngfuncs.pfnSPR_SetAlpha( 255 );
 }
 
+// Draw the health fill as narrow columns so its upper edge can behave like a
+// liquid surface instead of remaining a perfectly flat cutoff.
+static void HUD_DrawBitmapHealthFluid( int x, int y, int width, int height,
+	int fillHeight, float flTime )
+{
+	if( !s_hBitmapHealthBar || width <= 0 || height <= 0 ||
+		fillHeight <= 0 )
+		return;
+
+	if( fillHeight > height )
+		fillHeight = height;
+
+	const float phase = flTime * 2.15f;
+	const float tau = 6.28318530718f;
+	const float widthDenom = ( width > 1 ) ? (float)( width - 1 ) : 1.0f;
+
+	for( int i = 0; i < width; ++i )
+	{
+		const float along = (float)i / widthDenom;
+
+		// Two gently travelling waves keep the surface organic without
+		// making the small 49-pixel meter look excessively turbulent.
+		const float wave =
+			sinf( along * tau * 1.35f - phase ) * 1.15f +
+			sinf( along * tau * 0.70f + phase * 0.63f ) * 0.55f;
+		const int wavePixels = (int)( wave + ( wave >= 0.0f ? 0.5f : -0.5f ) );
+
+		int columnFillHeight = fillHeight + wavePixels;
+		if( columnFillHeight < 1 )
+			columnFillHeight = 1;
+		else if( columnFillHeight > height )
+			columnFillHeight = height;
+
+		// Crop each source column from the bottom, preserving the original
+		// gradient and bottom anchor while allowing the top edge to ripple.
+		wrect_t columnRect = s_rcBitmapHealthBar;
+		columnRect.left += i;
+		columnRect.right = columnRect.left + 1;
+		columnRect.top = columnRect.bottom - columnFillHeight;
+
+		const int surfaceY = y + height - columnFillHeight;
+		HUD_DrawBitmapSprite( s_hBitmapHealthBar, &columnRect,
+			x + i, surfaceY, 1, columnFillHeight, 255 );
+
+		// A narrow, softly varying highlight catches the moving liquid edge.
+		// It is kept subtle so the underlying red/violet artwork remains clear.
+		const float shimmer = sinf( along * tau * 1.10f - phase * 1.25f );
+		int highlightAlpha = 88 + (int)( ( shimmer + 1.0f ) * 27.0f );
+		if( highlightAlpha < 70 ) highlightAlpha = 70;
+		if( highlightAlpha > 145 ) highlightAlpha = 145;
+		if( gEngfuncs.pfnFillRGBA )
+			HUD_FillRGBA( x + i, surfaceY, 1, 1,
+				255, 118, 100, highlightAlpha );
+	}
+}
+
 #define PAIN_NAME "sprites/%d_pain.spr"
 #define DAMAGE_NAME "sprites/%d_dmg.spr"
 
@@ -1060,16 +1116,14 @@ int CHudHealth::Draw( float flTime )
 			if( healthValue < 0 ) healthValue = 0;
 			if( healthValue > 100 ) healthValue = 100;
 
-			// The gradient is bottom-anchored: low health leaves its red end
-			// visible while the violet upper portion is progressively clipped.
+			// The gradient stays bottom-anchored. Its top edge now ripples
+			// subtly like liquid as the amount of health changes.
 			const int fillHeight = ( barHeight * healthValue + 50 ) / 100;
 			if( fillHeight > 0 )
 			{
-				wrect_t fillRect = s_rcBitmapHealthBar;
-				fillRect.top = fillRect.bottom - fillHeight;
-				HUD_DrawBitmapSprite( s_hBitmapHealthBar, &fillRect,
-					healthX + barOffsetX, healthY + barHeight - fillHeight,
-					barWidth, fillHeight, 255 );
+				HUD_DrawBitmapHealthFluid(
+					healthX + barOffsetX, healthY,
+					barWidth, barHeight, fillHeight, gHUD.m_flTime );
 			}
 
 			HUD_DrawBitmapSprite( s_hBitmapHealthDisplay, &s_rcBitmapHealthDisplay,
