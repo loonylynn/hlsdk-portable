@@ -37,6 +37,55 @@
 DECLARE_MESSAGE( m_Health, Health )
 DECLARE_MESSAGE( m_Health, Damage )
 
+
+// Standalone TGA assets for the bitmap health display.
+static HSPRITE s_hBitmapHealthDisplay = 0;
+static HSPRITE s_hBitmapHealthBar = 0;
+static wrect_t s_rcBitmapHealthDisplay = { 0, 0, 0, 0 };
+static wrect_t s_rcBitmapHealthBar = { 0, 0, 0, 0 };
+
+static void HUD_DrawBitmapSprite( HSPRITE sprite, const wrect_t *rect,
+	int x, int y, int width, int height, int alpha )
+{
+	if( !sprite || !rect || width <= 0 || height <= 0 )
+		return;
+
+	SPR_Set( sprite, 255, 255, 255 );
+	if( gEngfuncs.pfnSPR_SetAlpha )
+		gEngfuncs.pfnSPR_SetAlpha( alpha );
+
+	if( gEngfuncs.pfnSPR_DrawGeneric )
+	{
+		gEngfuncs.pfnSPR_DrawGeneric( 0,
+			HUD_AdjustX( x ), HUD_AdjustY( y ), rect, 0, 0,
+			HUD_AdjustWidth( x, width ), HUD_AdjustHeight( y, height ) );
+	}
+	else
+	{
+		// GoldSrc-compatible fallback: preserve the image's native dimensions.
+		SPR_DrawHoles( 0, x, y, rect );
+	}
+
+	if( gEngfuncs.pfnSPR_SetAlpha )
+		gEngfuncs.pfnSPR_SetAlpha( 255 );
+}
+
+// Draw a fixed, bottom-anchored portion of the original health gradient.
+static void HUD_DrawBitmapHealthBar( int x, int y, int width, int height,
+	int fillHeight )
+{
+	if( !s_hBitmapHealthBar || width <= 0 || height <= 0 || fillHeight <= 0 )
+		return;
+
+	if( fillHeight > height )
+		fillHeight = height;
+
+	wrect_t fillRect = s_rcBitmapHealthBar;
+	fillRect.top = fillRect.bottom - fillHeight;
+	HUD_DrawBitmapSprite( s_hBitmapHealthBar, &fillRect,
+		x, y + height - fillHeight, width, fillHeight, 255 );
+}
+
 #define PAIN_NAME "sprites/%d_pain.spr"
 #define DAMAGE_NAME "sprites/%d_dmg.spr"
 
@@ -219,6 +268,38 @@ void CHudHealth::Reset( void )
 int CHudHealth::VidInit( void )
 {
 	m_hSprite = 0;
+
+	// Load the cropped TGA pieces. The blue glass and dark bezel are already
+	// composited into health_display.tga; the live bar remains a separate layer.
+	s_hBitmapHealthDisplay = SPR_Load( "gfx/2d/health_display.tga" );
+	memset( &s_rcBitmapHealthDisplay, 0, sizeof( s_rcBitmapHealthDisplay ) );
+	if( s_hBitmapHealthDisplay )
+	{
+		const int width = SPR_Width( s_hBitmapHealthDisplay, 0 );
+		const int height = SPR_Height( s_hBitmapHealthDisplay, 0 );
+		if( width > 0 && height > 0 )
+		{
+			s_rcBitmapHealthDisplay.right = width;
+			s_rcBitmapHealthDisplay.bottom = height;
+		}
+		else
+			s_hBitmapHealthDisplay = 0;
+	}
+
+	s_hBitmapHealthBar = SPR_Load( "gfx/2d/health_bar.tga" );
+	memset( &s_rcBitmapHealthBar, 0, sizeof( s_rcBitmapHealthBar ) );
+	if( s_hBitmapHealthBar )
+	{
+		const int width = SPR_Width( s_hBitmapHealthBar, 0 );
+		const int height = SPR_Height( s_hBitmapHealthBar, 0 );
+		if( width > 0 && height > 0 )
+		{
+			s_rcBitmapHealthBar.right = width;
+			s_rcBitmapHealthBar.bottom = height;
+		}
+		else
+			s_hBitmapHealthBar = 0;
+	}
 
 	m_HUD_dmg_bio = gHUD.GetSpriteIndex( "dmg_bio" ) + 1;
 	m_HUD_cross = gHUD.GetSpriteIndex( "cross" );
@@ -976,53 +1057,88 @@ int CHudHealth::Draw( float flTime )
 	// Only draw health if we have the suit.
 	if( ( (unsigned int)gHUD.m_iWeaponBits & ( 1u << WEAPON_SUIT ) ) != 0 )
 	{
-		HealthWidth = gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).right -
-			gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).left;
-		int CrossWidth = gHUD.GetSpriteRect( m_HUD_cross ).right -
-			gHUD.GetSpriteRect( m_HUD_cross ).left;
-
-		y = ScreenHeight - gHUD.m_iFontHeight - gHUD.m_iFontHeight / 2;
-		const int vguiX = CrossWidth + HealthWidth / 2;
-
-		// Keep the optional VGUI HUD on its original colour/fade path and anchor.
-		if( CVAR_GET_FLOAT( "hud_vgui" ) != 0.0f &&
-			HUD_VGuiHealthUpdate( m_iHealth, r, g, b, vguiX, y + gHUD.m_iHudNumbersYOffset ) )
+		if( s_hBitmapHealthDisplay && s_hBitmapHealthBar )
 		{
-			// VGUI owns the health number while the option is enabled.
+			// The supplied artwork is authored at its intended HUD pixel size.
+			// Keep source textures native; only screen-space positioning is dynamic.
+			const int healthX = 8;
+			const int barWidth = s_rcBitmapHealthBar.right - s_rcBitmapHealthBar.left;
+			const int barHeight = s_rcBitmapHealthBar.bottom - s_rcBitmapHealthBar.top;
+			const int displayWidth = s_rcBitmapHealthDisplay.right - s_rcBitmapHealthDisplay.left;
+			const int displayHeight = s_rcBitmapHealthDisplay.bottom - s_rcBitmapHealthDisplay.top;
+			// These offsets reproduce the assembled composition in the source sheet:
+			// the bar sits to the right and begins slightly above the display.
+			const int barOffsetX = displayWidth / 2 - 1;
+			const int displayOffsetY = 13;
+			const int composedHeight = Q_max( barHeight, displayOffsetY + displayHeight );
+			const int healthY = ScreenHeight - composedHeight - 8;
+			int healthValue = m_iHealth;
+			if( healthValue < 0 ) healthValue = 0;
+			if( healthValue > 100 ) healthValue = 100;
+
+			// Keep the lower end fixed and crop the original gradient from the top.
+			const int fillHeight = ( barHeight * healthValue + 50 ) / 100;
+			if( fillHeight > 0 )
+			{
+				HUD_DrawBitmapHealthBar(
+					healthX + barOffsetX, healthY,
+					barWidth, barHeight, fillHeight );
+			}
+
+			HUD_DrawBitmapSprite( s_hBitmapHealthDisplay, &s_rcBitmapHealthDisplay,
+				healthX, healthY + displayOffsetY, displayWidth, displayHeight, 255 );
+			HUD_VGuiHealthSetVisible( 0 );
 		}
 		else
 		{
-			HUD_VGuiHealthSetVisible( 0 );
-
-			int displayR, displayG, displayB;
-			GetPainColor( displayR, displayG, displayB );
-
-			// Low health stays solid red instead of fading into the background.
-			int displayAlpha = digitalAlpha;
-			if( m_iHealth <= HUD_DIGITAL_HEALTH_WARNING_THRESHOLD )
+			HealthWidth = gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).right -
+				gHUD.GetSpriteRect( gHUD.m_HUD_number_0 ).left;
+			int CrossWidth = gHUD.GetSpriteRect( m_HUD_cross ).right -
+				gHUD.GetSpriteRect( m_HUD_cross ).left;
+	
+			y = ScreenHeight - gHUD.m_iFontHeight - gHUD.m_iFontHeight / 2;
+			const int vguiX = CrossWidth + HealthWidth / 2;
+	
+			// Keep the optional VGUI HUD on its original colour/fade path and anchor.
+			if( CVAR_GET_FLOAT( "hud_vgui" ) != 0.0f &&
+				HUD_VGuiHealthUpdate( m_iHealth, r, g, b, vguiX, y + gHUD.m_iHudNumbersYOffset ) )
 			{
-				HUD_DigitalSetRed( displayR, displayG, displayB );
-				displayAlpha = HUD_DIGITAL_FLASH_ALPHA;
-
-				if( m_iHealth <= HUD_DIGITAL_LOW_HEALTH_THRESHOLD )
-					m_flDigitalFlashRemaining = 0.0f;
+				// VGUI owns the health number while the option is enabled.
 			}
-
-			// Match the reference sprite layout: the cross sits directly above
-			// the left edge of the three digit slots, not beside the number.
-			x = CrossWidth / 2;
-
-			int crossR = displayR;
-			int crossG = displayG;
-			int crossB = displayB;
-			HUD_DigitalScaleColor( crossR, crossG, crossB, displayAlpha );
-
-			SPR_Set( gHUD.GetSprite( m_HUD_cross ), crossR, crossG, crossB );
-			SPR_DrawAdditive( 0, x, y - 10, &gHUD.GetSpriteRect( m_HUD_cross ) );
-
-			HUD_DigitalDrawNumber( x, y + gHUD.m_iHudNumbersYOffset,
-				m_iHealth, displayR, displayG, displayB, displayAlpha,
-				m_HUD_DigitsBG1, m_HUD_DigitsBG2 );
+			else
+			{
+				HUD_VGuiHealthSetVisible( 0 );
+	
+				int displayR, displayG, displayB;
+				GetPainColor( displayR, displayG, displayB );
+	
+				// Low health stays solid red instead of fading into the background.
+				int displayAlpha = digitalAlpha;
+				if( m_iHealth <= HUD_DIGITAL_HEALTH_WARNING_THRESHOLD )
+				{
+					HUD_DigitalSetRed( displayR, displayG, displayB );
+					displayAlpha = HUD_DIGITAL_FLASH_ALPHA;
+	
+					if( m_iHealth <= HUD_DIGITAL_LOW_HEALTH_THRESHOLD )
+						m_flDigitalFlashRemaining = 0.0f;
+				}
+	
+				// Match the reference sprite layout: the cross sits directly above
+				// the left edge of the three digit slots, not beside the number.
+				x = CrossWidth / 2;
+	
+				int crossR = displayR;
+				int crossG = displayG;
+				int crossB = displayB;
+				HUD_DigitalScaleColor( crossR, crossG, crossB, displayAlpha );
+	
+				SPR_Set( gHUD.GetSprite( m_HUD_cross ), crossR, crossG, crossB );
+				SPR_DrawAdditive( 0, x, y - 10, &gHUD.GetSpriteRect( m_HUD_cross ) );
+	
+				HUD_DigitalDrawNumber( x, y + gHUD.m_iHudNumbersYOffset,
+					m_iHealth, displayR, displayG, displayB, displayAlpha,
+					m_HUD_DigitsBG1, m_HUD_DigitsBG2 );
+			}
 		}
 
 		// Use the post-prediction local state, which contains the
