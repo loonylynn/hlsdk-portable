@@ -319,7 +319,7 @@ typedef struct cl_enginefuncs_s
 		float level, float time, float amplitude );
 } cl_enginefunc_t;
 
-#define CLDLL_INTERFACE_VERSION	8
+#define CLDLL_INTERFACE_VERSION	7
 
 #if __cplusplus
 }
