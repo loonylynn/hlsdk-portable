@@ -314,9 +314,6 @@ typedef struct cl_enginefuncs_s
 	// Xash3D extension: draw and measure console-font text at a HUD-local scale.
 	int		(*pfnDrawConsoleStringScaled)( int x, int y, const char *string, float scale );
 	void	(*pfnDrawConsoleStringLenScaled)( const char *string, int *length, int *height, float scale );
-	// Xash3D extension: draw a HUD sprite with an animated liquid surface mask.
-	void	(*pfnSPR_DrawLiquid)( int frame, int x, int y, int width, int height,
-		float level, float time, float amplitude );
 } cl_enginefunc_t;
 
 #define CLDLL_INTERFACE_VERSION	7
