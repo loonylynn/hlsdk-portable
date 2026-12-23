@@ -70,10 +70,9 @@ static void HUD_DrawBitmapSprite( HSPRITE sprite, const wrect_t *rect,
 		gEngfuncs.pfnSPR_SetAlpha( 255 );
 }
 
-// Draw the health bar as a single textured quad. The engine's GL2 renderer
-// applies a per-pixel 2D alpha mask to create the moving liquid surface.
-static void HUD_DrawBitmapHealthLiquid( int x, int y, int width, int height,
-	int fillHeight, float flTime )
+// Draw a fixed, bottom-anchored portion of the original health gradient.
+static void HUD_DrawBitmapHealthBar( int x, int y, int width, int height,
+	int fillHeight )
 {
 	if( !s_hBitmapHealthBar || width <= 0 || height <= 0 || fillHeight <= 0 )
 		return;
@@ -81,28 +80,10 @@ static void HUD_DrawBitmapHealthLiquid( int x, int y, int width, int height,
 	if( fillHeight > height )
 		fillHeight = height;
 
-	SPR_Set( s_hBitmapHealthBar, 255, 255, 255 );
-	if( gEngfuncs.pfnSPR_SetAlpha )
-		gEngfuncs.pfnSPR_SetAlpha( 255 );
-
-	if( gEngfuncs.pfnSPR_DrawLiquid )
-	{
-		gEngfuncs.pfnSPR_DrawLiquid( 0,
-			HUD_AdjustX( x ), HUD_AdjustY( y ),
-			HUD_AdjustWidth( x, width ), HUD_AdjustHeight( y, height ),
-			(float)fillHeight / (float)height, flTime, 0.022f );
-	}
-	else
-	{
-		// Compatibility fallback for engines without the liquid sprite callback.
-		wrect_t fillRect = s_rcBitmapHealthBar;
-		fillRect.top = fillRect.bottom - fillHeight;
-		HUD_DrawBitmapSprite( s_hBitmapHealthBar, &fillRect,
-			x, y + height - fillHeight, width, fillHeight, 255 );
-	}
-
-	if( gEngfuncs.pfnSPR_SetAlpha )
-		gEngfuncs.pfnSPR_SetAlpha( 255 );
+	wrect_t fillRect = s_rcBitmapHealthBar;
+	fillRect.top = fillRect.bottom - fillHeight;
+	HUD_DrawBitmapSprite( s_hBitmapHealthBar, &fillRect,
+		x, y + height - fillHeight, width, fillHeight, 255 );
 }
 
 #define PAIN_NAME "sprites/%d_pain.spr"
@@ -1095,14 +1076,13 @@ int CHudHealth::Draw( float flTime )
 			if( healthValue < 0 ) healthValue = 0;
 			if( healthValue > 100 ) healthValue = 100;
 
-			// The shader masks the full gradient from the top, keeping the
-			// lower end anchored while a fluid surface moves above it.
+			// Keep the lower end fixed and crop the original gradient from the top.
 			const int fillHeight = ( barHeight * healthValue + 50 ) / 100;
 			if( fillHeight > 0 )
 			{
-				HUD_DrawBitmapHealthLiquid(
+				HUD_DrawBitmapHealthBar(
 					healthX + barOffsetX, healthY,
-					barWidth, barHeight, fillHeight, gHUD.m_flTime );
+					barWidth, barHeight, fillHeight );
 			}
 
 			HUD_DrawBitmapSprite( s_hBitmapHealthDisplay, &s_rcBitmapHealthDisplay,
