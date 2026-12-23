@@ -24,6 +24,8 @@
 #include "hud_digital.h"
 #include "parsemsg.h"
 #include "pm_shared.h"
+#include "const.h"
+#include "triangleapi.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -33,6 +35,48 @@ extern "C" int IN_FreeAimIsActive( void );
 extern "C" float IN_FreeAimGetYaw( void );
 extern "C" float IN_FreeAimGetPitch( void );
 extern void HUD_SetClientWeaponItemFlags( int iId, int iFlags );
+extern float HUD_GetDynamicCrosshairSpread( void );
+extern void HUD_ResetDynamicCrosshairSpread( void );
+
+static qboolean s_bCrosshairOnTarget = FALSE;
+// Server target state: 0-100 is hostile health, 254 is a friendly NPC,
+// and 255 means no qualifying target is under the crosshair.
+static int s_iCrosshairTargetHealth = 100;
+static qboolean s_bCrosshairTargetActive = FALSE;
+static qboolean s_bCrosshairFriendlyTargetActive = FALSE;
+static float s_flFriendlyCrosshairBlendFrom = 0.0f;
+static float s_flFriendlyCrosshairBlendTarget = 0.0f;
+static float s_flFriendlyCrosshairTransitionStart = -1.0f;
+static float s_flFriendlyCrosshairPulseStart = -1.0f;
+// Shared Xash TGA reticles. The weapon .spr remains the ordinary fallback.
+static HSPRITE s_hDynamicCrosshairTGA = 0;
+static wrect_t s_rcDynamicCrosshairTGA = { 0, };
+static HSPRITE s_hFriendlyCrosshairTGA = 0;
+static wrect_t s_rcFriendlyCrosshairTGA = { 0, };
+
+static float HUD_GetFriendlyCrosshairBlend( float currentTime )
+{
+	const float fadeDuration = 0.12f;
+	if( s_flFriendlyCrosshairTransitionStart < 0.0f )
+		return s_flFriendlyCrosshairBlendTarget;
+
+	float fraction = ( currentTime - s_flFriendlyCrosshairTransitionStart ) /
+		fadeDuration;
+	if( fraction <= 0.0f )
+		return s_flFriendlyCrosshairBlendFrom;
+	if( fraction >= 1.0f )
+	{
+		s_flFriendlyCrosshairTransitionStart = -1.0f;
+		s_flFriendlyCrosshairBlendFrom = s_flFriendlyCrosshairBlendTarget;
+		return s_flFriendlyCrosshairBlendTarget;
+	}
+
+	return s_flFriendlyCrosshairBlendFrom +
+		( s_flFriendlyCrosshairBlendTarget - s_flFriendlyCrosshairBlendFrom ) *
+		fraction;
+}
+static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
+	qboolean onTarget, HSPRITE *sprite, wrect_t *rect );
 
 #include "ammohistory.h"
 #include "vgui_TeamFortressViewport.h"
@@ -243,6 +287,7 @@ DECLARE_MESSAGE( m_Ammo, AmmoPickup )	// flashes an ammo pickup record
 DECLARE_MESSAGE( m_Ammo, WeapPickup )    // flashes a weapon pickup record
 DECLARE_MESSAGE( m_Ammo, HideWeapon )	// hides the weapon, ammo, and crosshair displays temporarily
 DECLARE_MESSAGE( m_Ammo, ItemPickup )
+DECLARE_MESSAGE( m_Ammo, CrosshairTarget )
 
 DECLARE_COMMAND( m_Ammo, Slot1 )
 DECLARE_COMMAND( m_Ammo, Slot2 )
@@ -273,6 +318,7 @@ int CHudAmmo::Init( void )
 	HOOK_MESSAGE( AmmoPickup );
 	HOOK_MESSAGE( WeapPickup );
 	HOOK_MESSAGE( ItemPickup );
+	HOOK_MESSAGE( CrosshairTarget );
 	HOOK_MESSAGE( HideWeapon );
 	HOOK_MESSAGE( AmmoX );
 
@@ -294,6 +340,10 @@ int CHudAmmo::Init( void )
 
 	CVAR_CREATE( "hud_drawhistory_time", HISTORY_DRAW_TIME, 0 );
 	CVAR_CREATE( "hud_fastswitch", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_dynamiccrosshair", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_crosshairalpha", "1", FCVAR_ARCHIVE );
+	// 0: red-to-white health tint; 1: vertical red health meter.
+	CVAR_CREATE( "cl_crosshairhealthmode", "0", FCVAR_ARCHIVE );
 
 	m_iFlags |= HUD_ACTIVE; //!!!
 
@@ -318,6 +368,15 @@ void CHudAmmo::Reset( void )
 	wrect_t nullrc = {0,};
 	SetCrosshair( 0, nullrc, 0, 0, 0 ); // reset crosshair
 	m_pWeapon = NULL; // reset last weapon
+	s_bCrosshairOnTarget = FALSE;
+	s_iCrosshairTargetHealth = 100;
+	s_bCrosshairTargetActive = FALSE;
+	s_bCrosshairFriendlyTargetActive = FALSE;
+	s_flFriendlyCrosshairBlendFrom = 0.0f;
+	s_flFriendlyCrosshairBlendTarget = 0.0f;
+	s_flFriendlyCrosshairTransitionStart = -1.0f;
+	s_flFriendlyCrosshairPulseStart = -1.0f;
+	HUD_ResetDynamicCrosshairSpread();
 }
 
 int CHudAmmo::VidInit( void )
@@ -356,6 +415,46 @@ int CHudAmmo::VidInit( void )
 
 	// If we've already loaded weapons, let's get new sprites
 	gWR.LoadAllWeaponSprites();
+
+	// Keep source-image dimensions separate from the HUD destination size.
+	// Xash builds each texture's mip chain once during upload; the draw path
+	// scales the full source rectangle as spread changes.
+	s_hDynamicCrosshairTGA = 0;
+	memset( &s_rcDynamicCrosshairTGA, 0, sizeof( s_rcDynamicCrosshairTGA ) );
+	s_hFriendlyCrosshairTGA = 0;
+	memset( &s_rcFriendlyCrosshairTGA, 0, sizeof( s_rcFriendlyCrosshairTGA ) );
+	if( IsXashFWGS() )
+	{
+		HSPRITE sprite = SPR_Load( "gfx/2d/dyna_crossh1.tga" );
+		if( sprite )
+		{
+			const int width = SPR_Width( sprite, 0 );
+			const int height = SPR_Height( sprite, 0 );
+			if( width > 0 && height > 0 )
+			{
+				s_hDynamicCrosshairTGA = sprite;
+				s_rcDynamicCrosshairTGA.left = 0;
+				s_rcDynamicCrosshairTGA.top = 0;
+				s_rcDynamicCrosshairTGA.right = width;
+				s_rcDynamicCrosshairTGA.bottom = height;
+			}
+		}
+
+		HSPRITE friendlySprite = SPR_Load( "gfx/2d/dyna_friendlych.tga" );
+		if( friendlySprite )
+		{
+			const int width = SPR_Width( friendlySprite, 0 );
+			const int height = SPR_Height( friendlySprite, 0 );
+			if( width > 0 && height > 0 )
+			{
+				s_hFriendlyCrosshairTGA = friendlySprite;
+				s_rcFriendlyCrosshairTGA.left = 0;
+				s_rcFriendlyCrosshairTGA.top = 0;
+				s_rcFriendlyCrosshairTGA.right = width;
+				s_rcFriendlyCrosshairTGA.bottom = height;
+			}
+		}
+	}
 
 	const int res = GetSpriteRes( ScreenWidth, ScreenHeight );
 	int factor;
@@ -563,6 +662,39 @@ int CHudAmmo::MsgFunc_ItemPickup( const char *pszName, int iSize, void *pbuf )
 	return 1;
 }
 
+int CHudAmmo::MsgFunc_CrosshairTarget( const char *pszName, int iSize, void *pbuf )
+{
+	BEGIN_READ( pbuf, iSize );
+	const int targetState = READ_BYTE();
+	const qboolean friendlyTarget = ( targetState == 254 );
+
+	if( friendlyTarget != s_bCrosshairFriendlyTargetActive )
+	{
+		const float currentBlend = HUD_GetFriendlyCrosshairBlend( gHUD.m_flTime );
+		s_flFriendlyCrosshairBlendFrom = currentBlend;
+		s_flFriendlyCrosshairBlendTarget = friendlyTarget ? 1.0f : 0.0f;
+		s_flFriendlyCrosshairTransitionStart = gHUD.m_flTime;
+		if( friendlyTarget )
+			s_flFriendlyCrosshairPulseStart = gHUD.m_flTime;
+		else
+			s_flFriendlyCrosshairPulseStart = -1.0f;
+		s_bCrosshairFriendlyTargetActive = friendlyTarget;
+	}
+
+	if( targetState <= 100 )
+	{
+		s_bCrosshairTargetActive = TRUE;
+		s_iCrosshairTargetHealth = targetState;
+	}
+	else
+	{
+		s_bCrosshairTargetActive = FALSE;
+		s_iCrosshairTargetHealth = 100;
+	}
+
+	return 1;
+}
+
 int CHudAmmo::MsgFunc_HideWeapon( const char *pszName, int iSize, void *pbuf )
 {
 	BEGIN_READ( pbuf, iSize );
@@ -578,13 +710,20 @@ int CHudAmmo::MsgFunc_HideWeapon( const char *pszName, int iSize, void *pbuf )
 		gpActiveSel = NULL;
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
-	else
+	else if( ( IsFreeAimWeapon() && IN_FreeAimIsActive() ) || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
-		if( IsFreeAimWeapon() )
-			SetCrosshair( 0, nullrc, 0, 0, 0 );
-		else if( m_pWeapon )
-			SetCrosshair( m_pWeapon->hCrosshair, m_pWeapon->rcCrosshair, 255, 255, 255 );
+		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
+	else if( m_pWeapon )
+	{
+		HSPRITE sprite = 0;
+		wrect_t rect;
+		HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+			s_bCrosshairOnTarget, &sprite, &rect );
+		SetCrosshair( sprite, rect, 255, 255, 255 );
+	}
+	else
+		SetCrosshair( 0, nullrc, 0, 0, 0 );
 
 	return 1;
 }
@@ -613,6 +752,7 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 
 	if( iId < 1 )
 	{
+		s_bCrosshairOnTarget = FALSE;
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 		// Clear out the weapon so we don't keep drawing the last active weapon's ammo. - Solokiller
 		m_pWeapon = 0;
@@ -645,30 +785,20 @@ int CHudAmmo::MsgFunc_CurWeapon( const char *pszName, int iSize, void *pbuf )
 		return 1;
 
 	m_pWeapon = pWeapon;
+	s_bCrosshairOnTarget = fOnTarget ? TRUE : FALSE;
 
-	if( IsFreeAimWeapon() )
+	if( ( IsFreeAimWeapon() && IN_FreeAimIsActive() ) || CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f )
 	{
-		// Free-aim weapons never expose the fixed center crosshair.
+		// The client HUD draws free-aim and dynamically scaled crosshairs.
 		SetCrosshair( 0, nullrc, 0, 0, 0 );
 	}
 	else if( !( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) )
 	{
-		if( !gHUD.m_inScope )
-		{
-			// normal crosshairs
-			if( fOnTarget && m_pWeapon->hAutoaim )
-				SetCrosshair( m_pWeapon->hAutoaim, m_pWeapon->rcAutoaim, 255, 255, 255 );
-			else
-				SetCrosshair( m_pWeapon->hCrosshair, m_pWeapon->rcCrosshair, 255, 255, 255 );
-		}
-		else
-		{
-			// zoomed crosshairs
-			if( fOnTarget && m_pWeapon->hZoomedAutoaim )
-				SetCrosshair( m_pWeapon->hZoomedAutoaim, m_pWeapon->rcZoomedAutoaim, 255, 255, 255 );
-			else
-				SetCrosshair( m_pWeapon->hZoomedCrosshair, m_pWeapon->rcZoomedCrosshair, 255, 255, 255 );
-		}
+		HSPRITE sprite = 0;
+		wrect_t rect;
+		HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+			s_bCrosshairOnTarget, &sprite, &rect );
+		SetCrosshair( sprite, rect, 255, 255, 255 );
 	}
 
 	m_fFade = 200.0f; //!!!
@@ -928,38 +1058,393 @@ bool CHudAmmo::IsFreeAimWeapon( void ) const
 
 float IN_FreeAimGetRenderFov( void );
 
-void CHudAmmo::DrawFreeAimCrosshair( void )
+static void HUD_GetWeaponCrosshairSprite( const WEAPON *weapon, qboolean zoomed,
+	qboolean onTarget, HSPRITE *sprite, wrect_t *rect )
 {
-	if( !IsFreeAimWeapon() || !IN_FreeAimIsActive() || !m_pWeapon ||
-		!m_pWeapon->hCrosshair ||
-		( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) ||
-		ScreenWidth <= 0 || ScreenHeight <= 0 )
+	if( sprite )
+		*sprite = 0;
+	if( rect )
+		memset( rect, 0, sizeof( *rect ) );
+
+	if( !weapon || !sprite || !rect )
 		return;
 
-	float flFov = IN_FreeAimGetRenderFov();
-	if( flFov < 1.0f ) flFov = 1.0f;
-	if( flFov > 179.0f ) flFov = 179.0f;
-	const float flHalfFovTan = tanf( flFov * 0.008726646259971648f );
-	if( flHalfFovTan <= 0.0001f )
+	if( zoomed )
+	{
+		if( onTarget && weapon->hZoomedAutoaim )
+		{
+			*sprite = weapon->hZoomedAutoaim;
+			*rect = weapon->rcZoomedAutoaim;
+		}
+		else
+		{
+			*sprite = weapon->hZoomedCrosshair;
+			*rect = weapon->rcZoomedCrosshair;
+		}
+	}
+	else if( onTarget && weapon->hAutoaim )
+	{
+		*sprite = weapon->hAutoaim;
+		*rect = weapon->rcAutoaim;
+	}
+	else
+	{
+		*sprite = weapon->hCrosshair;
+		*rect = weapon->rcCrosshair;
+	}
+}
+
+static void HUD_DrawScaledCrosshairPass( HSPRITE sprite, const wrect_t *rect,
+	int x, int y, int drawWidth, int drawHeight, int alpha,
+	int red, int green, int blue )
+{
+	SPR_Set( sprite, red, green, blue );
+	if( gEngfuncs.pfnSPR_SetAlpha )
+		gEngfuncs.pfnSPR_SetAlpha( alpha );
+
+	// Use Xash's generic HUD-sprite path to preserve the source UV rectangle
+	// while drawing either the full reticle or a vertically cropped section.
+	if( gEngfuncs.pfnSPR_DrawGeneric )
+	{
+		gEngfuncs.pfnSPR_DrawGeneric( 0,
+			HUD_AdjustX( x ), HUD_AdjustY( y ), rect, 0, 0,
+			HUD_AdjustWidth( x, drawWidth ),
+			HUD_AdjustHeight( y, drawHeight ) );
+	}
+	else
+	{
+		// Compatibility fallback retains the sprite's native dimensions.
+		SPR_DrawHoles( 0, x, y, rect );
+	}
+}
+
+static void HUD_DrawVerticalHealthMeter( HSPRITE sprite, const wrect_t *rect,
+	int x, int y, int drawWidth, int drawHeight, int alpha,
+	float healthFraction, float animationTime )
+{
+	const int sourceWidth = rect->right - rect->left;
+	const int sourceHeight = rect->bottom - rect->top;
+	if( sourceWidth <= 0 || sourceHeight <= 0 )
 		return;
 
-	// GoldSrc's FOV is horizontal. Equal pixel scaling follows from the
-	// perspective projection for square pixels, including non-4:3 screens.
-	const float flPixelsPerTangent = ( ScreenWidth * 0.5f ) / flHalfFovTan;
-	const float flYaw = IN_FreeAimGetYaw() * 0.017453292519943295f;
-	const float flPitch = IN_FreeAimGetPitch() * 0.017453292519943295f;
-	const int centerX = ScreenWidth / 2 - (int)( tanf( flYaw ) * flPixelsPerTangent );
-	const float flCosYaw = Q_max( 0.001f, cosf( flYaw ) );
-	const int centerY = ScreenHeight / 2 + (int)( tanf( flPitch ) / flCosYaw * flPixelsPerTangent );
+	// The reticle remains white underneath the red health fill.
+	HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+		drawWidth, drawHeight, alpha, 255, 255, 255 );
 
-	const wrect_t *rect = &m_pWeapon->rcCrosshair;
-	const int width = rect->right - rect->left;
-	const int height = rect->bottom - rect->top;
+	if( healthFraction <= 0.0f )
+		return;
+
+	if( healthFraction >= 1.0f )
+	{
+		HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+			drawWidth, drawHeight, alpha, 255, 0, 0 );
+		return;
+	}
+
+	// Older renderers without generic scaled sprite drawing retain the
+	// straight-edged meter rather than receiving incorrectly-sized slices.
+	if( !gEngfuncs.pfnSPR_DrawGeneric )
+	{
+		int fillSourceHeight = (int)( sourceHeight * healthFraction + 0.5f );
+		int fillDrawHeight = (int)( drawHeight * healthFraction + 0.5f );
+		if( fillSourceHeight < 1 ) fillSourceHeight = 1;
+		if( fillDrawHeight < 1 ) fillDrawHeight = 1;
+		if( fillSourceHeight > sourceHeight ) fillSourceHeight = sourceHeight;
+		if( fillDrawHeight > drawHeight ) fillDrawHeight = drawHeight;
+
+		wrect_t fillRect = *rect;
+		fillRect.top = rect->bottom - fillSourceHeight;
+		HUD_DrawScaledCrosshairPass( sprite, &fillRect, x,
+			y + drawHeight - fillDrawHeight, drawWidth, fillDrawHeight,
+			alpha, 255, 0, 0 );
+		return;
+	}
+
+	// A handful of thin vertical slices lets the red fill follow a smooth,
+	// animated liquid surface instead of one straight horizontal boundary.
+	// The wave has zero average offset, so its centre remains tied to health.
+	int segments = drawWidth;
+	if( segments > sourceWidth ) segments = sourceWidth;
+	if( segments > 64 ) segments = 64;
+	if( segments < 1 ) return;
+
+	const float edgeEnvelope = fminf( 1.0f,
+		fminf( healthFraction * 8.0f, ( 1.0f - healthFraction ) * 8.0f ) );
+	const float wavePhase = animationTime * 1.7f;
+
+	for( int i = 0; i < segments; ++i )
+	{
+		const int sourceLeft = rect->left + ( sourceWidth * i ) / segments;
+		const int sourceRight = rect->left + ( sourceWidth * ( i + 1 ) ) / segments;
+		const int destLeft = x + ( drawWidth * i ) / segments;
+		const int destRight = x + ( drawWidth * ( i + 1 ) ) / segments;
+		const int columnSourceWidth = sourceRight - sourceLeft;
+		const int columnDrawWidth = destRight - destLeft;
+
+		if( columnSourceWidth <= 0 || columnDrawWidth <= 0 )
+			continue;
+
+		const float normalizedX = ( (float)i + 0.5f ) / (float)segments;
+		const float phase = normalizedX * 6.28318530718f;
+		const float wave =
+			( 0.035f * sinf( phase + wavePhase ) +
+			  0.012f * sinf( phase * 2.0f - wavePhase * 0.67f ) ) *
+			edgeEnvelope;
+
+		float columnHealth = healthFraction + wave;
+		if( columnHealth < 0.0f ) columnHealth = 0.0f;
+		if( columnHealth > 1.0f ) columnHealth = 1.0f;
+
+		int fillSourceHeight = (int)( sourceHeight * columnHealth + 0.5f );
+		int fillDrawHeight = (int)( drawHeight * columnHealth + 0.5f );
+		if( fillSourceHeight < 1 || fillDrawHeight < 1 )
+			continue;
+		if( fillSourceHeight > sourceHeight ) fillSourceHeight = sourceHeight;
+		if( fillDrawHeight > drawHeight ) fillDrawHeight = drawHeight;
+
+		wrect_t columnRect = *rect;
+		columnRect.left = sourceLeft;
+		columnRect.right = sourceRight;
+		columnRect.top = rect->bottom - fillSourceHeight;
+
+		const int fillY = y + drawHeight - fillDrawHeight;
+		HUD_DrawScaledCrosshairPass( sprite, &columnRect,
+			destLeft, fillY, columnDrawWidth, fillDrawHeight,
+			alpha, 255, 0, 0 );
+	}
+}
+
+static void HUD_DrawScaledCrosshair( HSPRITE sprite, const wrect_t *rect,
+	int centerX, int centerY, float scale, int alpha, int red, int green, int blue,
+	float healthMeterFraction )
+{
+	int width, height, drawWidth, drawHeight;
+	int x, y;
+
+	if( !sprite || !rect )
+		return;
+
+	width = rect->right - rect->left;
+	height = rect->bottom - rect->top;
 	if( width <= 0 || height <= 0 )
 		return;
 
-	SPR_Set( m_pWeapon->hCrosshair, 255, 255, 255 );
-	SPR_DrawAdditive( 0, centerX - width / 2, centerY - height / 2, rect );
+	if( scale < 1.0f ) scale = 1.0f;
+	if( scale > 3.0f ) scale = 3.0f;
+
+	// The shared TGA is a full-canvas image, not its on-screen dimensions.
+	// Keep its normal HUD footprint at 40x40 and scale that destination
+	// size with the RealRTCW spread response.
+	const int baseWidth = ( sprite == s_hDynamicCrosshairTGA ) ? 40 : width;
+	const int baseHeight = ( sprite == s_hDynamicCrosshairTGA ) ? 40 : height;
+	drawWidth = (int)( baseWidth * scale + 0.5f );
+	drawHeight = (int)( baseHeight * scale + 0.5f );
+	if( drawWidth < 1 ) drawWidth = 1;
+	if( drawHeight < 1 ) drawHeight = 1;
+
+	x = centerX - drawWidth / 2;
+	y = centerY - drawHeight / 2;
+
+	if( alpha < 0 ) alpha = 0;
+	if( alpha > 255 ) alpha = 255;
+
+	if( healthMeterFraction >= 0.0f )
+	{
+		if( healthMeterFraction > 1.0f )
+			healthMeterFraction = 1.0f;
+
+		HUD_DrawVerticalHealthMeter( sprite, rect, x, y,
+			drawWidth, drawHeight, alpha, healthMeterFraction,
+			gHUD.m_flTime );
+		return;
+	}
+
+	if( red < 0 ) red = 0;
+	if( red > 255 ) red = 255;
+	if( green < 0 ) green = 0;
+	if( green > 255 ) green = 255;
+	if( blue < 0 ) blue = 0;
+	if( blue > 255 ) blue = 255;
+
+	HUD_DrawScaledCrosshairPass( sprite, rect, x, y,
+		drawWidth, drawHeight, alpha, red, green, blue );
+}
+
+void CHudAmmo::DrawFreeAimCrosshair( void )
+{
+	const bool freeAim = IsFreeAimWeapon() && IN_FreeAimIsActive();
+	const bool dynamicCrosshair = ( CVAR_GET_FLOAT( "cl_dynamiccrosshair" ) != 0.0f );
+	const float friendlyBlendAtFrameStart = HUD_GetFriendlyCrosshairBlend( gHUD.m_flTime );
+	const bool friendlyCrosshairActive = s_hFriendlyCrosshairTGA &&
+		( s_bCrosshairFriendlyTargetActive || friendlyBlendAtFrameStart > 0.0f );
+	const bool useClientCrosshair = freeAim || dynamicCrosshair ||
+		friendlyCrosshairActive;
+	const bool hudHidden = ( gHUD.m_iHideHUDDisplay & ( HIDEHUD_WEAPONS | HIDEHUD_ALL ) ) != 0;
+	wrect_t nullRect = { 0, };
+	HSPRITE sprite = 0;
+	wrect_t rect;
+	int centerX, centerY;
+	float scale = 1.0f;
+	int alpha;
+
+	// When dynamic sizing is disabled, return ordinary weapons to Xash's
+	// native crosshair renderer. Free-aim keeps its existing off-centre path.
+	if( !useClientCrosshair )
+	{
+		if( !m_pWeapon || hudHidden || gHUD.m_fPlayerDead ||
+			CVAR_GET_FLOAT( "crosshair" ) == 0.0f )
+		{
+			SetCrosshair( 0, nullRect, 0, 0, 0 );
+		}
+		else
+		{
+			HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+				s_bCrosshairOnTarget, &sprite, &rect );
+			SetCrosshair( sprite, rect, 255, 255, 255 );
+		}
+		return;
+	}
+
+	// The engine crosshair must be disabled while the HUD draws its scaled
+	// replacement, otherwise the fixed-size engine sprite would be doubled.
+	SetCrosshair( 0, nullRect, 0, 0, 0 );
+
+	if( !m_pWeapon || hudHidden || gHUD.m_fPlayerDead ||
+		CVAR_GET_FLOAT( "crosshair" ) == 0.0f ||
+		ScreenWidth <= 0 || ScreenHeight <= 0 )
+		return;
+
+	if( freeAim )
+	{
+		if( !IN_FreeAimIsActive() )
+			return;
+
+		if( s_hDynamicCrosshairTGA )
+		{
+			sprite = s_hDynamicCrosshairTGA;
+			rect = s_rcDynamicCrosshairTGA;
+		}
+		else
+		{
+			sprite = m_pWeapon->hCrosshair;
+			rect = m_pWeapon->rcCrosshair;
+		}
+
+		float flFov = IN_FreeAimGetRenderFov();
+		if( flFov < 1.0f ) flFov = 1.0f;
+		if( flFov > 179.0f ) flFov = 179.0f;
+		const float flHalfFovTan = tanf( flFov * 0.008726646259971648f );
+		if( flHalfFovTan <= 0.0001f )
+			return;
+
+		// GoldSrc's FOV is horizontal. Equal pixel scaling follows from the
+		// perspective projection for square pixels, including non-4:3 screens.
+		const float flPixelsPerTangent = ( ScreenWidth * 0.5f ) / flHalfFovTan;
+		const float flYaw = IN_FreeAimGetYaw() * 0.017453292519943295f;
+		const float flPitch = IN_FreeAimGetPitch() * 0.017453292519943295f;
+		centerX = ScreenWidth / 2 - (int)( tanf( flYaw ) * flPixelsPerTangent );
+		const float flCosYaw = Q_max( 0.001f, cosf( flYaw ) );
+		centerY = ScreenHeight / 2 + (int)( tanf( flPitch ) / flCosYaw * flPixelsPerTangent );
+	}
+	else
+	{
+		if( s_hDynamicCrosshairTGA )
+		{
+			sprite = s_hDynamicCrosshairTGA;
+			rect = s_rcDynamicCrosshairTGA;
+		}
+		else
+		{
+			HUD_GetWeaponCrosshairSprite( m_pWeapon, gHUD.m_inScope,
+				s_bCrosshairOnTarget, &sprite, &rect );
+		}
+		centerX = ScreenWidth / 2;
+		centerY = ScreenHeight / 2;
+	}
+
+	if( !sprite )
+		return;
+
+	// RealRTCW scales a normal reticle by 1 + 2 * normalized aim spread.
+	// Keep dedicated zoom/scope graphics fixed, but retain the same response
+	// for ordinary weapons and the already-offset free-aim reticle.
+	if( dynamicCrosshair && !gHUD.m_inScope )
+		scale = 1.0f + 2.0f * HUD_GetDynamicCrosshairSpread();
+
+	float crosshairAlpha = CVAR_GET_FLOAT( "cl_crosshairalpha" );
+	if( crosshairAlpha < 0.0f ) crosshairAlpha = 0.0f;
+	if( crosshairAlpha > 1.0f ) crosshairAlpha = 1.0f;
+	alpha = (int)( crosshairAlpha * 255.0f + 0.5f );
+	int red = 255;
+	int green = 255;
+	int blue = 255;
+	float healthMeterFraction = -1.0f;
+	const bool verticalHealthMeter =
+		( CVAR_GET_FLOAT( "cl_crosshairhealthmode" ) != 0.0f );
+
+	if( s_bCrosshairTargetActive )
+	{
+		const float healthFraction = s_iCrosshairTargetHealth / 100.0f;
+		if( verticalHealthMeter )
+		{
+			// Mode 1 uses a bottom-anchored red fill instead of color blending.
+			healthMeterFraction = healthFraction;
+		}
+		else
+		{
+			// Default mode: full-health enemies are red, fading toward white
+			// as their health approaches zero.
+			const int white = (int)( ( 1.0f - healthFraction ) * 255.0f + 0.5f );
+			green = white;
+			blue = white;
+		}
+	}
+
+	float friendlyBlend = friendlyCrosshairActive ?
+		friendlyBlendAtFrameStart : 0.0f;
+	// A smoothstep gives the short crossfade a soft, unobtrusive start/end.
+	friendlyBlend = friendlyBlend * friendlyBlend *
+		( 3.0f - 2.0f * friendlyBlend );
+	const int normalAlpha = (int)( alpha * ( 1.0f - friendlyBlend ) + 0.5f );
+
+	if( normalAlpha > 0 )
+	{
+		HUD_DrawScaledCrosshair( sprite, &rect, centerX, centerY, scale,
+			normalAlpha, red, green, blue, healthMeterFraction );
+	}
+
+	if( friendlyCrosshairActive && friendlyBlend > 0.0f )
+	{
+		float pulseScale = 1.0f;
+		if( s_flFriendlyCrosshairPulseStart >= 0.0f )
+		{
+			const float pulseDuration = 0.22f;
+			const float pulseTime = gHUD.m_flTime - s_flFriendlyCrosshairPulseStart;
+			if( pulseTime >= 0.0f && pulseTime < pulseDuration )
+			{
+				pulseScale += 0.075f * sinf( pulseTime *
+					3.14159265359f / pulseDuration );
+			}
+			else if( pulseTime >= pulseDuration )
+			{
+				s_flFriendlyCrosshairPulseStart = -1.0f;
+			}
+		}
+
+		// Friendly reticle is fixed-size after its single entry pulse.
+		const int friendlyWidth = (int)( 40.0f * pulseScale + 0.5f );
+		const int friendlyHeight = (int)( 40.0f * pulseScale + 0.5f );
+		const int friendlyAlpha = (int)( alpha * friendlyBlend + 0.5f );
+		if( friendlyAlpha > 0 )
+		{
+			HUD_DrawScaledCrosshairPass( s_hFriendlyCrosshairTGA,
+				&s_rcFriendlyCrosshairTGA,
+				centerX - friendlyWidth / 2,
+				centerY - friendlyHeight / 2,
+				friendlyWidth, friendlyHeight, friendlyAlpha,
+				255, 255, 255 );
+		}
+	}
 }
 
 int CHudAmmo::Draw( float flTime )

@@ -32,6 +32,7 @@
 #include "../hud_iface.h"
 #include "../com_weapons.h"
 #include "../demo.h"
+#include <math.h>
 
 extern globalvars_t *gpGlobals;
 extern int g_iUser1;
@@ -153,6 +154,157 @@ struct client_weapon_heat_profile_t
 	float flCoolingRate;
 	float flRestartThreshold;
 };
+
+
+// Client-side counterpart of RealRTCW's PM_AdjustAimSpreadScale. The scale
+// is visual feedback only: it does not change server-side bullet dispersion.
+static float s_flDynamicCrosshairSpread = 0.0f; // 0..255, like RealRTCW aimSpreadScale
+static double s_flDynamicCrosshairLastTime = -1.0;
+static float s_flDynamicCrosshairLastYaw = 0.0f;
+static float s_flDynamicCrosshairLastPitch = 0.0f;
+static int s_iDynamicCrosshairLastWeapon = 0;
+static qboolean s_bDynamicCrosshairHasAngles = FALSE;
+
+void HUD_ResetDynamicCrosshairSpread( void )
+{
+	s_flDynamicCrosshairSpread = 0.0f;
+	s_flDynamicCrosshairLastTime = -1.0;
+	s_flDynamicCrosshairLastYaw = 0.0f;
+	s_flDynamicCrosshairLastPitch = 0.0f;
+	s_iDynamicCrosshairLastWeapon = 0;
+	s_bDynamicCrosshairHasAngles = FALSE;
+}
+
+float HUD_GetDynamicCrosshairSpread( void )
+{
+	float spread = s_flDynamicCrosshairSpread / 255.0f;
+	if( spread < 0.0f ) spread = 0.0f;
+	if( spread > 1.0f ) spread = 1.0f;
+	return spread;
+}
+
+static float HUD_CrosshairAngleDelta( float current, float previous )
+{
+	float delta = fmodf( current - previous, 360.0f );
+	if( delta > 180.0f )
+		delta -= 360.0f;
+	else if( delta < -180.0f )
+		delta += 360.0f;
+	return fabsf( delta );
+}
+
+static float HUD_CrosshairWeaponScale( int weaponId )
+{
+	// RealRTCW stores this response scale per weapon. GoldSrc has no matching
+	// shared field, so use a small client-side profile for the stock HL arsenal.
+	switch( weaponId )
+	{
+	case WEAPON_GLOCK:      return 0.90f;
+	case WEAPON_PYTHON:     return 0.82f;
+	case WEAPON_MP5:        return 1.00f;
+	case WEAPON_CROSSBOW:   return 1.30f;
+	case WEAPON_SHOTGUN:    return 1.15f;
+	case WEAPON_RPG:        return 1.10f;
+	case WEAPON_GAUSS:      return 1.05f;
+	case WEAPON_EGON:       return 1.00f;
+	case WEAPON_HORNETGUN:  return 0.95f;
+	default:                return 1.00f;
+	}
+}
+
+static void HUD_UpdateDynamicCrosshairSpread( const local_state_s *to,
+	const usercmd_s *cmd, double time )
+{
+	float dt, viewChange, weaponScale, increase, decrease;
+	int weaponId;
+	qboolean zoomed;
+
+	if( !to || !cmd )
+		return;
+
+	// A map/demo clock reset must not leave the crosshair permanently spread.
+	if( s_flDynamicCrosshairLastTime >= 0.0 &&
+		time < s_flDynamicCrosshairLastTime - 0.5 )
+		HUD_ResetDynamicCrosshairSpread();
+
+	// Prediction can replay the same user command. Process each command time
+	// once so a correction/replay does not accumulate the same spread twice.
+	if( s_flDynamicCrosshairLastTime >= 0.0 &&
+		time <= s_flDynamicCrosshairLastTime + 0.000001 )
+		return;
+
+	weaponId = to->client.m_iId;
+	if( weaponId <= 0 || weaponId >= MAX_WEAPONS )
+	{
+		HUD_ResetDynamicCrosshairSpread();
+		s_flDynamicCrosshairLastTime = time;
+		return;
+	}
+
+	if( !s_bDynamicCrosshairHasAngles ||
+		weaponId != s_iDynamicCrosshairLastWeapon )
+	{
+		s_flDynamicCrosshairSpread = 0.0f;
+		s_flDynamicCrosshairLastYaw = cmd->viewangles[1];
+		s_flDynamicCrosshairLastPitch = cmd->viewangles[0];
+		s_iDynamicCrosshairLastWeapon = weaponId;
+		s_flDynamicCrosshairLastTime = time;
+		s_bDynamicCrosshairHasAngles = TRUE;
+		return;
+	}
+
+	dt = (float)cmd->msec * 0.001f;
+	if( dt < 0.001f || dt > 0.25f )
+	{
+		dt = (float)( time - s_flDynamicCrosshairLastTime );
+		if( dt < 0.001f || dt > 0.25f )
+			dt = 0.01f;
+	}
+	if( dt > 0.1f )
+		dt = 0.1f;
+
+	// Port the RealRTCW response curve: camera rotation destabilizes aim;
+	// the 200/800 response rates and 30/120 degree thresholds are retained.
+	viewChange =
+		HUD_CrosshairAngleDelta( cmd->viewangles[1], s_flDynamicCrosshairLastYaw ) +
+		HUD_CrosshairAngleDelta( cmd->viewangles[0], s_flDynamicCrosshairLastPitch );
+
+	// RealRTCW only adds player velocity to the movement term for scoped
+	// weapons. GoldSrc exposes the corresponding zoom state in weapondata.
+	zoomed = ( to->weapondata[weaponId].m_iId == weaponId &&
+		to->weapondata[weaponId].m_fInZoom ) ? TRUE : FALSE;
+	if( zoomed )
+	{
+		viewChange += (float)fabs( to->client.velocity[0] ) +
+			(float)fabs( to->client.velocity[1] );
+	}
+
+	viewChange /= dt;
+	weaponScale = HUD_CrosshairWeaponScale( weaponId );
+	if( weaponScale < 0.1f )
+		weaponScale = 0.1f;
+
+	viewChange -= 30.0f / weaponScale;
+	if( viewChange < 0.0f )
+		viewChange = 0.0f;
+	else if( viewChange > ( 120.0f / weaponScale ) )
+		viewChange = 120.0f / weaponScale;
+
+	viewChange /= ( 120.0f / weaponScale );
+	increase = dt * viewChange * 800.0f;
+	decrease = ( dt * 200.0f ) / weaponScale;
+
+	s_flDynamicCrosshairSpread += increase - decrease;
+	if( s_flDynamicCrosshairSpread < 0.0f )
+		s_flDynamicCrosshairSpread = 0.0f;
+	if( s_flDynamicCrosshairSpread > 255.0f )
+		s_flDynamicCrosshairSpread = 255.0f;
+
+	s_flDynamicCrosshairLastYaw = cmd->viewangles[1];
+	s_flDynamicCrosshairLastPitch = cmd->viewangles[0];
+	s_iDynamicCrosshairLastWeapon = weaponId;
+	s_flDynamicCrosshairLastTime = time;
+}
 
 static const client_weapon_heat_profile_t g_clientWeaponHeatProfiles[] =
 {
@@ -1371,6 +1523,10 @@ void _DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state_s
 		to->client.velocity = to->client.velocity - forward * g_flApplyVel * 5; 
 		g_irunninggausspred = false;
 	}
+
+	// Update the client-side RealRTCW-style crosshair response from predicted
+	// camera rotation and movement, independently of actual server bullet spread.
+	HUD_UpdateDynamicCrosshairSpread( to, cmd, time );
 
 	// Publish predicted or server-authoritative weapon heat to the viewmodel.
 	HUD_UpdateViewModelHeat( to );
