@@ -130,7 +130,7 @@ static void HUD_DrawBitmapHealthWaveform( int x, int fillTop, int width, int fil
 
 	// Keep the signal near the top of the live fill. Its scale contracts for
 	// very low health so it never spills into the empty portion of the meter.
-	const int traceHeight = Q_min( fillHeight, 14 );
+	const int traceHeight = ( fillHeight < 14 ) ? fillHeight : 14;
 	int amplitude = ( traceHeight - 2 ) / 2;
 	if( amplitude < 1 )
 		amplitude = 1;
