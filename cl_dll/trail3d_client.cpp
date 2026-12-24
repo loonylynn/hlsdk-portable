@@ -904,8 +904,8 @@ static void Trail3D_TestSwing_f( void )
 
 void Trail3D_ClientInit( void )
 {
-	CVAR_CREATE( "cl_trail3d_bullets", "0", 0 );
-	CVAR_CREATE( "cl_trail3d_melee", "0", 0 );
+	CVAR_CREATE( "cl_trail3d_bullets", "1", 0 );
+	CVAR_CREATE( "cl_trail3d_melee", "1", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_speed", "1000", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_width", "1.45", 0 );
 	CVAR_CREATE( "cl_trail3d_bullet_trail_life", "0.14", 0 );
